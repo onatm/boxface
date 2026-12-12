@@ -25,7 +25,7 @@ pub enum ErrorKind {
     /// A request the guest agent refused as malformed.
     InvalidArgument,
     /// The guest isn't in a state that allows it, such as removing a directory that isn't
-    /// empty without `remove_all`.
+    /// empty without `remove_all`, or writing to the image's read-only root.
     FailedPrecondition,
     /// The disk is full, or a limit was reached.
     ResourceExhausted,

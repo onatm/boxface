@@ -242,6 +242,22 @@ async fn a_terminal_is_typed_into_and_resized() {
 }
 
 #[tokio::test]
+async fn a_terminal_keeps_the_output_written_as_it_exits() {
+    let h = Harness::new().await;
+    let (out, unused) = (h.path("out"), h.path("unused"));
+    for _ in 0..20 {
+        let command = Exec::new(sh("seq 1 2000"), out.clone(), unused.clone())
+            .tty(TtySize { rows: 24, cols: 80 });
+        assert_eq!(
+            h.guest.exec(command).await.unwrap().wait().await.unwrap(),
+            0
+        );
+        let output = h.contents(&out).await;
+        assert_eq!(output.lines().last().map(str::trim), Some("2000"));
+    }
+}
+
+#[tokio::test]
 async fn exec_failures() {
     let h = Harness::new().await;
     let log = h.path("log");

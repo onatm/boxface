@@ -448,10 +448,18 @@ fn create(path: &GuestPath) -> Result<std::fs::File, Status> {
 }
 
 /// Copies a terminal's output to a file until the terminal closes.
+///
+/// Each chunk is written before the next read: a terminal whose processes have all exited
+/// reads as an error on Linux, and `tokio::io::copy` reads ahead while a write is pending,
+/// so that error would drop the last output it already held.
 async fn copy_to_file(mut from: impl AsyncRead + Unpin, to: std::fs::File) {
     let mut to = tokio::fs::File::from_std(to);
-    // A terminal whose processes have all exited reads as an error on Linux: the end.
-    let _ = tokio::io::copy(&mut from, &mut to).await;
+    let mut chunk = vec![0; 64 * 1024];
+    while let Ok(n @ 1..) = from.read(&mut chunk).await {
+        if to.write_all(&chunk[..n]).await.is_err() {
+            break;
+        }
+    }
     let _ = to.flush().await;
 }
 
