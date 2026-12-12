@@ -1,6 +1,6 @@
 # Environments and operations
 
-An environment is a VM with a data disk of its own. Everything that changes one goes through an operation, kept before anything is done and run in steps, so a restart in the middle loses nothing. This guide describes the types in `boxface-core`; the store that keeps them and the runner that runs them come next.
+An environment is a VM with a data disk of its own. Everything that changes one goes through an operation, kept before anything is done and run in steps, so a restart in the middle loses nothing. This guide describes the types in `boxface-core` and the store that keeps them; the runner that runs them comes next.
 
 ## Environments
 
@@ -47,3 +47,37 @@ A `Principal` is who sent a request, as the app's identity found it: an owner, a
 ## The audit log
 
 Every request that makes an operation writes an `AuditEvent` with it: who asked, whose environment it is, what was asked, the environment, the operation and when.
+
+## The store
+
+Core keeps all of this through `LifecycleStore`, a trait a backend implements. Each method is one transaction and says what is done, not how; core never opens a transaction or holds a connection.
+
+| Method | What it does |
+| --- | --- |
+| `submit` | Keeps a request as an operation, all or nothing: the idempotency key, the name and the host's `Limits` for a create, the operation queued, the desired state, the audit event. Returns `Submitted::New`, `Existing` or `Refused` with why |
+| `environment`, `environments`, `operation`, `audit` | Read what an owner has; nothing of another owner's |
+| `unfinished` | Every queued or running operation, in the order they came: what the runner picks up, after a restart too |
+| `begin`, `complete_step`, `steps_done`, `finish` | Run an operation: running, each step recorded once, and the end, whose effects on the environment `Finish::effects` works out in core so every backend does the same |
+| `running_idle`, `stop_lost` | Reconcile: environments seen running with nothing to run, and marking one stopped when its VM was found gone |
+
+`Limits` has an `Option` for each of environments, vCPUs, memory and disk; `None` is no limit, and nothing is assumed. Environments, vCPUs and memory count environments that aren't deleted; disk counts every disk not purged, retained ones included.
+
+### Backends
+
+`boxface-store` has one feature per backend. `sqlite` gives `SqliteStore`: one file opened with `SqliteStore::open`, in WAL mode with foreign keys on, through a single connection, so each method's transaction runs alone. Its tables are made and brought up to date when it opens.
+
+```rust
+use boxface_store::SqliteStore;
+
+let store = SqliteStore::open(Path::new("/var/lib/boxface/boxface.db")).await?;
+```
+
+### Checking a backend
+
+`boxface-testing`'s `StoreChecks` runs what every store must do against a backend, each check on a fresh store, and reports what failed. A backend of an app's own runs it too:
+
+```rust
+StoreChecks::run(|| async { SqliteStore::memory().await.unwrap() })
+    .await
+    .assert_passed();
+```

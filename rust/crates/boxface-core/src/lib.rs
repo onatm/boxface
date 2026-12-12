@@ -18,6 +18,7 @@ mod error;
 mod id;
 mod operation;
 mod resources;
+mod store;
 
 pub use access::{Access, AccessError, NoSharing, Principal, Role};
 pub use async_trait::async_trait;
@@ -31,3 +32,7 @@ pub use id::{
 pub use jiff::Timestamp;
 pub use operation::{CreateParams, Operation, OperationError, OperationKind, OperationState, Step};
 pub use resources::{DiskGib, MemoryMib, Resources, Vcpus};
+pub use store::{
+    DesiredChange, Effects, Finish, LifecycleStore, Limits, Refusal, Resource, StoreError,
+    Submission, Submitted, Usage,
+};

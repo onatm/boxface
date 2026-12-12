@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+boxface-core.workspace = true
 boxface-client.workspace = true
 boxface-guest.workspace = true
 boxface-proto.workspace = true

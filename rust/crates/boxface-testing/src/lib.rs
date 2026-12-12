@@ -1,5 +1,8 @@
 //! Test helpers for Boxface.
 //!
+//! [`StoreChecks`] runs the checks every `LifecycleStore` must pass against a backend, each on
+//! a fresh store.
+//!
 //! [`GuestHarness`] serves the guest agent on a Unix socket in a temporary directory and
 //! connects a [`Guest`] to it, so code that talks to a guest agent is tested on any machine,
 //! without a VM. The guest agent runs as the user running the tests.
@@ -14,6 +17,10 @@
 //! # Ok(())
 //! # }
 //! ```
+
+mod store;
+
+pub use store::{Report, StoreChecks};
 
 use std::io;
 use std::path::{Path, PathBuf};

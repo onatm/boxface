@@ -1,0 +1,33 @@
+[package]
+name = "boxface-store"
+description = "Boxface's store backends: SQLite, and later Postgres, for boxface-core's store traits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+sqlite = ["sqlx/sqlite-bundled"]
+
+[dependencies]
+boxface-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "migrate", "macros"] }
+
+[dev-dependencies]
+boxface-testing.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[test]]
+name = "sqlite"
+required-features = ["sqlite"]
