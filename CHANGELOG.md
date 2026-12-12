@@ -10,6 +10,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **Guest protocol.** `boxface-proto` defines the protocol between the host and each VM's guest agent as gRPC services in protobuf (agent, processes, files and ports), generates their clients and servers, and checks paths, commands, variables, ports and process names as they come off the wire.
 - **Guest agent and client.** `boxface-guest` serves the guest protocol as the guest user: commands with output to files, with or without a terminal; programs over pipes; and files. A command never outlives its call. `boxface-client` calls it through a Firecracker VM's vsock socket or a Unix socket, with typed errors.
 - **Background processes and ports.** The guest agent keeps named background processes with their output in a log, forwards TCP connections to the guest's ports, and lists the ports something listens on. A forwarded port reads and writes like a socket on the host.
+- **Testing against a guest agent.** `boxface-testing`'s `GuestHarness` serves the guest agent on a Unix socket in a temporary directory, so code that talks to it is tested without a VM.
 - **Guest agent in images.** `task rust:guest` builds the guest agent as a static Linux binary, and image builds add it, with its systemd unit and `guest.toml`, when `BOXFACE_GUEST` names it. The ready signal then waits for the guest agent too, and the image contract checks its pieces. Images built without it are unchanged.
 
 ## [0.1.0] - 2026-10-12

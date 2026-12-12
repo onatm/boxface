@@ -23,7 +23,7 @@ Each crate is added in the phase that builds it.
 | `boxface` | The server: reads its configuration and composes the pieces | planned |
 | `boxfacectl` | The CLI | planned |
 | `boxface-manifatura` | manifatura's `Env` on a VM, and a VM per session | planned |
-| `boxface-testing` | Store checks, a fake worker backend, the guest agent over a Unix socket | planned |
+| [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`); store checks and a fake worker backend later | built in part |
 
 ## Documentation
 

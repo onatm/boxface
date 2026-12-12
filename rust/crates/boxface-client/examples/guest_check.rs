@@ -114,7 +114,11 @@ async fn output(g: &Guest, script: &str) -> Result<(i32, String), String> {
         .await
         .map_err(|e| e.to_string())?;
     let code = execution.wait().await.map_err(|e| e.to_string())?;
-    let out = g.read(&log, 0, None).await.map_err(|e| e.to_string())?;
+    let out = g
+        .read(&log, 0, None)
+        .await
+        .map_err(|e| e.to_string())?
+        .bytes;
     Ok((code, String::from_utf8_lossy(&out).into_owned()))
 }
 
@@ -139,9 +143,18 @@ async fn exec(g: &Guest) -> Check {
         .wait()
         .await
         .map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&g.read(&out, 0, None).await.map_err(|e| e.to_string())?)
-        .into_owned();
-    let stderr = g.read(&err, 0, None).await.map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(
+        &g.read(&out, 0, None)
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes,
+    )
+    .into_owned();
+    let stderr = g
+        .read(&err, 0, None)
+        .await
+        .map_err(|e| e.to_string())?
+        .bytes;
     ensure(code == 3, format!("exit {code}"))?;
     ensure(
         stdout.lines().nth(1) == Some("dev"),
@@ -174,8 +187,13 @@ async fn exec_env(g: &Guest) -> Check {
         .wait()
         .await
         .map_err(|e| e.to_string())?;
-    let out = String::from_utf8_lossy(&g.read(&log, 0, None).await.map_err(|e| e.to_string())?)
-        .into_owned();
+    let out = String::from_utf8_lossy(
+        &g.read(&log, 0, None)
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes,
+    )
+    .into_owned();
     let lines: Vec<&str> = out.lines().collect();
     ensure(lines.first() == Some(&"/workspace"), format!("cwd {out:?}"))?;
     ensure(lines.get(1) == Some(&"yes"), "variable")?;
@@ -214,7 +232,11 @@ async fn exec_stdin(g: &Guest) -> Check {
     control.close_stdin().await.map_err(|e| e.to_string())?;
     execution.wait().await.map_err(|e| e.to_string())?;
     ensure(
-        g.read(&log, 0, None).await.map_err(|e| e.to_string())? == b"through stdin",
+        g.read(&log, 0, None)
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes
+            == b"through stdin",
         "contents",
     )?;
     Ok(String::new())
@@ -239,8 +261,13 @@ async fn exec_tty(g: &Guest) -> Check {
         .map_err(|e| e.to_string())?;
     control.stdin(b"typed\n").await.map_err(|e| e.to_string())?;
     execution.wait().await.map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&g.read(&out, 0, None).await.map_err(|e| e.to_string())?)
-        .into_owned();
+    let text = String::from_utf8_lossy(
+        &g.read(&out, 0, None)
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes,
+    )
+    .into_owned();
     ensure(
         text.contains("50 160") && text.contains("got typed"),
         format!("{text:?}"),
@@ -273,7 +300,7 @@ async fn exec_dropped(g: &Guest) -> Check {
         .await
         .map_err(|e| e.to_string())?;
     let recorded = loop {
-        match g.read(&pids, 0, None).await {
+        match g.read(&pids, 0, None).await.map(|c| c.bytes) {
             Ok(bytes) if bytes.ends_with(b"\n") => {
                 break String::from_utf8_lossy(&bytes).into_owned();
             }
@@ -349,11 +376,19 @@ async fn files(g: &Guest) -> Check {
         .await
         .map_err(|e| e.to_string())?;
     ensure(
-        g.read(&file, 3, Some(4)).await.map_err(|e| e.to_string())? == b"3456",
+        g.read(&file, 3, Some(4))
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes
+            == b"3456",
         "range",
     )?;
     ensure(
-        g.read_tail(&file, 2).await.map_err(|e| e.to_string())? == b"89",
+        g.read_tail(&file, 2)
+            .await
+            .map_err(|e| e.to_string())?
+            .bytes
+            == b"89",
         "tail",
     )?;
     let stat = g
@@ -400,7 +435,11 @@ async fn large_file(g: &Guest) -> Check {
     g.write(&file, &contents).await.map_err(|e| e.to_string())?;
     let written = started.elapsed();
     let started = Instant::now();
-    let read = g.read(&file, 0, None).await.map_err(|e| e.to_string())?;
+    let read = g
+        .read(&file, 0, None)
+        .await
+        .map_err(|e| e.to_string())?
+        .bytes;
     let read_in = started.elapsed();
     g.remove(&file).await.map_err(|e| e.to_string())?;
     ensure(read == contents, "contents differ")?;

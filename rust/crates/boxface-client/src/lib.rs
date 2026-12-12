@@ -33,7 +33,7 @@
 //! let argv = Argv::try_from(vec!["cargo".to_owned(), "test".to_owned()])?;
 //! let command = Exec::new(argv, log.clone(), log.clone()).cwd(GuestPath::try_from("/workspace")?);
 //! let code = guest.exec(command).await?.wait().await?;
-//! let output = guest.read_tail(&log, 4096).await?;
+//! let output = guest.read_tail(&log, 4096).await?.bytes;
 //! # Ok(())
 //! # }
 //! ```
@@ -111,6 +111,16 @@ pub struct DirEntry {
     pub name: String,
     /// What it is; a symbolic link is not followed.
     pub kind: FileKind,
+}
+
+/// Part of a file, as [`Guest::read`] and [`Guest::read_tail`] return it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contents {
+    /// The bytes read.
+    pub bytes: Vec<u8>,
+    /// The file's length when it was opened, so a caller following a growing file, such as a
+    /// command's output, knows where the next read starts and how much is left.
+    pub len: u64,
 }
 
 impl Guest {
@@ -198,13 +208,13 @@ impl Guest {
     }
 
     /// Reads a file from byte `offset`, at most `max` bytes, or to the end when `max` is
-    /// `None`.
+    /// `None`, with the file's length.
     pub async fn read(
         &self,
         path: &GuestPath,
         offset: u64,
         max: Option<u64>,
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<Contents, Error> {
         let request = v1::ReadRequest {
             path: path.clone().into(),
             offset,
@@ -214,8 +224,9 @@ impl Guest {
         collect(outputs).await
     }
 
-    /// Reads the last `max` bytes of a file, or all of it when it is shorter.
-    pub async fn read_tail(&self, path: &GuestPath, max: u64) -> Result<Vec<u8>, Error> {
+    /// Reads the last `max` bytes of a file, or all of it when it is shorter, with the file's
+    /// length.
+    pub async fn read_tail(&self, path: &GuestPath, max: u64) -> Result<Contents, Error> {
         let request = v1::ReadTailRequest {
             path: path.clone().into(),
             max,
@@ -293,19 +304,23 @@ impl Guest {
 }
 
 /// Collects a read: `opened`, then data.
-async fn collect(mut outputs: tonic::Streaming<v1::ReadResponse>) -> Result<Vec<u8>, Error> {
-    let Some(read_response::Output::Opened(_)) = outputs.message().await?.and_then(|r| r.output)
+async fn collect(mut outputs: tonic::Streaming<v1::ReadResponse>) -> Result<Contents, Error> {
+    let Some(read_response::Output::Opened(opened)) =
+        outputs.message().await?.and_then(|r| r.output)
     else {
         return Err(Error::protocol("expected opened"));
     };
-    let mut contents = Vec::new();
+    let mut bytes = Vec::new();
     while let Some(output) = outputs.message().await? {
         match output.output {
-            Some(read_response::Output::Data(data)) => contents.extend(data),
+            Some(read_response::Output::Data(data)) => bytes.extend(data),
             _ => return Err(Error::protocol("expected data")),
         }
     }
-    Ok(contents)
+    Ok(Contents {
+        bytes,
+        len: opened.len,
+    })
 }
 
 fn kind(kind: i32) -> Result<FileKind, Error> {
