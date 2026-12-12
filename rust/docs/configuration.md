@@ -132,15 +132,17 @@ image = "/var/lib/boxface/images/builder"
 ## Guest agent: `/etc/boxface/guest.toml`, in the image
 
 ```toml
-user = "dev"
 port = 1026
 ready_port = 1024
+ready_retry = "1s"
 ```
 
 | Key | Meaning |
 | --- | --- |
-| `user` | the guest user every request runs as |
 | `port` | the vsock port the guest agent serves gRPC on |
 | `ready_port` | the host port it sends its ready signal to |
+| `ready_retry` | how long it waits before sending the ready signal again while the host isn't listening |
+
+The guest agent runs as whichever user starts it: the image's systemd unit names the guest user with `User=`.
 
 The image build writes this file, and the image contract checks that it is there.
