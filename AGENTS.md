@@ -4,6 +4,8 @@ Boxface provides persistent development environments inside microVMs running on 
 
 Boxface is not implemented yet. The docs describe a proposed architecture and design; the baseline feasibility gates passed (see `docs/research/`), and other integrations are validated as their [Roadmap](./docs/ROADMAP.md) stages run. The implementation is Go.
 
+Boxface is being rewritten in Rust in `rust/`, a Cargo workspace beside the Go code. The Go version stays in use, and remains the reference for behaviour, until the Rust one replaces it. See [`rust/README.md`](./rust/README.md).
+
 ## Project Documentation
 
 Consult docs only when relevant to the task:
@@ -13,6 +15,7 @@ Consult docs only when relevant to the task:
 - [Design Docs](./docs/designs/) - canonical component design docs
 - [Feature Docs](./docs/features/) - feature behavior and product decisions
 - Research Docs (`docs/research/`) - spike and measurement results, named `YYYY-MM-<topic>.md`; create the directory with the first result
+- Rust docs (`rust/docs/`) - the Rust version's [philosophy](./rust/docs/philosophy.md), [guest protocol](./rust/docs/guest-protocol.md) and [configuration](./rust/docs/configuration.md)
 
 ## Operating Principles
 
@@ -68,6 +71,16 @@ Consult docs only when relevant to the task:
 - `deploy/install.sh bin/linux-amd64` - installs `boxface-api` and `boxface-worker` as systemd services on a host, as root
 - `test/acceptance/lifecycle.sh` - lifecycle, isolation, and audit scenarios L1–L6, S1, S2 against installed services, as root on the host; needs `BOXFACE_TOKEN` and `BOXFACE_IMAGE`
 - `test/acceptance/recovery.sh` - restart scenarios R1, R2, R4, and R5 against installed services, as root on the host; needs `BOXFACE_TOKEN`, `BOXFACE_IMAGE`, and `BOXFACE_KERNEL`
+- `task rust:lint` - `cargo fmt --check`, clippy and rustdoc on the Rust workspace, warnings as errors
+- `task rust:test` - the Rust workspace's tests
+
+### Rust
+
+- Read [`rust/docs/philosophy.md`](./rust/docs/philosophy.md) before changing the Rust code; check a change against its questions.
+- Composition over configuration over convention: an app composes pieces; binaries read a file whose keys map onto that composition; nothing is assumed, and missing values stop startup.
+- Idiomatic Rust: states as enums carrying their data, `Option` for absence, a typed error per crate, newtypes for ids. `unwrap`, `expect` and `panic!` are denied outside tests.
+- Every public item has docs; a crate's `lib.rs` says what it is and links the guide in `rust/docs/` that covers it, and its `README.md` does the same.
+- A crate is added in the phase that fills it, not before.
 
 ### Post-Implementation Checklist
 

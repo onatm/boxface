@@ -1,0 +1,47 @@
+# Boxface in Rust
+
+Boxface is being rewritten in Rust here, in a workspace beside the Go version. The Go version stays in use, and remains the reference for behaviour, until this one replaces it. Nothing here is usable yet.
+
+Boxface in Rust is a set of library crates and thin binaries. A server is composed from a store (SQLite or Postgres), a worker, an identity and an access check, so the same crates run Boxface on its own, with no users, one user or many, and inside an app that has users of its own. `boxface-manifatura` lets an agent built with [manifatura](https://github.com/onatm/manifatura) work in a VM, and gives each of its subagents a VM of its own.
+
+## Crates
+
+Each crate is added in the phase that builds it.
+
+| Crate | What it is | Status |
+| --- | --- | --- |
+| [`boxface-proto`](crates/boxface-proto) | The [guest protocol](docs/guest-protocol.md): gRPC services over vsock, and checked values | specified |
+| `boxface-guest` | The guest agent: a static binary in the image that runs commands, reads and writes files, and relays ports | planned |
+| `boxface-client` | The host's side of the guest protocol | planned |
+| `boxface-core` | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | planned |
+| `boxface-store` | Store backends: SQLite and Postgres | planned |
+| `boxface-identity` | Who sent a request: local, Tailscale, an auth server's tokens; grants | planned |
+| `boxface-secrets` | Encrypted secrets and their bindings | planned |
+| `boxface-worker` | The root process: Firecracker, networks, disks, builds | planned |
+| `boxface-api` | HTTP routes as a library, for an app to mount | planned |
+| `boxface-api-client` | A typed client of the API | planned |
+| `boxface` | The server: reads its configuration and composes the pieces | planned |
+| `boxfacectl` | The CLI | planned |
+| `boxface-manifatura` | manifatura's `Env` on a VM, and a VM per session | planned |
+| `boxface-testing` | Store checks, a fake worker backend, the guest agent over a Unix socket | planned |
+
+## Documentation
+
+- [Philosophy](docs/philosophy.md): what Boxface is, what it leaves to apps, and how to tell where a change belongs
+- [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
+- [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent
+
+The Go version's [architecture](../docs/ARCHITECTURE.md), [design docs](../docs/designs/) and [research results](../docs/research/) still describe the system's behaviour and the evidence behind it.
+
+## Development
+
+```sh
+task rust:lint     # rustfmt, clippy and rustdoc, warnings as errors
+task rust:test     # tests
+```
+
+Rust 1.91 or newer. CI runs both on every change under `rust/`.
+
+## Licence
+
+Licensed under the [Apache License 2.0](../LICENSE).
