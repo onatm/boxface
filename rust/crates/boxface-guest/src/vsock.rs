@@ -1,11 +1,10 @@
-//! vsock, on Linux: connections from the host, and the ready signal.
+//! vsock, on Linux: connections from the host.
 
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_vsock::{VMADDR_CID_ANY, VMADDR_CID_HOST, VsockAddr, VsockListener, VsockStream};
@@ -36,26 +35,6 @@ pub fn incoming(port: u32) -> io::Result<ReceiverStream<io::Result<Connection>>>
         }
     });
     Ok(ReceiverStream::new(rx))
-}
-
-/// Tells the host on vsock `port` that the guest agent serves: writes `ready\n`, waiting
-/// `retry` between attempts until the host takes it.
-pub async fn announce_ready(port: u32, retry: Duration) {
-    loop {
-        match send_ready(port).await {
-            Ok(()) => return,
-            Err(e) => {
-                tracing::debug!(error = %e, "ready signal not delivered; retrying");
-                tokio::time::sleep(retry).await;
-            }
-        }
-    }
-}
-
-async fn send_ready(port: u32) -> io::Result<()> {
-    let mut stream = VsockStream::connect(VsockAddr::new(VMADDR_CID_HOST, port)).await?;
-    stream.write_all(b"ready\n").await?;
-    AsyncWriteExt::shutdown(&mut stream).await
 }
 
 impl Connected for Connection {

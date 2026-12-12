@@ -37,6 +37,14 @@ end=$(date +%s)
 
 tree="$work/image/rootfs"
 for extra in ${EXTRA_TREES:-}; do cp -a --no-preserve=ownership "$extra"/. "$tree"/; done
+# The Rust guest agent, while the Go version is the one in use: only when BOXFACE_GUEST names its
+# static binary (task rust:guest).
+if [ -n "${BOXFACE_GUEST:-}" ]; then
+  [ -x "$BOXFACE_GUEST" ] || { echo "BOXFACE_GUEST: $BOXFACE_GUEST is not an executable" >&2; exit 1; }
+  cp -a --no-preserve=ownership "$here/guest-agent"/. "$tree"/
+  install -D -m 0755 "$BOXFACE_GUEST" "$tree/usr/local/bin/boxface-guest"
+  ln -sfn ../boxface-guest.service "$tree/etc/systemd/system/multi-user.target.wants/boxface-guest.service"
+fi
 fail=0
 if compgen -G "$tree/etc/ssh/ssh_host_*" > /dev/null; then echo "SSH host keys baked into image" >&2; fail=1; fi
 machine_id="$(cat "$tree/etc/machine-id" 2>/dev/null || true)"
@@ -56,6 +64,16 @@ for f in usr/local/sbin/boxface-data-init usr/local/sbin/boxface-keys usr/sbin/s
   [ -x "$tree/$f" ] || contract "/$f missing"
 done
 [ "$(head -c 4 "$tree/usr/local/bin/boxface-run" 2>/dev/null)" = $'\x7fELF' ] || contract "/usr/local/bin/boxface-run is not the Go launcher"
+if [ -e "$tree/usr/local/bin/boxface-guest" ]; then
+  [ "$(head -c 4 "$tree/usr/local/bin/boxface-guest")" = $'\x7fELF' ] || contract "/usr/local/bin/boxface-guest is not the guest agent"
+  [ -L "$tree/etc/systemd/system/multi-user.target.wants/boxface-guest.service" ] || contract "boxface-guest.service not enabled"
+  unit="$tree/etc/systemd/system/boxface-guest.service"
+  grep -qx 'User=dev' "$unit" 2>/dev/null || contract "the guest agent must run as dev"
+  grep -qx 'Type=notify' "$unit" 2>/dev/null || contract "the guest agent must tell systemd when it serves (Type=notify)"
+  grep -qx 'After=boxface-guest.service' "$tree/etc/systemd/system/boxface-ready.service.d/guest-agent.conf" 2>/dev/null \
+    || contract "boxface-ready.service must wait for the guest agent"
+  grep -qE '^port = [0-9]+$' "$tree/etc/boxface/guest.toml" 2>/dev/null || contract "/etc/boxface/guest.toml must set port"
+fi
 sshd_conf="$tree/etc/ssh/sshd_config.d/boxface.conf"
 grep -qx 'HostKey /var/lib/boxface/ssh/ssh_host_ed25519_key' "$sshd_conf" 2>/dev/null || contract "sshd must use the host key from the data disk"
 grep -qE '^AuthorizedKeysFile /run/boxface/authorized_keys' "$sshd_conf" 2>/dev/null || contract "sshd must read /run/boxface/authorized_keys"

@@ -133,16 +133,12 @@ image = "/var/lib/boxface/images/builder"
 
 ```toml
 port = 1026
-ready_port = 1024
-ready_retry = "1s"
 ```
 
 | Key | Meaning |
 | --- | --- |
 | `port` | the vsock port the guest agent serves gRPC on |
-| `ready_port` | the host port it sends its ready signal to |
-| `ready_retry` | how long it waits before sending the ready signal again while the host isn't listening |
 
-The guest agent runs as whichever user starts it: the image's systemd unit names the guest user with `User=`.
+The rest is the image's systemd unit, `images/guest-agent/etc/systemd/system/boxface-guest.service`: the user it runs as (`User=`), the environment its commands get, and the ready signal, which `boxface-ready.service` sends once the guest agent tells systemd it serves.
 
-The image build writes this file, and the image contract checks that it is there.
+The image build installs this file, and the image contract checks that it sets `port`.
