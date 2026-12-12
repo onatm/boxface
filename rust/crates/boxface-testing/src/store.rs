@@ -3,10 +3,11 @@
 use std::future::Future;
 
 use boxface_core::{
-    AuditAction, CreateParams, DesiredState, DiskGib, EnvironmentId, EnvironmentName, Finish,
-    IdempotencyKey, ImageId, LifecycleStore, Limits, MemoryMib, ObservedState, Operation,
-    OperationError, OperationKind, OperationState, OwnerId, Refusal, RequestHash, Resource,
-    Resources, Retention, Step, StopCause, StoreError, Submission, Submitted, Timestamp, Vcpus,
+    AuditAction, Cleanup, CreateParams, DesiredState, DiskDisposal, DiskGib, EnvironmentId,
+    EnvironmentName, Finish, IdempotencyKey, ImageId, LifecycleStore, Limits, MemoryMib,
+    ObservedState, Operation, OperationError, OperationKind, OperationState, OwnerId, Reconciled,
+    Refusal, RequestHash, Resource, Resources, Retention, Step, StopCause, StoreError, Submission,
+    Submitted, Timestamp, Vcpus,
 };
 
 /// Runs every check against a store, each on a fresh one from `fresh`.
@@ -321,7 +322,9 @@ async fn names_are_unique_per_owner_until_deleted(store: impl LifecycleStore) ->
         submission(
             &alice,
             created.target,
-            OperationKind::Delete { purge: false },
+            OperationKind::Delete {
+                disk: DiskDisposal::Retain,
+            },
         ),
     )
     .await?;
@@ -507,7 +510,7 @@ async fn a_failure_cleaned_up_stops_the_environment(store: impl LifecycleStore) 
     let error = step_failed(Step::StartVm);
     let finish = Finish::Failed {
         error: error.clone(),
-        cleaned_up: true,
+        cleanup: Cleanup::Done,
     };
     run(&store, &created, finish).await?;
     let environment = environment(&store, &created).await?;
@@ -545,7 +548,7 @@ async fn a_failure_not_cleaned_up_leaves_an_error(store: impl LifecycleStore) ->
     let error = step_failed(Step::StopVm);
     let finish = Finish::Failed {
         error: error.clone(),
-        cleaned_up: false,
+        cleanup: Cleanup::NotDone,
     };
     run(&store, &stop, finish).await?;
     let environment = environment(&store, &created).await?;
@@ -579,15 +582,15 @@ async fn finishing_needs_a_running_operation(store: impl LifecycleStore) -> Outc
 
 async fn a_delete_keeps_the_disk_unless_asked_to_purge_it(store: impl LifecycleStore) -> Outcome {
     let alice = owner("alice");
-    for (name, purge, retention) in [
-        ("kept", false, Retention::Retained),
-        ("purged", true, Retention::Purged),
+    for (name, disk, retention) in [
+        ("kept", DiskDisposal::Retain, Retention::Retained),
+        ("purged", DiskDisposal::Purge, Retention::Purged),
     ] {
         let created = new(&store, create(&alice, name)).await?;
         run(&store, &created, Finish::Succeeded).await?;
         let delete = new(
             &store,
-            submission(&alice, created.target, OperationKind::Delete { purge }),
+            submission(&alice, created.target, OperationKind::Delete { disk }),
         )
         .await?;
         run(&store, &delete, Finish::Succeeded).await?;
@@ -613,11 +616,22 @@ async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleSt
     let target = created.target;
     let delete = new(
         &store,
-        submission(&alice, target, OperationKind::Delete { purge: false }),
+        submission(
+            &alice,
+            target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Retain,
+            },
+        ),
     )
     .await?;
     run(&store, &delete, Finish::Succeeded).await?;
-    for kind in [OperationKind::Start, OperationKind::Delete { purge: false }] {
+    for kind in [
+        OperationKind::Start,
+        OperationKind::Delete {
+            disk: DiskDisposal::Retain,
+        },
+    ] {
         let refusal = refused(&store, submission(&alice, target, kind)).await?;
         eq(
             "a request for a deleted environment",
@@ -627,7 +641,13 @@ async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleSt
     }
     let purge = new(
         &store,
-        submission(&alice, target, OperationKind::Delete { purge: true }),
+        submission(
+            &alice,
+            target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Purge,
+            },
+        ),
     )
     .await?;
     run(&store, &purge, Finish::Succeeded).await?;
@@ -638,7 +658,13 @@ async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleSt
     )?;
     let again = refused(
         &store,
-        submission(&alice, target, OperationKind::Delete { purge: true }),
+        submission(
+            &alice,
+            target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Purge,
+            },
+        ),
     )
     .await?;
     eq("purging again", again, Refusal::Deleted)
@@ -670,7 +696,13 @@ async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {
     // A deleted environment no longer counts, but its retained disk still does.
     let delete = new(
         &store,
-        submission(&alice, first.target, OperationKind::Delete { purge: false }),
+        submission(
+            &alice,
+            first.target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Retain,
+            },
+        ),
     )
     .await?;
     run(&store, &delete, Finish::Succeeded).await?;
@@ -685,7 +717,13 @@ async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {
     )?;
     let purge = new(
         &store,
-        submission(&alice, first.target, OperationKind::Delete { purge: true }),
+        submission(
+            &alice,
+            first.target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Purge,
+            },
+        ),
     )
     .await?;
     run(&store, &purge, Finish::Succeeded).await?;
@@ -710,7 +748,7 @@ async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleS
         .collect();
     eq("the idle running environments", running, vec![idle.target])?;
     let stopped = store.stop_lost(idle.target, now()).await.map_err(failed)?;
-    eq("stopping the idle one", stopped, true)?;
+    eq("stopping the idle one", stopped, Reconciled::Stopped)?;
     let environment = environment(&store, &idle).await?;
     eq(
         "its observed state",
@@ -725,9 +763,13 @@ async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleS
         DesiredState::Stopped,
     )?;
     let stopped = store.stop_lost(busy.target, now()).await.map_err(failed)?;
-    eq("stopping one with an operation to run", stopped, false)?;
+    eq(
+        "stopping one with an operation to run",
+        stopped,
+        Reconciled::Unchanged,
+    )?;
     let stopped = store.stop_lost(idle.target, now()).await.map_err(failed)?;
-    eq("stopping a stopped one", stopped, false)
+    eq("stopping a stopped one", stopped, Reconciled::Unchanged)
 }
 
 async fn every_request_is_audited(store: impl LifecycleStore) -> Outcome {

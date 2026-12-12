@@ -22,7 +22,7 @@ mod resources;
 mod store;
 mod worker;
 
-pub use access::{Access, AccessError, NoSharing, Principal, Role};
+pub use access::{Access, AccessError, NoSharing, Principal, Privilege, Role};
 pub use async_trait::async_trait;
 pub use audit::{AuditAction, AuditEvent};
 pub use boxface::{Boxface, CreateRequest, Error};
@@ -33,10 +33,12 @@ pub use id::{
     ProfileRevisionId, RequestHash,
 };
 pub use jiff::Timestamp;
-pub use operation::{CreateParams, Operation, OperationError, OperationKind, OperationState, Step};
+pub use operation::{
+    CreateParams, DiskDisposal, Operation, OperationError, OperationKind, OperationState, Step,
+};
 pub use resources::{DiskGib, MemoryMib, Resources, Vcpus};
 pub use store::{
-    DesiredChange, Effects, Finish, LifecycleStore, Limits, Refusal, Resource, StoreError,
-    Submission, Submitted, Usage,
+    Cleanup, DesiredChange, Effects, Finish, LifecycleStore, Limits, Reconciled, Refusal, Resource,
+    StoreError, Submission, Submitted, Usage,
 };
 pub use worker::{Worker, WorkerError};

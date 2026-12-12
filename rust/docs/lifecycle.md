@@ -17,7 +17,7 @@ An environment has two states:
 
 `Stopped` says why when it wasn't asked: `StopCause::VmLost` when a running VM was found gone, or `StartFailed` when creating or starting it failed and what had started was cleaned up. `Error` is for a failure nothing could clean up.
 
-Its `DataDisk` is `Attached` while the environment exists. Deleting the environment keeps it as `Retained`, unless the delete asks to purge it; a retained disk counts against capacity until it is `Purged`.
+Its `DataDisk` is `Attached` while the environment exists. Deleting the environment keeps it as `Retained` (`DiskDisposal::Retain`), or removes it (`DiskDisposal::Purge`); a retained disk counts against capacity until it is `Purged`.
 
 ## Operations
 
@@ -28,7 +28,7 @@ An `Operation` has an `OperationKind`, with what it was given once the request w
 | `Create(CreateParams)` | `create_disk`, `create_network`, `start_vm`, `wait_ready` | `Starting` | `Running` |
 | `Start` | `create_network`, `start_vm`, `wait_ready` | `Starting` | `Running` |
 | `Stop` | `stop_vm`, `remove_network` | `Stopping` | `Stopped` |
-| `Delete { purge }` | `stop_vm`, `remove_network`, and `purge_disk` if `purge` | `Deleting` | `Deleted` |
+| `Delete { disk }` | `stop_vm`, `remove_network`, and `purge_disk` for `DiskDisposal::Purge` | `Deleting` | `Deleted` |
 
 Each step is safe to run again, and is recorded when it finishes. An operation interrupted by a restart stays `Running` and runs again from the first step not recorded. When a step of a create or a start fails, what it started is cleaned up: the VM is stopped and its network removed.
 
@@ -42,7 +42,7 @@ A request may carry an `IdempotencyKey`, scoped to its owner and the kind of ope
 
 ## Who may do what
 
-A `Principal` is who sent a request, as the app's identity found it: an owner, and whether they are an admin. An owner may do anything with their own environments. For an environment that isn't theirs, the app's `Access` answers with a `Role` (`Use` or `Manage`) or nothing. `NoSharing` answers nothing, for no users or one.
+A `Principal` is who sent a request, as the app's identity found it: an owner, and their `Privilege`: `User`, or `Admin`, who may also manage what is the host's (images, profiles, templates and limits). An owner may do anything with their own environments. For an environment that isn't theirs, the app's `Access` answers with a `Role` (`Use` or `Manage`) or nothing. `NoSharing` answers nothing, for no users or one.
 
 ## The audit log
 

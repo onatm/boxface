@@ -10,9 +10,10 @@ use serde::Serialize;
 use tokio::sync::Mutex;
 
 use crate::{
-    Access, AccessError, CreateParams, Environment, EnvironmentId, Finish, IdempotencyKey,
-    LifecycleStore, Limits, Operation, OperationError, OperationKind, Principal, Refusal,
-    RequestHash, Role, Step, StoreError, Submission, Submitted, Worker, WorkerError,
+    Access, AccessError, Cleanup, CreateParams, DiskDisposal, Environment, EnvironmentId, Finish,
+    IdempotencyKey, LifecycleStore, Limits, Operation, OperationError, OperationKind, Principal,
+    Reconciled, Refusal, RequestHash, Role, Step, StoreError, Submission, Submitted, Worker,
+    WorkerError,
 };
 
 /// Boxface's lifecycle: requests become operations, kept in the store before anything is done,
@@ -167,16 +168,16 @@ impl Boxface {
         self.change(principal, id, OperationKind::Stop, key).await
     }
 
-    /// Deletes an environment, keeping its disk unless `purge`. A deleted environment's retained
-    /// disk can be purged later with `purge`.
+    /// Deletes an environment, and retains or purges its disk. A deleted environment's retained
+    /// disk can be purged later.
     pub async fn delete(
         &self,
         principal: &Principal,
         id: EnvironmentId,
-        purge: bool,
+        disk: DiskDisposal,
         key: Option<IdempotencyKey>,
     ) -> Result<Operation, Error> {
-        self.change(principal, id, OperationKind::Delete { purge }, key)
+        self.change(principal, id, OperationKind::Delete { disk }, key)
             .await
     }
 
@@ -224,17 +225,17 @@ impl Boxface {
         struct Request {
             environment: EnvironmentId,
             #[serde(skip_serializing_if = "Option::is_none")]
-            purge: Option<bool>,
+            disk: Option<DiskDisposal>,
         }
-        let purge = match kind {
-            OperationKind::Delete { purge } => Some(purge),
+        let disk = match kind {
+            OperationKind::Delete { disk } => Some(disk),
             _ => None,
         };
         let hash = hash(
             kind.name(),
             &Request {
                 environment: id,
-                purge,
+                disk,
             },
         );
         let submission = Submission {
@@ -305,7 +306,7 @@ impl Boxface {
             }
             let result = self.inner.stop_lost(&environment).await;
             self.inner.busy.lock().await.remove(&environment.id);
-            if result? {
+            if result? == Reconciled::Stopped {
                 stopped.push(environment.id);
             }
             // A request may have come while it was held.
@@ -354,7 +355,7 @@ impl Inner {
             let error = OperationError::Internal {
                 message: "its environment is not in the store".into(),
             };
-            return self.finish(operation, error, false).await;
+            return self.finish(operation, error, Cleanup::NotDone).await;
         };
         for step in operation.kind.steps() {
             if done.contains(step) {
@@ -365,8 +366,12 @@ impl Inner {
                     step: *step,
                     message,
                 };
-                let cleaned_up = operation.kind.cleans_up() && self.clean_up(&environment).await;
-                return self.finish(operation, error, cleaned_up).await;
+                let cleanup = if operation.kind.cleans_up() {
+                    self.clean_up(&environment).await
+                } else {
+                    Cleanup::NotDone
+                };
+                return self.finish(operation, error, cleanup).await;
             }
             self.store
                 .complete_step(operation.id, *step, Timestamp::now())
@@ -381,9 +386,9 @@ impl Inner {
         &self,
         operation: &Operation,
         error: OperationError,
-        cleaned_up: bool,
+        cleanup: Cleanup,
     ) -> Result<(), StoreError> {
-        let finish = Finish::Failed { error, cleaned_up };
+        let finish = Finish::Failed { error, cleanup };
         self.store
             .finish(operation.id, finish, Timestamp::now())
             .await
@@ -403,14 +408,17 @@ impl Inner {
         }
     }
 
-    /// Stops what a failed create or start left running. Says whether both steps worked.
-    async fn clean_up(&self, environment: &Environment) -> bool {
-        let stopped = self.step(Step::StopVm, environment).await.is_ok();
-        let removed = self.step(Step::RemoveNetwork, environment).await.is_ok();
-        stopped && removed
+    /// Stops what a failed create or start left running: done only if both steps worked.
+    async fn clean_up(&self, environment: &Environment) -> Cleanup {
+        let stopped = self.step(Step::StopVm, environment).await;
+        let removed = self.step(Step::RemoveNetwork, environment).await;
+        match (stopped, removed) {
+            (Ok(()), Ok(())) => Cleanup::Done,
+            _ => Cleanup::NotDone,
+        }
     }
 
-    async fn stop_lost(&self, environment: &Environment) -> Result<bool, Error> {
+    async fn stop_lost(&self, environment: &Environment) -> Result<Reconciled, Error> {
         self.worker.run(Step::RemoveNetwork, environment).await?;
         Ok(self
             .store

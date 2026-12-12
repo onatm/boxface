@@ -4,10 +4,10 @@ use std::path::Path;
 use std::str::FromStr;
 
 use boxface_core::{
-    AuditAction, AuditEvent, DataDisk, DesiredState, Environment, EnvironmentId, Finish,
-    IdempotencyKey, LifecycleStore, ObservedState, Operation, OperationId, OperationKind,
-    OperationState, OwnerId, Refusal, RequestHash, Resources, Retention, Step, StopCause,
-    StoreError, Submission, Submitted, Timestamp, Usage, async_trait,
+    AuditAction, AuditEvent, DataDisk, DesiredState, DiskDisposal, Environment, EnvironmentId,
+    Finish, IdempotencyKey, LifecycleStore, ObservedState, Operation, OperationId, OperationKind,
+    OperationState, OwnerId, Reconciled, Refusal, RequestHash, Resources, Retention, Step,
+    StopCause, StoreError, Submission, Submitted, Timestamp, Usage, async_trait,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -271,7 +271,7 @@ impl LifecycleStore for SqliteStore {
         .collect()
     }
 
-    async fn stop_lost(&self, id: EnvironmentId, at: Timestamp) -> Result<bool, StoreError> {
+    async fn stop_lost(&self, id: EnvironmentId, at: Timestamp) -> Result<Reconciled, StoreError> {
         let stopped = ObservedState::Stopped {
             cause: Some(StopCause::VmLost),
         };
@@ -289,7 +289,11 @@ impl LifecycleStore for SqliteStore {
         .execute(&self.pool)
         .await
         .map_err(StoreError::backend)?;
-        Ok(done.rows_affected() > 0)
+        Ok(if done.rows_affected() > 0 {
+            Reconciled::Stopped
+        } else {
+            Reconciled::Unchanged
+        })
     }
 
     async fn audit(&self, owner: &OwnerId) -> Result<Vec<AuditEvent>, StoreError> {
@@ -395,8 +399,12 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
             let Some(environment) = environment(tx, &s.owner, s.target).await? else {
                 return Ok(Submitted::Refused(Refusal::NotFound));
             };
-            let purging_retained = matches!(kind, OperationKind::Delete { purge: true })
-                && environment.disk.retention == Retention::Retained;
+            let purging_retained = matches!(
+                kind,
+                OperationKind::Delete {
+                    disk: DiskDisposal::Purge
+                }
+            ) && environment.disk.retention == Retention::Retained;
             if environment.desired == DesiredState::Deleted && !purging_retained {
                 return Ok(Submitted::Refused(Refusal::Deleted));
             }

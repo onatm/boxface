@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use boxface_core::{
     Access, AccessError, AuditAction, Boxface, CreateParams, CreateRequest, DesiredState,
-    Environment, EnvironmentName, Error, IdempotencyKey, ImageId, Limits, NoSharing, ObservedState,
-    Operation, OperationError, OperationId, OperationState, OwnerId, Principal, Refusal, Resource,
-    Resources, Role, Step, StopCause, async_trait,
+    DiskDisposal, Environment, EnvironmentName, Error, IdempotencyKey, ImageId, Limits, NoSharing,
+    ObservedState, Operation, OperationError, OperationId, OperationState, OwnerId, Principal,
+    Privilege, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
 };
 use boxface_store::SqliteStore;
 use boxface_testing::FakeWorker;
@@ -16,7 +16,7 @@ use boxface_testing::FakeWorker;
 fn principal(owner: &str) -> Principal {
     Principal {
         owner: OwnerId::try_from(owner).unwrap(),
-        admin: false,
+        privilege: Privilege::User,
     }
 }
 
@@ -319,7 +319,9 @@ async fn access_decides_what_others_may_do() {
         Err(Error::NotFound)
     ));
     assert!(matches!(
-        boxface.delete(&bob, created.target, false, None).await,
+        boxface
+            .delete(&bob, created.target, DiskDisposal::Retain, None)
+            .await,
         Err(Error::NotAllowed)
     ));
     let stop = boxface.stop(&bob, created.target, None).await.unwrap();

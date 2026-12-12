@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::{
-    AuditEvent, DesiredState, Environment, EnvironmentId, IdempotencyKey, ObservedState, Operation,
-    OperationError, OperationId, OperationKind, OperationState, OwnerId, RequestHash, Retention,
-    Step, StopCause,
+    AuditEvent, DesiredState, DiskDisposal, Environment, EnvironmentId, IdempotencyKey,
+    ObservedState, Operation, OperationError, OperationId, OperationKind, OperationState, OwnerId,
+    RequestHash, Retention, Step, StopCause,
 };
 
 /// Environments, their data disks, operations and their steps, and the audit log.
@@ -79,8 +79,8 @@ pub trait LifecycleStore: Send + Sync {
     async fn running_idle(&self) -> Result<Vec<Environment>, StoreError>;
 
     /// Marks an environment whose VM was found gone as stopped, and asks for it to stay
-    /// stopped, if it is still seen running with no operation unfinished. Says whether it was.
-    async fn stop_lost(&self, id: EnvironmentId, at: Timestamp) -> Result<bool, StoreError>;
+    /// stopped, if it is still seen running with no operation unfinished.
+    async fn stop_lost(&self, id: EnvironmentId, at: Timestamp) -> Result<Reconciled, StoreError>;
 
     /// The audit log of the owner's environments, oldest first.
     async fn audit(&self, owner: &OwnerId) -> Result<Vec<AuditEvent>, StoreError>;
@@ -246,8 +246,26 @@ pub enum Finish {
         /// What failed.
         error: OperationError,
         /// Whether what the operation had started was cleaned up.
-        cleaned_up: bool,
+        cleanup: Cleanup,
     },
+}
+
+/// Whether what a failed operation had started was cleaned up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cleanup {
+    /// The VM was stopped and its network removed.
+    Done,
+    /// Nothing needed cleaning up, or cleaning up failed.
+    NotDone,
+}
+
+/// What [`LifecycleStore::stop_lost`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reconciled {
+    /// The environment was marked stopped.
+    Stopped,
+    /// It wasn't running with nothing to run, so it was left as it was.
+    Unchanged,
 }
 
 /// What finishing an operation changes, worked out here so that every store does the same.
@@ -287,14 +305,18 @@ impl Finish {
                 observed: kind.after(),
                 desired: None,
                 retention: match kind {
-                    OperationKind::Delete { purge: true } => Some(Retention::Purged),
-                    OperationKind::Delete { purge: false } => Some(Retention::Retained),
+                    OperationKind::Delete {
+                        disk: DiskDisposal::Purge,
+                    } => Some(Retention::Purged),
+                    OperationKind::Delete {
+                        disk: DiskDisposal::Retain,
+                    } => Some(Retention::Retained),
                     _ => None,
                 },
             },
-            Self::Failed { error, cleaned_up } => {
+            Self::Failed { error, cleanup } => {
                 let message = error.to_string();
-                let (observed, desired) = if *cleaned_up {
+                let (observed, desired) = if *cleanup == Cleanup::Done {
                     (
                         ObservedState::Stopped {
                             cause: Some(StopCause::StartFailed { message }),
@@ -383,7 +405,7 @@ mod tests {
                 step: Step::WaitReady,
                 message: "timed out".into(),
             },
-            cleaned_up: true,
+            cleanup: Cleanup::Done,
         };
         let effects = finish.effects(&OperationKind::Start);
         assert_eq!(
