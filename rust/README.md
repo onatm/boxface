@@ -11,8 +11,8 @@ Each crate is added in the phase that builds it.
 | Crate | What it is | Status |
 | --- | --- | --- |
 | [`boxface-proto`](crates/boxface-proto) | The [guest protocol](docs/guest-protocol.md): gRPC services over vsock, and checked values | built |
-| [`boxface-guest`](crates/boxface-guest) | The [guest agent](docs/guest-agent.md): a static binary in the image that runs commands, reads and writes files, and relays ports | commands and files built; background processes and ports next |
-| [`boxface-client`](crates/boxface-client) | The host's side of the guest protocol: a typed client | commands and files built; background processes and ports next |
+| [`boxface-guest`](crates/boxface-guest) | The [guest agent](docs/guest-agent.md): a static binary in the image that runs commands, reads and writes files, and relays ports | built |
+| [`boxface-client`](crates/boxface-client) | The host's side of the guest protocol: a typed client | built |
 | `boxface-core` | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | planned |
 | `boxface-store` | Store backends: SQLite and Postgres | planned |
 | `boxface-identity` | Who sent a request: local, Tailscale, an auth server's tokens; grants | planned |
@@ -29,7 +29,7 @@ Each crate is added in the phase that builds it.
 
 - [Philosophy](docs/philosophy.md): what Boxface is, what it leaves to apps, and how to tell where a change belongs
 - [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
-- [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, running commands and working with files
+- [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, commands, background processes, files and ports
 - [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent
 
 The Go version's [architecture](../docs/ARCHITECTURE.md), [design docs](../docs/designs/) and [research results](../docs/research/) still describe the system's behaviour and the evidence behind it.

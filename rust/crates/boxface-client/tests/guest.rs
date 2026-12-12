@@ -5,8 +5,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use boxface_client::{ErrorKind, Event, Exec, FileKind, Guest, Signal, Spawn, TtySize, connect};
-use boxface_proto::{Argv, GuestPath, MAX_CHUNK, Variable, v1};
+use boxface_client::{
+    Background, ErrorKind, Event, Exec, FileKind, Guest, ProcessInfo, Signal, Spawn, TtySize,
+    connect,
+};
+use boxface_proto::{Argv, GuestPath, MAX_CHUNK, Port, ProcessName, Variable, v1};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -374,17 +377,6 @@ async fn files_are_removed() {
 }
 
 #[tokio::test]
-async fn calls_the_guest_agent_does_not_have_yet_are_unimplemented() {
-    let h = Harness::new().await;
-    let channel = connect::unix(&h.dir.path().join("guest.sock"), &OPTIONS)
-        .await
-        .unwrap();
-    let mut ports = v1::ports_client::PortsClient::new(channel);
-    let status = ports.listening(v1::ListeningRequest {}).await.unwrap_err();
-    assert_eq!(status.code(), tonic::Code::Unimplemented);
-}
-
-#[tokio::test]
 async fn through_firecracker_s_vsock_handshake() {
     let dir = TempDir::new().unwrap();
     let uds = dir.path().join("v.sock");
@@ -425,4 +417,141 @@ async fn a_refused_handshake_is_unavailable() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unavailable);
+}
+
+fn name(name: &str) -> ProcessName {
+    ProcessName::try_from(name.to_owned()).unwrap()
+}
+
+/// The background process `name` once `done` holds for it, within a few seconds.
+async fn until(guest: &Guest, name: &str, done: impl Fn(&ProcessInfo) -> bool) -> ProcessInfo {
+    for _ in 0..100 {
+        let processes = guest.processes().await.unwrap();
+        if let Some(info) = processes
+            .into_iter()
+            .find(|p| p.name.as_str() == name && done(p))
+        {
+            return info;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{name} never got there");
+}
+
+#[tokio::test]
+async fn a_background_process_outlives_its_call_until_stopped() {
+    let h = Harness::new().await;
+    let log = h.path("server.log");
+    let server = Background::new(
+        name("server"),
+        sh("echo listening; exec sleep 30"),
+        log.clone(),
+    )
+    .cwd(h.root());
+    let pid = h.guest.start(server.clone()).await.unwrap();
+
+    let running = until(&h.guest, "server", |p| p.exited.is_none()).await;
+    assert_eq!((running.pid, &running.log), (pid, &log));
+    assert!(running.started.elapsed().unwrap() < Duration::from_secs(60));
+    let again = h.guest.start(server.clone()).await.unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::AlreadyExists);
+
+    // It has started once it says so.
+    while h.guest.read(&log, 0, None).await.unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    h.guest
+        .stop(&name("server"), Signal::Terminate)
+        .await
+        .unwrap();
+    let stopped = until(&h.guest, "server", |p| p.exited.is_some()).await;
+    assert_eq!(stopped.exited, Some(128 + 15));
+    assert_eq!(h.contents(&log).await, "listening\n");
+    let ended = h
+        .guest
+        .stop(&name("server"), Signal::Kill)
+        .await
+        .unwrap_err();
+    assert_eq!(ended.kind(), ErrorKind::FailedPrecondition);
+
+    // An ended process is replaced by starting its name again.
+    let restarted = h.guest.start(server).await.unwrap();
+    assert_ne!(restarted, pid);
+    h.guest.stop(&name("server"), Signal::Kill).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_background_process_that_ends_keeps_its_exit_code() {
+    let h = Harness::new().await;
+    let job = Background::new(name("job"), sh("exit 7"), h.path("job.log"));
+    h.guest.start(job).await.unwrap();
+    let ended = until(&h.guest, "job", |p| p.exited.is_some()).await;
+    assert_eq!(ended.exited, Some(7));
+    let unknown = h
+        .guest
+        .stop(&name("other"), Signal::Kill)
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.kind(), ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn a_port_is_forwarded_both_ways() {
+    let h = Harness::new().await;
+    // The "guest" is this machine: a server on its 127.0.0.1 answers in upper case.
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = Port::try_from(u32::from(server.local_addr().unwrap().port())).unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = server.accept().await.unwrap();
+        let mut request = Vec::new();
+        socket.read_to_end(&mut request).await.unwrap();
+        socket
+            .write_all(&request.to_ascii_uppercase())
+            .await
+            .unwrap();
+    });
+
+    let mut forwarded = h.guest.forward(port).await.unwrap();
+    let request: Vec<u8> = (0..MAX_CHUNK * 2 + 5)
+        .map(|i| b'a' + (i % 26) as u8)
+        .collect();
+    forwarded.write_all(&request).await.unwrap();
+    forwarded.shutdown().await.unwrap();
+    let mut response = Vec::new();
+    forwarded.read_to_end(&mut response).await.unwrap();
+    assert_eq!(response, request.to_ascii_uppercase());
+}
+
+#[tokio::test]
+async fn forwarding_to_a_closed_port_is_not_found() {
+    let h = Harness::new().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = Port::try_from(u32::from(listener.local_addr().unwrap().port())).unwrap();
+    drop(listener);
+    let err = h.guest.forward(port).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::NotFound);
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn listening_ports_name_their_program() {
+    let h = Harness::new().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = u32::from(listener.local_addr().unwrap().port());
+    let listening = h.guest.listening().await.unwrap();
+    let found = listening
+        .iter()
+        .find(|p| u32::from(p.port) == port)
+        .unwrap_or_else(|| panic!("{port} not in {listening:?}"));
+    assert_eq!(found.address.to_string(), "127.0.0.1");
+    assert_eq!(found.pid, Some(std::process::id()));
+    assert!(found.program.is_some());
+}
+
+#[tokio::test]
+#[cfg(not(target_os = "linux"))]
+async fn listening_ports_need_linux() {
+    let h = Harness::new().await;
+    let err = h.guest.listening().await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unimplemented);
 }

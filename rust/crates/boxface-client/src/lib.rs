@@ -5,10 +5,12 @@
 //! | Item | What it is |
 //! | --- | --- |
 //! | [`connect`] | A channel to a guest agent: through a Firecracker VM's vsock socket, or a Unix socket |
-//! | [`Guest`] | The calls: [`info`](Guest::info), [`exec`](Guest::exec), [`spawn`](Guest::spawn), and files |
+//! | [`Guest`] | The calls: [`info`](Guest::info), commands, background processes, files and ports |
 //! | [`Exec`], [`Execution`] | A command whose output goes to files, and its handle |
 //! | [`Spawn`], [`Spawned`], [`Event`] | A program spoken to over pipes, its handle, and what it does |
 //! | [`Control`], [`Signal`], [`TtySize`] | Input and signals for a running command |
+//! | [`Background`], [`ProcessInfo`] | A command that outlives its call, and what is known of it |
+//! | [`Forwarded`], [`ListeningPort`] | A TCP connection to a port in the guest, and a port something listens on |
 //! | [`Error`], [`ErrorKind`] | A failed call, and what kind of failure it is |
 //!
 //! A command never outlives its handle: dropping an [`Execution`] or a [`Spawned`] ends the
@@ -36,20 +38,24 @@
 //! # }
 //! ```
 
+mod background;
 pub mod connect;
 mod error;
+mod ports;
 mod process;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use boxface_proto::v1::{
-    self, agent_client::AgentClient, files_client::FilesClient, process_client::ProcessClient,
-    read_response, write_input,
+    self, agent_client::AgentClient, files_client::FilesClient, ports_client::PortsClient,
+    process_client::ProcessClient, read_response, write_input,
 };
-use boxface_proto::{GuestPath, MAX_CHUNK, MAX_MESSAGE};
+use boxface_proto::{GuestPath, MAX_CHUNK, MAX_MESSAGE, Port, ProcessName};
 use tonic::transport::Channel;
 
+pub use background::{Background, ProcessInfo};
 pub use error::{Error, ErrorKind};
+pub use ports::{Forwarded, ListeningPort};
 pub use process::{Control, Event, Exec, Execution, Signal, Spawn, Spawned, TtySize};
 
 /// The guest agent of one VM. Cheap to clone; every clone shares the channel.
@@ -58,6 +64,7 @@ pub struct Guest {
     agent: AgentClient<Channel>,
     process: ProcessClient<Channel>,
     files: FilesClient<Channel>,
+    ports: PortsClient<Channel>,
 }
 
 /// What [`Guest::info`] reports.
@@ -116,7 +123,10 @@ impl Guest {
             process: ProcessClient::new(channel.clone())
                 .max_decoding_message_size(MAX_MESSAGE)
                 .max_encoding_message_size(MAX_MESSAGE),
-            files: FilesClient::new(channel)
+            files: FilesClient::new(channel.clone())
+                .max_decoding_message_size(MAX_MESSAGE)
+                .max_encoding_message_size(MAX_MESSAGE),
+            ports: PortsClient::new(channel)
                 .max_decoding_message_size(MAX_MESSAGE)
                 .max_encoding_message_size(MAX_MESSAGE),
         }
@@ -142,6 +152,49 @@ impl Guest {
     /// Starts a program spoken to over pipes.
     pub async fn spawn(&self, command: Spawn) -> Result<Spawned, Error> {
         process::spawn(&mut self.process.clone(), command).await
+    }
+
+    /// Starts a background process, and returns its process id. [`ErrorKind::AlreadyExists`]
+    /// while one by that name runs; one that has ended is replaced.
+    pub async fn start(&self, process: Background) -> Result<u32, Error> {
+        let started = self.process.clone().start(process.into_request()).await?;
+        Ok(started.into_inner().pid)
+    }
+
+    /// The background processes, by name, including those that have ended until they are
+    /// started again.
+    pub async fn processes(&self) -> Result<Vec<ProcessInfo>, Error> {
+        let request = v1::ListProcessesRequest {};
+        let listed = self.process.clone().list(request).await?.into_inner();
+        listed
+            .processes
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect()
+    }
+
+    /// Signals a background process's group. [`ErrorKind::NotFound`] for an unknown name,
+    /// [`ErrorKind::FailedPrecondition`] for one that has ended.
+    pub async fn stop(&self, name: &ProcessName, signal: Signal) -> Result<(), Error> {
+        let request = v1::StopRequest {
+            name: name.as_str().to_owned(),
+            signal: v1::Signal::from(signal).into(),
+        };
+        self.process.clone().stop(request).await?;
+        Ok(())
+    }
+
+    /// Opens a TCP connection to `port` on the guest's `127.0.0.1`. [`ErrorKind::NotFound`]
+    /// when nothing listens there.
+    pub async fn forward(&self, port: Port) -> Result<Forwarded, Error> {
+        ports::forward(&mut self.ports.clone(), port).await
+    }
+
+    /// The TCP ports something listens on in the guest.
+    pub async fn listening(&self) -> Result<Vec<ListeningPort>, Error> {
+        let request = v1::ListeningRequest {};
+        let listening = self.ports.clone().listening(request).await?.into_inner();
+        listening.ports.into_iter().map(TryInto::try_into).collect()
     }
 
     /// Reads a file from byte `offset`, at most `max` bytes, or to the end when `max` is

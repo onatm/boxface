@@ -1,6 +1,6 @@
 # The guest agent and its client
 
-`boxface-guest` is the program in each VM that runs commands and works with files for the host. `boxface-client` is how the host calls it. They speak the [guest protocol](guest-protocol.md): gRPC over vsock in a VM, or over a Unix socket anywhere else.
+`boxface-guest` is the program in each VM that runs commands, works with files and reaches ports for the host. `boxface-client` is how the host calls it. "Guest agent" is the usual name for such a daemon, as in QEMU's guest agent; it has nothing to do with AI. Whatever drives the VM, whether a person's tools, a CI runner, an editor or a coding agent, uses the same calls. They speak the [guest protocol](guest-protocol.md): gRPC over vsock in a VM, or over a Unix socket anywhere else.
 
 Both are libraries first. The `boxface-guest` binary is a few lines that read [`guest.toml`](configuration.md), serve on vsock and send the ready signal. An app that wants the guest agent somewhere else, such as on a machine of its own or in a test, embeds `Guest` and gives it connections.
 
@@ -44,7 +44,7 @@ A channel carries every call over one connection, opens it again when it breaks,
 
 ## Running commands
 
-`Guest::exec` runs a command whose output goes to files, as manifatura's `Env::exec` does:
+`Guest::exec` runs a command whose output goes to files. Output of any length stays in the guest, and the caller reads the part it needs, often the end:
 
 ```rust
 use boxface_client::Exec;
@@ -57,13 +57,31 @@ let code = guest.exec(command).await?.wait().await?;
 let tail = guest.read_tail(&log, 4096).await?;
 ```
 
-`Exec` also takes variables (`env`), streamed stdin (`stdin`) and a terminal (`tty`). `Guest::spawn` runs a program spoken to over pipes, such as an MCP server on stdio, and `Spawned::next` yields what it writes and how it exits.
+`Exec` also takes variables (`env`), streamed stdin (`stdin`) and a terminal (`tty`). `Guest::spawn` runs a program spoken to over pipes, such as a language server, and `Spawned::next` yields what it writes and how it exits.
 
-**A command never outlives its handle.** Dropping an `Execution` or a `Spawned` ends the call, and the guest agent kills the command's process group: a cancelled agent turn leaves nothing behind. When the command exits, what is left of its group is killed too. Programs meant to keep running are background processes, which come next.
+**A command never outlives its handle.** Dropping an `Execution` or a `Spawned` ends the call, and the guest agent kills the command's process group, so cancelled work leaves nothing behind. When the command exits, what is left of its group is killed too. Programs meant to keep running are background processes.
 
 **Control from another task.** `control()` returns a `Control` that sends stdin, signals and terminal sizes. Clone it freely: one task waits while another sends `Signal::Interrupt`. Once the handle is gone, a `Control` fails with `ErrorKind::Ended`.
 
-## Files
+## Background processes
+
+A dev server, a watcher or a long build keeps running after the call that started it. `Guest::start` runs one under a name, with its output in a log file:
+
+```rust
+use boxface_client::{Background, Signal};
+use boxface_proto::{Argv, GuestPath, ProcessName};
+
+let name = ProcessName::try_from("web".to_owned())?;
+let argv = Argv::try_from(vec!["npm".to_owned(), "run".to_owned(), "dev".to_owned()])?;
+let log = GuestPath::try_from("/tmp/web.log")?;
+guest.start(Background::new(name.clone(), argv, log.clone()).cwd(GuestPath::try_from("/workspace")?)).await?;
+
+let recent = guest.read_tail(&log, 8192).await?;
+guest.stop(&name, Signal::Terminate).await?;
+```
+
+`Guest::processes` lists them by name, with each one's exit code once it has ended. A name can be started again once its process has ended, not while it runs. When the guest agent stops, its background processes stop with it.
+
 
 | Call | Does |
 | --- | --- |
@@ -74,12 +92,21 @@ let tail = guest.read_tail(&log, 4096).await?;
 | `list(path)` | a directory's entries |
 | `remove(path)`, `remove_all(path)` | removes a file, a link or an empty directory; or a whole tree |
 
+## Ports
+
+`Guest::forward(port)` opens a TCP connection to a port on the guest's `127.0.0.1`. The `Forwarded` it returns reads and writes like a socket, so the host relays a connection of its own with `tokio::io::copy_bidirectional`. That is all a preview of a dev server needs:
+
+```rust
+let (mut browser, _) = listener.accept().await?;
+let mut guest_side = guest.forward(Port::try_from(3000)?).await?;
+tokio::io::copy_bidirectional(&mut browser, &mut guest_side).await?;
+```
+
+`Guest::listening` lists the ports something listens on, with the program for the guest user's own processes. It reads `/proc`, so it needs a Linux guest; elsewhere it is `Unimplemented`.
+
 ## Errors
 
 Every call returns `Result<_, boxface_client::Error>`. `Error::kind()` says what to act on: `NotFound`, `AlreadyExists`, `PermissionDenied`, `InvalidArgument`, `FailedPrecondition`, `ResourceExhausted`, `Unimplemented` (the image's guest agent is older than the host), `Unavailable` (the guest can't be reached), `Ended`, `Protocol` or `Internal`. `Error::message()` is for logs.
 
 Paths, commands and variables are checked before they are sent: a `GuestPath` is absolute, an `Argv` is never empty, and a `Variable`'s name is valid. So a call can't be malformed by mistake, and a variable's value never appears in `Debug` output.
 
-## Not built yet
-
-Background processes (`Process.Start`, `List`, `Stop`), port forwarding and listening ports answer `Unimplemented` until the next step of Phase 1.
