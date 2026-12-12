@@ -1,0 +1,33 @@
+[package]
+name = "boxface-worker"
+description = "Boxface's worker: the root process that runs VMs, networks and disks, its protocol, and a client for the lifecycle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+boxface-core.workspace = true
+hyper-util = { workspace = true, features = ["tokio"] }
+prost.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic.workspace = true
+tonic-prost.workspace = true
+tower = { workspace = true, features = ["util"] }
+tracing.workspace = true
+
+[build-dependencies]
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
