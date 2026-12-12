@@ -101,11 +101,13 @@ version = "0.0.0"
 dependencies = [
  "boxface-guest",
  "boxface-proto",
+ "bytes",
  "hyper-util",
  "tempfile",
  "thiserror",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tonic",
  "tower",
 ]

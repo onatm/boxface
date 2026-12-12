@@ -13,10 +13,12 @@ workspace = true
 
 [dependencies]
 boxface-proto.workspace = true
+bytes.workspace = true
 hyper-util = { workspace = true, features = ["tokio"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "sync"] }
 tokio-stream.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
 tonic.workspace = true
 tower = { workspace = true, features = ["util"] }
 

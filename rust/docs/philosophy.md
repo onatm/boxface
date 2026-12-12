@@ -39,7 +39,7 @@ Everything but the Firecracker backend runs on a laptop and in CI. The guest age
 
 1. Does it touch the host as root? Then it goes in the worker, from a validated specification.
 2. Is it a decision an app might make differently? Then it is a value in the configuration or a piece the app composes, not something core assumes.
-3. Does core learn about users, logins or coding agents? Then it belongs in an identity, an access check or `boxface-manifatura`.
+3. Does core or the guest protocol learn about users, logins or coding agents? Then it belongs in an identity, an access check or `boxface-manifatura`. A call in the guest protocol is justified by what any caller needs, not by one framework's API.
 4. Does a trait make a new promise? Then its checks get a new check.
 5. Does it report an outcome as a string, or as a flag beside an `Option`? Then it gets a type.
 6. Can it be tested without KVM? If not, say which host run covers it.

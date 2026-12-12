@@ -23,6 +23,8 @@ use crate::status;
 pub(crate) struct Process {
     /// Where a command runs when its call names no directory.
     pub(crate) home: PathBuf,
+    /// The background processes.
+    pub(crate) background: crate::background::Background,
 }
 
 type Outputs<O> = ReceiverStream<Result<O, Status>>;
@@ -69,29 +71,26 @@ impl process_server::Process for Process {
 
     async fn start(
         &self,
-        _: Request<v1::StartRequest>,
+        request: Request<v1::StartRequest>,
     ) -> Result<Response<v1::StartResponse>, Status> {
-        Err(Status::unimplemented(
-            "background processes are not built yet",
-        ))
+        let pid = self.background.start(request.into_inner(), &self.home)?;
+        Ok(Response::new(v1::StartResponse { pid }))
     }
 
     async fn list(
         &self,
         _: Request<v1::ListProcessesRequest>,
     ) -> Result<Response<v1::ListProcessesResponse>, Status> {
-        Err(Status::unimplemented(
-            "background processes are not built yet",
-        ))
+        let processes = self.background.list();
+        Ok(Response::new(v1::ListProcessesResponse { processes }))
     }
 
     async fn stop(
         &self,
-        _: Request<v1::StopRequest>,
+        request: Request<v1::StopRequest>,
     ) -> Result<Response<v1::StopResponse>, Status> {
-        Err(Status::unimplemented(
-            "background processes are not built yet",
-        ))
+        self.background.stop(request.get_ref())?;
+        Ok(Response::new(v1::StopResponse {}))
     }
 }
 
@@ -165,16 +164,16 @@ impl Output for v1::SpawnOutput {
 /// A process group. Dropping it kills every process left in the group, so nothing a command
 /// started outlives its call.
 #[derive(Debug)]
-struct Group(Pid);
+pub(crate) struct Group(Pid);
 
 impl Group {
-    fn new(pid: u32) -> Result<Self, Status> {
+    pub(crate) fn new(pid: u32) -> Result<Self, Status> {
         i32::try_from(pid)
             .map(|pid| Self(Pid::from_raw(pid)))
             .map_err(|_| Status::internal(format!("{pid}: not a process id")))
     }
 
-    fn signal(&self, signal: Signal) {
+    pub(crate) fn signal(&self, signal: Signal) {
         // The group may already be gone; there is nothing left to signal then.
         let _ = killpg(self.0, signal);
     }
@@ -399,7 +398,7 @@ async fn drive<I: Input, O: Output>(
     }
 }
 
-fn signal_of(signal: i32) -> Result<Signal, Status> {
+pub(crate) fn signal_of(signal: i32) -> Result<Signal, Status> {
     match v1::Signal::try_from(signal) {
         Ok(v1::Signal::Interrupt) => Ok(Signal::SIGINT),
         Ok(v1::Signal::Terminate) => Ok(Signal::SIGTERM),
@@ -411,20 +410,20 @@ fn signal_of(signal: i32) -> Result<Signal, Status> {
 }
 
 /// The exit code, or `128 + n` for a process ended by signal `n`.
-fn code(status: ExitStatus) -> i32 {
+pub(crate) fn code(status: ExitStatus) -> i32 {
     status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or_default())
 }
 
-fn cwd(cwd: Option<String>, home: &std::path::Path) -> Result<PathBuf, Status> {
+pub(crate) fn cwd(cwd: Option<String>, home: &std::path::Path) -> Result<PathBuf, Status> {
     Ok(match cwd {
         Some(cwd) => GuestPath::try_from(cwd)?.as_path().to_owned(),
         None => home.to_owned(),
     })
 }
 
-fn env(env: Vec<v1::Variable>) -> Result<Vec<Variable>, Status> {
+pub(crate) fn env(env: Vec<v1::Variable>) -> Result<Vec<Variable>, Status> {
     Ok(env
         .into_iter()
         .map(Variable::try_from)
