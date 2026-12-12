@@ -47,7 +47,8 @@ async fn a_file_keeps_what_was_running_across_a_restart() {
         kind,
         idempotency_key: None,
         limits: boxface_core::Limits::default(),
-        at: Timestamp::now(),
+        // What a store keeps: times to the microsecond.
+        at: Timestamp::from_microsecond(Timestamp::now().as_microsecond()).unwrap(),
     };
     let boxface_core::Submitted::New(operation) = store.submit(submission).await.unwrap() else {
         panic!("expected a new operation");

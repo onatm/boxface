@@ -13,6 +13,8 @@ use crate::{
 
 /// Environments, their data disks, operations and their steps, and the audit log.
 ///
+/// Times are kept to the microsecond; a store may drop anything finer.
+///
 /// `boxface-testing`'s `StoreChecks` runs the same checks against any implementation.
 #[async_trait]
 pub trait LifecycleStore: Send + Sync {

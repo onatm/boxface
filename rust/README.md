@@ -44,7 +44,7 @@ task rust:test     # tests
 task rust:guest    # the guest agent as a static Linux binary, for images
 ```
 
-Rust 1.91 or newer. CI runs both on every change under `rust/`.
+Rust 1.94 or newer. CI runs both on every change under `rust/`.
 
 ## Licence
 

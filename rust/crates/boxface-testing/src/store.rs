@@ -132,8 +132,10 @@ fn owner(name: &str) -> OwnerId {
     OwnerId::try_from(name).unwrap_or_else(|_| unreachable!("a valid owner"))
 }
 
+/// Now, to the microsecond: what a store keeps.
 fn now() -> Timestamp {
-    Timestamp::now()
+    let micros = Timestamp::now().as_microsecond();
+    Timestamp::from_microsecond(micros).unwrap_or_else(|_| unreachable!("now is in range"))
 }
 
 fn resources(vcpus: u32, memory: u32, disk: u32) -> Resources {
