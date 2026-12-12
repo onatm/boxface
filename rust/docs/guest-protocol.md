@@ -45,9 +45,10 @@ A failed call ends with a gRPC status. The host acts on the code; the message is
 | Code | Meaning |
 | --- | --- |
 | `INVALID_ARGUMENT` | a malformed request: a relative path, an empty `argv`, a bad variable name, a port of 0, a stream that didn't start with its first message |
-| `NOT_FOUND` | a path, process or port that isn't there |
+| `NOT_FOUND` | a path, program, process or port that isn't there |
 | `ALREADY_EXISTS` | something is already there, such as a background process with that name |
 | `PERMISSION_DENIED` | the guest user may not do this |
+| `FAILED_PRECONDITION` | the guest isn't in a state that allows it: removing a directory that isn't empty without `recursive`, reading a directory as a file, writing to stdin after closing it |
 | `RESOURCE_EXHAUSTED` | the disk is full, or a limit was reached |
 | `UNIMPLEMENTED` | a method this guest agent doesn't have: an older revision |
 | `INTERNAL` | anything else the system reported |
@@ -56,7 +57,7 @@ A failed call ends with a gRPC status. The host acts on the code; the message is
 
 ## Who runs things
 
-The guest agent runs as root, only so it can start processes as the guest user. Everything a call runs or touches runs as the guest user, `dev` in the image (named in the guest agent's configuration), with that user's home, groups and login environment. No call can choose another user.
+The guest agent runs as the guest user, `dev` in the image: its systemd unit names the user with `User=`. So everything a call runs or touches is that user's, with that user's home, groups and environment, and the guest agent holds no privilege the user doesn't. No call can choose another user. A command's working directory is the user's home unless the call names one.
 
 Paths are absolute: a relative path is `INVALID_ARGUMENT`, and the host resolves paths against its own working directory before sending them. Variables passed with a call go to that process only and are never written to disk. The generated code never prints a variable's value in `Debug` output.
 
@@ -71,11 +72,13 @@ Bytes travel in chunks of at most 256 KiB, and no message may exceed 1 MiB.
 ### `Process`
 
 `Exec` runs a command whose output goes to files, as manifatura's `Env::exec` does. It is a bidirectional stream:
-- **The first input message is `start`:** `argv` (never empty; no shell unless `argv` names one), `cwd` (the guest user's home when absent), `env`, whether stdin is streamed, the `stdout` and `stderr` files (created or truncated, possibly the same file, which then gets both in order), and an optional `tty` size. With a terminal, everything goes to `stdout` and stdin is what is typed.
+- **The first input message is `start`:** `argv` (never empty; no shell unless `argv` names one), `cwd` (the guest user's home when absent), `env`, whether stdin is streamed, the `stdout` and `stderr` files (created or truncated, possibly the same file, which then gets both in order), and an optional `tty` size. With a terminal, everything goes to `stdout`, `stderr` is unused, and stdin is what is typed: `close_stdin` does nothing, since a terminal has no end of input to close (type `^D`).
 - **The first output is `started`,** with the pid.
 - **The host may then send** stdin bytes, `close_stdin`, a `signal` (`INTERRUPT`, `TERMINATE` or `KILL`) for the process group, or `resize` for a terminal.
 - **The last output is `exited`,** with the exit code; a process ended by signal `n` has code `128 + n`.
 - **When the call ends early,** whether the host cancels it or the connection drops, the guest agent kills the process group. A command never outlives the call that started it; that's what background processes are for.
+- **When the command exits,** the guest agent kills what is left of its process group, such as a child started with `&`, then sends `exited`. The host closing its side of the call (no more input) doesn't end the command.
+- Input the command can't take is an error that ends the call: stdin when it wasn't asked for, `resize` without a terminal.
 
 `Spawn` runs a program spoken to over pipes, such as an MCP server on stdio, as `Env::spawn` does. The first input is `start` (`argv`, `cwd`, `env`). The outputs are `started`, then `stdout` and `stderr` chunks, then `exited`. Stdin, `close_stdin`, signals and early ends work as for `Exec`.
 

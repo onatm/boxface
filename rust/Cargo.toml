@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/boxface-proto"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,8 +11,18 @@ repository = "https://github.com/onatm/boxface"
 publish = false
 
 [workspace.dependencies]
+boxface-client = { path = "crates/boxface-client" }
+boxface-guest = { path = "crates/boxface-guest" }
 boxface-proto = { path = "crates/boxface-proto" }
 hyper-util = "0.1.22"
+nix = { version = "0.32.0", default-features = false }
+pty-process = "0.5.4"
+serde = { version = "1.0.230", features = ["derive"] }
+tempfile = "3.27.0"
+tokio-vsock = "0.7.3"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["ansi", "fmt", "std"] }
 prost = "0.14.6"
 protox = "0.10.0"
 thiserror = "2.0.21"
