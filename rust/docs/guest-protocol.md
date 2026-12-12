@@ -48,7 +48,7 @@ A failed call ends with a gRPC status. The host acts on the code; the message is
 | `NOT_FOUND` | a path, program, process or port that isn't there |
 | `ALREADY_EXISTS` | something is already there, such as a background process with that name |
 | `PERMISSION_DENIED` | the guest user may not do this |
-| `FAILED_PRECONDITION` | the guest isn't in a state that allows it: removing a directory that isn't empty without `recursive`, reading a directory as a file, writing to stdin after closing it |
+| `FAILED_PRECONDITION` | the guest isn't in a state that allows it: removing a directory that isn't empty without `recursive`, reading a directory as a file, writing to the read-only image or removing a mount point, writing to stdin after closing it |
 | `RESOURCE_EXHAUSTED` | the disk is full, or a limit was reached |
 | `UNIMPLEMENTED` | a method this guest agent doesn't have: an older revision |
 | `INTERNAL` | anything else the system reported |

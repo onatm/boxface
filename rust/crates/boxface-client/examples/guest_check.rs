@@ -375,13 +375,15 @@ async fn files(g: &Guest) -> Check {
         refused == Err(ErrorKind::FailedPrecondition),
         format!("{refused:?}"),
     )?;
-    let root_owned = g
-        .write(&path("/etc/check"), b"x")
-        .await
-        .map_err(|e| e.kind());
+    let read_only = g.write(&path("/etc/check"), b"x").await;
     ensure(
-        root_owned == Err(ErrorKind::PermissionDenied),
-        format!("/etc: {root_owned:?}"),
+        matches!(&read_only, Err(e) if e.kind() == ErrorKind::FailedPrecondition),
+        format!("/etc: {read_only:?}"),
+    )?;
+    let root_only = g.write(&path("/root/check"), b"x").await;
+    ensure(
+        matches!(&root_only, Err(e) if e.kind() == ErrorKind::PermissionDenied),
+        format!("/root: {root_only:?}"),
     )?;
     g.remove_all(&dir).await.map_err(|e| e.to_string())?;
     ensure(
