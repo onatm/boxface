@@ -14,7 +14,7 @@ Phase 2's exit. An agent built with manifatura ran on a Mac, with manifatura's f
 
 The run also showed two things about the example:
 
-- **The model wasn't told where its workspace was.** Claude Haiku 5.5 searched the VM for the crate (`/workspace`, `/mnt/data/home`, an older project in `/home/dev/project`) before settling on the right copy. The example's instructions now name the workspace.
+- **The model wasn't told where its workspace was.** In one of two runs, Claude Haiku 5.5 searched the VM for the crate (`/workspace`, `/mnt/data/home`, an older project in `/home/dev/project`) before settling on the right copy; in the other it went straight to it. The example's instructions now name the workspace.
 - **The key check was slow and grew with every run.** It read files one at a time, a round trip each, and each run's workspace was left in the VM for the next check to read: three runs took 63, 69 and 73 s, printing nothing, which looked like a hang. Files are now read 16 at a time (19 s for the same 31 MB), the check reports what it reads, and each run's directory is removed after the check.
 
 The same `VmEnv` passes manifatura's `EnvChecks` against this VM: 25 checks, the 4 skipped being those for envs without commands, terminals or spawn, and for local ones. That took 3.9 s run on the droplet and 9.4 s from the Mac.
@@ -37,9 +37,9 @@ The crate is a `count_words` that splits on `' '`, with a test for runs of white
 | `exec_command` | Looking for the crate around the VM and comparing copies (`ls`, `cat`, `diff -r`), then `cargo test` before and after | 6 | 1028 ms |
 | `apply_patch` | `split(' ')` → `split_whitespace()` | 1 | 152 ms |
 
-The agent took 17.4 s. The time per call includes the round trips from the Mac to London and the command itself: `cargo test` builds the crate, and `diff -r` walks two trees. The agent left the test unchanged, and `cargo test` run afterwards by the example exited 0.
+This is the run that looked around; the agent took 17.4 s. The time per call includes the round trips from the Mac to London and the command itself: `cargo test` builds the crate, and `diff -r` walks two trees. The agent left the test unchanged, and `cargo test` run afterwards by the example exited 0.
 
-An earlier run on a ChatGPT plan (`gpt-6.3-astra`, through manifatura's `auth::openai::SignIn`) went straight to the workspace: four calls in 17.3 s, `exec_command` averaging 507 ms and `apply_patch` 94 ms. The example no longer offers that sign-in.
+An earlier run with the same model went straight to the workspace: four calls in 7.1 s, `exec_command` averaging 463 ms and `apply_patch` 118 ms. A run before both, through a ChatGPT sign-in the example no longer offers, did the same in four calls and 17.3 s.
 
 ## The credential check
 
