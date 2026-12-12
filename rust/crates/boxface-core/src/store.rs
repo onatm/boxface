@@ -27,6 +27,10 @@ pub trait LifecycleStore: Send + Sync {
     /// 4. the audit event is written.
     async fn submit(&self, submission: Submission) -> Result<Submitted, StoreError>;
 
+    /// An environment by its id, whoever's, deleted ones included: for asking `Access` about
+    /// one a principal doesn't own.
+    async fn find_environment(&self, id: EnvironmentId) -> Result<Option<Environment>, StoreError>;
+
     /// One of the owner's environments, deleted ones included.
     async fn environment(
         &self,

@@ -1,7 +1,8 @@
 //! Test helpers for Boxface.
 //!
 //! [`StoreChecks`] runs the checks every `LifecycleStore` must pass against a backend, each on
-//! a fresh store.
+//! a fresh store, and [`FakeWorker`] is a `Worker` that runs nothing, for testing what drives
+//! one.
 //!
 //! [`GuestHarness`] serves the guest agent on a Unix socket in a temporary directory and
 //! connects a [`Guest`] to it, so code that talks to a guest agent is tested on any machine,
@@ -19,8 +20,10 @@
 //! ```
 
 mod store;
+mod worker;
 
 pub use store::{Report, StoreChecks};
+pub use worker::FakeWorker;
 
 use std::io;
 use std::path::{Path, PathBuf};

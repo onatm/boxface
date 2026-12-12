@@ -99,6 +99,17 @@ impl LifecycleStore for SqliteStore {
         Ok(submitted)
     }
 
+    async fn find_environment(&self, id: EnvironmentId) -> Result<Option<Environment>, StoreError> {
+        sqlx::query(concat!(environment_select!(), " WHERE e.id = ?"))
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(StoreError::backend)?
+            .as_ref()
+            .map(read_environment)
+            .transpose()
+    }
+
     async fn environment(
         &self,
         owner: &OwnerId,

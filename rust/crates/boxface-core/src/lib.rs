@@ -13,16 +13,19 @@
 
 mod access;
 mod audit;
+mod boxface;
 mod environment;
 mod error;
 mod id;
 mod operation;
 mod resources;
 mod store;
+mod worker;
 
 pub use access::{Access, AccessError, NoSharing, Principal, Role};
 pub use async_trait::async_trait;
 pub use audit::{AuditAction, AuditEvent};
+pub use boxface::{Boxface, CreateRequest, Error};
 pub use environment::{DataDisk, DesiredState, Environment, ObservedState, Retention, StopCause};
 pub use error::InvalidValue;
 pub use id::{
@@ -36,3 +39,4 @@ pub use store::{
     DesiredChange, Effects, Finish, LifecycleStore, Limits, Refusal, Resource, StoreError,
     Submission, Submitted, Usage,
 };
+pub use worker::{Worker, WorkerError};

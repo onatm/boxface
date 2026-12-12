@@ -83,7 +83,8 @@ impl OperationKind {
             Self::Create(_) => &[CreateDisk, CreateNetwork, StartVm, WaitReady],
             Self::Start => &[CreateNetwork, StartVm, WaitReady],
             Self::Stop => &[StopVm, RemoveNetwork],
-            Self::Delete { .. } => &[StopVm, RemoveNetwork, PurgeDisk],
+            Self::Delete { purge: false } => &[StopVm, RemoveNetwork],
+            Self::Delete { purge: true } => &[StopVm, RemoveNetwork, PurgeDisk],
         }
     }
 
@@ -129,7 +130,7 @@ pub enum Step {
     StopVm,
     /// Removes the VM's network.
     RemoveNetwork,
-    /// Removes the data disk, when the delete was asked to purge it.
+    /// Removes the data disk: a delete asked to purge it.
     PurgeDisk,
 }
 

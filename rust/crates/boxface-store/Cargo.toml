@@ -23,11 +23,15 @@ sqlx = { workspace = true, features = ["runtime-tokio", "migrate", "macros"] }
 [dev-dependencies]
 boxface-testing.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }
 
 [package.metadata.docs.rs]
 all-features = true
 
 [[test]]
 name = "sqlite"
+required-features = ["sqlite"]
+
+[[test]]
+name = "lifecycle"
 required-features = ["sqlite"]

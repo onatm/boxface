@@ -41,6 +41,7 @@ checks!(
     a_key_is_scoped_to_its_owner_and_kind,
     names_are_unique_per_owner_until_deleted,
     no_owner_sees_another_owners_environments,
+    an_environment_is_found_by_its_id_alone,
     unfinished_operations_come_back_in_the_order_they_came,
     the_latest_request_sets_the_desired_state,
     steps_are_recorded_once_in_the_order_they_ran,
@@ -354,6 +355,21 @@ async fn no_owner_sees_another_owners_environments(store: impl LifecycleStore) -
         refused(&store, stop).await?,
         Refusal::NotFound,
     )
+}
+
+async fn an_environment_is_found_by_its_id_alone(store: impl LifecycleStore) -> Outcome {
+    let alice = owner("alice");
+    let created = new(&store, create(&alice, "dev")).await?;
+    let found = store
+        .find_environment(created.target)
+        .await
+        .map_err(failed)?;
+    eq("its owner", found.map(|e| e.owner), Some(alice))?;
+    let missing = store
+        .find_environment(EnvironmentId::new())
+        .await
+        .map_err(failed)?;
+    eq("an id no one has", missing, None)
 }
 
 async fn unfinished_operations_come_back_in_the_order_they_came(

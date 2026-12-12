@@ -1,6 +1,6 @@
 # Environments and operations
 
-An environment is a VM with a data disk of its own. Everything that changes one goes through an operation, kept before anything is done and run in steps, so a restart in the middle loses nothing. This guide describes the types in `boxface-core` and the store that keeps them; the runner that runs them comes next.
+An environment is a VM with a data disk of its own. Everything that changes one goes through an operation, kept before anything is done and run in steps, so a restart in the middle loses nothing. This guide describes the types in `boxface-core`, the store that keeps them, and `Boxface`, which runs them.
 
 ## Environments
 
@@ -28,7 +28,7 @@ An `Operation` has an `OperationKind`, with what it was given once the request w
 | `Create(CreateParams)` | `create_disk`, `create_network`, `start_vm`, `wait_ready` | `Starting` | `Running` |
 | `Start` | `create_network`, `start_vm`, `wait_ready` | `Starting` | `Running` |
 | `Stop` | `stop_vm`, `remove_network` | `Stopping` | `Stopped` |
-| `Delete { purge }` | `stop_vm`, `remove_network`, `purge_disk` | `Deleting` | `Deleted` |
+| `Delete { purge }` | `stop_vm`, `remove_network`, and `purge_disk` if `purge` | `Deleting` | `Deleted` |
 
 Each step is safe to run again, and is recorded when it finishes. An operation interrupted by a restart stays `Running` and runs again from the first step not recorded. When a step of a create or a start fails, what it started is cleaned up: the VM is stopped and its network removed.
 
@@ -81,3 +81,28 @@ StoreChecks::run(|| async { SqliteStore::memory().await.unwrap() })
     .await
     .assert_passed();
 ```
+
+## Running operations
+
+`Boxface` takes requests and runs their operations in the background:
+
+```rust
+let boxface = Boxface::new(store, worker, NoSharing)
+    .limits(Limits { environments: Some(4), vcpus: Some(8), ..Limits::default() })
+    .retry_every(Duration::from_secs(2));
+boxface.kick().await; // picks up what was running before a restart
+
+let operation = boxface.create(&principal, request).await?;
+```
+
+- **`Boxface::new`** takes what it can't run without: a `LifecycleStore`, a `Worker` and an `Access`. The builder methods take the rest, and nothing is assumed: without `limits` there are none, and without `retry_every` a step that finds the worker unavailable fails.
+- **`create`, `start`, `stop` and `delete`** check who is asking, keep the request through `submit`, and start the operation's environment running. They return the operation, queued, or the earlier one when an idempotency key is sent again. A refusal is `Error::Refused` with why; an environment the principal has no role on is `Error::NotFound`, so another owner's environments stay invisible; `Error::NotAllowed` is a role too low for the request (`Use` can start and stop, `Manage` can delete).
+- **The runner** runs each environment's operations one at a time, in the order they came, from the first step not recorded as done. When a step of a create or start fails, it stops the VM and removes its network; the environment is left stopped if that worked, and in error if it didn't.
+- **`kick`** runs every unfinished operation. Call it once at start, so that what was running before a restart runs again.
+- **`reconcile`** compares the environments seen running, with nothing to run, against the VMs the `Worker` says are running. One whose VM is gone has its network removed and is marked stopped, with `StopCause::VmLost`; nothing restarts it. Boxface has no timer of its own: the app calls `reconcile` as often as it chooses.
+
+### The worker
+
+A `Worker` runs one `Step` for an environment and says which VMs are running. Every step must be safe to run again. `WorkerError::Unavailable` says the worker couldn't be reached, which `retry_every` tries again; `Failed` fails the step.
+
+`boxface-testing`'s `FakeWorker` runs nothing: it records the steps it is asked to run and keeps a set of running VMs. It can fail a step, be unavailable for a number of calls, hold a step until it is released, and lose a VM, which is how the runner's tests cover order, failures, restarts and reconcile without KVM.
