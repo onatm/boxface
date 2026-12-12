@@ -915,30 +915,11 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8bdbe3b21101762f963b01ab1eaba6701d0e7fd7259bb46ebe7b0b9983a565b9"
 dependencies = [
- "manifatura-auth",
  "manifatura-core",
  "manifatura-providers",
  "manifatura-tools",
  "schemars",
  "serde_json",
-]
-
-[[package]]
-name = "manifatura-auth"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f98cc6af4b39eb96379119505f2af5f2ef4db4aa953871c3a93f271e20cf5f3"
-dependencies = [
- "base64 0.23.1",
- "manifatura-core",
- "manifatura-providers",
- "reqwest",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
- "url",
 ]
 
 [[package]]

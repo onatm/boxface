@@ -2,24 +2,18 @@
 //! checked for in the VM.
 //!
 //! ```sh
-//! # On a ChatGPT plan, with an app's saved sign-in (here rho's):
-//! CHATGPT_SIGN_IN=rho MANIFATURA_MODEL=chatgpt/gpt-6.3-astra \
-//!   cargo run -p boxface-manifatura --example agent-in-vm -- SOCKET PORT
-//! # With an API key:
-//! MANIFATURA_MODEL=anthropic/claude-sonnet-5-5 ANTHROPIC_API_KEY=… \
+//! MANIFATURA_MODEL=openrouter/<model> OPENROUTER_API_KEY=… \
 //!   cargo run -p boxface-manifatura --example agent-in-vm -- SOCKET PORT
 //! ```
 //!
 //! SOCKET is the VM's Firecracker vsock socket (on a Boxface host, or forwarded to this machine
-//! with `ssh -L`), PORT the guest agent's. The model comes from `MANIFATURA_MODEL`: `chatgpt/…`
-//! runs on the plan of the account signed in for the app `CHATGPT_SIGN_IN` names (manifatura's
-//! `auth::openai::SignIn`, at its default path); anything else from a provider manifatura's
-//! `providers::from_env` knows.
+//! with `ssh -L`), PORT the guest agent's. The model comes from `MANIFATURA_MODEL`, with any
+//! provider manifatura's `providers::from_env` knows.
 //!
 //! 1. A small Rust crate with a failing test is written to a fresh workspace in the VM.
 //! 2. An agent with manifatura's file tools and `exec_command` on `VmEnv` is asked to fix it.
 //! 3. `cargo test` runs in the VM again, outside the agent, to confirm the fix.
-//! 4. Every provider key set here, and the sign-in's tokens, are looked for in the VM: in the environment and command line
+//! 4. Every provider key set here is looked for in the VM: in the environment and command line
 //!    of every process the guest agent's user can read, and in every file under its home and
 //!    `/tmp`. What is searched is read back here and searched here, so the key never enters the
 //!    VM for the search either.
@@ -36,12 +30,13 @@ use std::time::{Duration, Instant};
 use boxface_client::{Exec as GuestExec, FileKind, Guest, connect};
 use boxface_manifatura::VmEnv;
 use boxface_proto::{Argv, GuestPath};
-use manifatura::auth::openai::SignIn;
-use manifatura::providers::Models;
 use manifatura::tools::exec::Exec;
-use manifatura::{Agent, Env, Event, Runtime, SessionId, providers, serde_json, tools};
+use manifatura::{Agent, Env, Event, Runtime, SessionId, providers, tools};
 
 type Error = Box<dyn std::error::Error>;
+
+/// How many files the key check reads back at once.
+const READS: usize = 16;
 
 /// The variables `providers::from_env` reads keys from.
 const KEY_VARIABLES: [&str; 3] = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"];
@@ -102,13 +97,7 @@ async fn main() -> Result<ExitCode, Error> {
     // 2. The agent, here, working in the VM. Whatever it does, the key is checked for after it.
     let env = VmEnv::new(guest.clone(), workspace.clone(), temp_dir.clone()).await?;
     eprintln!("[{}]", env.describe());
-    let sign_in = std::env::var("CHATGPT_SIGN_IN")
-        .ok()
-        .filter(|app| !app.is_empty())
-        .map(|app| SignIn::new(app.clone(), SignIn::default_path(&app)));
-    // The tokens before the run, in case they are refreshed during it.
-    let mut secrets = sign_in.as_ref().map(tokens).unwrap_or_default();
-    if let Err(error) = run_agent(env, sign_in.as_ref()).await {
+    if let Err(error) = run_agent(env).await {
         eprintln!("[the agent failed: {error}]");
     }
 
@@ -120,31 +109,39 @@ async fn main() -> Result<ExitCode, Error> {
         eprintln!("{output}");
     }
 
-    // 4. The keys, looked for in the VM.
-    secrets.extend(sign_in.as_ref().map(tokens).unwrap_or_default());
-    secrets.extend(KEY_VARIABLES.iter().filter_map(|name| {
-        let value = std::env::var(name).ok().filter(|v| !v.is_empty())?;
-        Some(((*name).to_owned(), value))
-    }));
-    secrets.sort();
-    secrets.dedup();
-    let keys = secrets;
+    // 4. The keys, looked for in the VM. Then the run's directory goes, so the next run
+    // doesn't read it back again.
+    let found = key_check(&guest, &home, &temp_dir).await;
+    guest.remove_all(&GuestPath::try_from(run)?).await?;
+    Ok(if fixed && !found? {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Looks for every provider key set here in the VM, and says whether one was found.
+async fn key_check(guest: &Guest, home: &str, temp_dir: &GuestPath) -> Result<bool, Error> {
+    let keys: Vec<(&str, String)> = KEY_VARIABLES
+        .iter()
+        .filter_map(|name| {
+            let value = std::env::var(name).ok().filter(|v| !v.is_empty())?;
+            Some((*name, value))
+        })
+        .collect();
     if keys.is_empty() {
-        eprintln!(
-            "[key check: no provider key or sign-in is set here, so there is nothing to look for]"
-        );
-        return Ok(if fixed {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        });
+        eprintln!("[key check: no provider key is set here, so there is nothing to look for]");
+        return Ok(false);
     }
-    let haystack = Haystack::gather(&guest, &home, &temp_dir).await?;
+    eprintln!("[key check: reading the VM's processes, {home} and /tmp back here]");
+    let started = Instant::now();
+    let haystack = Haystack::gather(guest, home, temp_dir).await?;
     eprintln!(
-        "[key check: {} processes and {} files ({} bytes) read back from the VM]",
+        "[key check: {} processes and {} files ({} bytes) read back from the VM in {:.1} s]",
         haystack.processes,
         haystack.files.len(),
-        haystack.bytes()
+        haystack.bytes(),
+        started.elapsed().as_secs_f64()
     );
     let mut found = false;
     for (name, value) in &keys {
@@ -156,24 +153,26 @@ async fn main() -> Result<ExitCode, Error> {
             eprintln!("[key check: {name} FOUND in {}]", places.join(", "));
         }
     }
-    Ok(if fixed && !found {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(found)
 }
 
 /// Asks an agent with manifatura's file tools and `exec_command` on `env` to fix the test, and
 /// prints what it does and how long its calls took.
-async fn run_agent(env: VmEnv, sign_in: Option<&SignIn>) -> Result<(), Error> {
+async fn run_agent(env: VmEnv) -> Result<(), Error> {
     // Exec picks its shell by looking at this machine, so name the VM's.
     let exec = Exec::new().shell("/bin/bash");
-    let agent = Agent::new("You are a coding agent working in a Linux VM.")
+    // Without its workspace named, a model may go looking for the crate around the VM.
+    let instructions = format!(
+        "You are a coding agent working in a Linux VM. Your workspace, where commands start, \
+         is {}.",
+        env.cwd().display()
+    );
+    let agent = Agent::new(instructions)
         .tools(tools::file_tools())
         .tools(exec.tools())
         .hooks(exec.hooks());
     let runtime = Runtime::builder()
-        .provider(models(sign_in)?)
+        .provider(providers::from_env()?)
         .env(env)
         .build();
 
@@ -210,40 +209,6 @@ async fn run_agent(env: VmEnv, sign_in: Option<&SignIn>) -> Result<(), Error> {
         );
     }
     Ok(())
-}
-
-/// The models: `chatgpt/…` on the sign-in's plan, anything else from `providers::from_env`.
-fn models(sign_in: Option<&SignIn>) -> Result<Models, Error> {
-    let model = std::env::var("MANIFATURA_MODEL").unwrap_or_default();
-    if !model.starts_with("chatgpt/") {
-        return Ok(providers::from_env()?);
-    }
-    let sign_in =
-        sign_in.ok_or("a chatgpt/ model needs CHATGPT_SIGN_IN, the app whose sign-in to use")?;
-    if sign_in.account().is_none() {
-        return Err(format!("no one is signed in at {}", sign_in.path().display()).into());
-    }
-    let models = Models::new();
-    models.set("chatgpt", sign_in.provider());
-    models.set_default(Some(model));
-    Ok(models)
-}
-
-/// The sign-in's tokens, named by their field: what must not reach the VM.
-fn tokens(sign_in: &SignIn) -> Vec<(String, String)> {
-    let Ok(text) = std::fs::read(sign_in.path()) else {
-        return Vec::new();
-    };
-    let Ok(saved) = serde_json::from_slice::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    ["id_token", "access_token", "refresh_token"]
-        .into_iter()
-        .filter_map(|field| {
-            let value = saved["session"][field].as_str().filter(|v| !v.is_empty())?;
-            Some((format!("the ChatGPT sign-in's {field}"), value.to_owned()))
-        })
-        .collect()
 }
 
 /// Runs `cargo test` in the workspace, in the VM, and returns its exit code and output.
@@ -322,12 +287,15 @@ impl Haystack {
     }
 }
 
-/// Reads every file under `dir` back from the VM, without following links.
+/// Reads every file under `dir` back from the VM, without following links. Directories are
+/// listed one at a time and files read [`READS`] at a time, since each is a round trip.
 async fn walk(
     guest: &Guest,
     dir: GuestPath,
     files: &mut Vec<(String, Vec<u8>)>,
 ) -> Result<(), Error> {
+    let root = dir.to_string();
+    let mut paths = Vec::new();
     let mut dirs = vec![dir];
     while let Some(dir) = dirs.pop() {
         // A directory the guest agent's user can't read is left out, as the key would be.
@@ -338,16 +306,31 @@ async fn walk(
             let path = at(&dir, &entry.name)?;
             match entry.kind {
                 FileKind::Dir => dirs.push(path),
-                FileKind::File => {
-                    if let Ok(contents) = guest.read(&path, 0, None).await {
-                        files.push((path.to_string(), contents.bytes));
-                    }
-                }
+                FileKind::File => paths.push(path),
                 FileKind::Symlink | FileKind::Other => {}
             }
         }
     }
-    Ok(())
+    eprintln!("[key check: reading {} files under {root}]", paths.len());
+    let mut reads = tokio::task::JoinSet::new();
+    let mut paths = paths.into_iter();
+    loop {
+        while reads.len() < READS {
+            let Some(path) = paths.next() else { break };
+            let guest = guest.clone();
+            reads.spawn(async move {
+                let contents = guest.read(&path, 0, None).await;
+                (path, contents)
+            });
+        }
+        let Some(read) = reads.join_next().await else {
+            return Ok(());
+        };
+        // A file the guest agent's user can't read, or that went away, is left out.
+        if let (path, Ok(contents)) = read? {
+            files.push((path.to_string(), contents.bytes));
+        }
+    }
 }
 
 /// `name` in the VM's directory `dir`.
