@@ -10,6 +10,19 @@ license = "Apache-2.0"
 repository = "https://github.com/onatm/boxface"
 publish = false
 
+[workspace.dependencies]
+boxface-proto = { path = "crates/boxface-proto" }
+hyper-util = "0.1.22"
+prost = "0.14.6"
+protox = "0.10.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", default-features = false }
+tokio-stream = "0.1.19"
+tonic = "0.14.10"
+tonic-prost = "0.14.10"
+tonic-prost-build = "0.14.10"
+tower = "0.5"
+
 [workspace.lints.rust]
 missing_docs = "warn"
 missing_debug_implementations = "warn"

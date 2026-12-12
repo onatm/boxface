@@ -1,7 +1,54 @@
 //! The protocol between Boxface's host and the guest agent in each VM: gRPC services over
-//! vsock, defined in protobuf.
+//! vsock, defined in protobuf. The guest agent (`boxface-guest`) serves them, and the host's
+//! client (`boxface-client`) calls them.
 //!
-//! [The specification](https://github.com/onatm/boxface/blob/main/rust/docs/guest-protocol.md)
-//! is the contract. This crate will hold its types, shared by the guest agent
-//! (`boxface-guest`) and the host's client (`boxface-client`), so the two can't disagree
-//! about a message.
+//! [The guest protocol](https://github.com/onatm/boxface/blob/main/rust/docs/guest-protocol.md)
+//! says what each call means; [`v1`] is the code generated from its `.proto` file.
+//!
+//! | Item | What it is |
+//! | --- | --- |
+//! | [`v1`] | The messages, the clients (`v1::agent_client::AgentClient`, …) and the servers (`v1::agent_server::AgentServer`, …) |
+//! | [`GuestPath`], [`Argv`], [`Variable`], [`Port`], [`ProcessName`] | Values checked as they come off the wire, so the guest agent never acts on an invalid one |
+//! | [`REVISION`], [`MAX_CHUNK`], [`MAX_MESSAGE`] | The protocol's revision and size limits |
+//!
+//! A checked value converts from what a message carries, and an invalid one becomes an
+//! `INVALID_ARGUMENT` status:
+//!
+//! ```
+//! use boxface_proto::{Argv, GuestPath, v1};
+//!
+//! fn check(start: v1::ExecStart) -> Result<(Argv, GuestPath), tonic::Status> {
+//!     Ok((Argv::try_from(start.argv)?, GuestPath::try_from(start.stdout)?))
+//! }
+//! ```
+
+mod value;
+
+pub use value::{Argv, GuestPath, InvalidValue, Port, ProcessName, Variable};
+
+/// The generated code for `boxface.guest.v1`.
+#[allow(
+    missing_docs,
+    missing_debug_implementations,
+    clippy::all,
+    clippy::pedantic
+)]
+pub mod v1 {
+    tonic::include_proto!("boxface.guest.v1");
+
+    impl std::fmt::Debug for Variable {
+        // A variable's value may be a secret: it never reaches a log.
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}=…", self.name)
+        }
+    }
+}
+
+/// The protocol revision within v1 that this crate speaks. Each additive change raises it.
+pub const REVISION: u32 = 1;
+
+/// The most bytes a chunk of file contents, output or a port stream may hold.
+pub const MAX_CHUNK: usize = 256 * 1024;
+
+/// The most bytes any message may take, encoded.
+pub const MAX_MESSAGE: usize = 1024 * 1024;

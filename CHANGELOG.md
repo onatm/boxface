@@ -7,6 +7,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 ### Added
 
 - **Rust workspace.** `rust/` holds the start of Boxface's rewrite in Rust: the workspace, CI, and its [philosophy](rust/docs/philosophy.md), [guest protocol](rust/docs/guest-protocol.md) and [configuration](rust/docs/configuration.md) as drafts for review. The Go version is unchanged and stays in use.
+- **Guest protocol.** `boxface-proto` defines the protocol between the host and each VM's guest agent as gRPC services in protobuf (agent, processes, files and ports), generates their clients and servers, and checks paths, commands, variables, ports and process names as they come off the wire.
 
 ## [0.1.0] - 2026-10-12
 

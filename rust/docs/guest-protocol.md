@@ -101,7 +101,7 @@ All match manifatura's `Env`:
 
 ### `Ports`
 
-`Connect` relays a TCP connection to `127.0.0.1` in the guest. The first input is the `port` (1–65535). The first output is `connected`, once the TCP connection is open, or the call ends with `NOT_FOUND` if nothing listens. Then `data` chunks flow both ways until either side ends the call. WebSockets and any other TCP pass through unchanged.
+`Forward` relays a TCP connection to `127.0.0.1` in the guest. The first input is the `port` (1–65535). The first output is `connected`, once the TCP connection is open, or the call ends with `NOT_FOUND` if nothing listens. Then `data` chunks flow both ways until either side ends the call. WebSockets and any other TCP pass through unchanged.
 
 `Listening` replies with the TCP ports in the `LISTEN` state, on any address, and the program listening on each when the guest agent can tell.
 

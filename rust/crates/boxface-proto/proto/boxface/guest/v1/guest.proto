@@ -1,0 +1,300 @@
+// The guest protocol: what Boxface's host asks the guest agent in each VM.
+// What each call means is in rust/docs/guest-protocol.md. Within v1, changes are additive only;
+// each raises the revision Agent.Info reports.
+syntax = "proto3";
+
+package boxface.guest.v1;
+
+// What the guest agent is.
+service Agent {
+  rpc Info(InfoRequest) returns (InfoResponse);
+}
+
+// Commands and programs, run as the guest user.
+service Process {
+  // A command whose output goes to files. The first input is `start`. Ending the call kills
+  // the process group.
+  rpc Exec(stream ExecInput) returns (stream ExecOutput);
+  // A program spoken to over pipes. The first input is `start`. Ending the call kills the
+  // process group.
+  rpc Spawn(stream SpawnInput) returns (stream SpawnOutput);
+  // Starts a background process, which outlives the call.
+  rpc Start(StartRequest) returns (StartResponse);
+  // The background processes.
+  rpc List(ListProcessesRequest) returns (ListProcessesResponse);
+  // Signals a background process's group.
+  rpc Stop(StopRequest) returns (StopResponse);
+}
+
+// Files, as the guest user.
+service Files {
+  // Part of a file: `opened`, then `data` chunks.
+  rpc Read(ReadRequest) returns (stream ReadResponse);
+  // The end of a file: `opened`, then `data` chunks.
+  rpc ReadTail(ReadTailRequest) returns (stream ReadResponse);
+  // A whole file: the first input is `path`, then `data` chunks.
+  rpc Write(stream WriteInput) returns (WriteResponse);
+  rpc Stat(StatRequest) returns (StatResponse);
+  rpc List(ListRequest) returns (ListResponse);
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+}
+
+// TCP ports in the guest.
+service Ports {
+  // Forwards a TCP connection to 127.0.0.1: the first input is `port`, the first output
+  // `connected`, then `data` both ways.
+  rpc Forward(stream ForwardInput) returns (stream ForwardOutput);
+  // The ports something listens on.
+  rpc Listening(ListeningRequest) returns (ListeningResponse);
+}
+
+message InfoRequest {}
+
+message InfoResponse {
+  // The guest agent's version.
+  string agent = 1;
+  // The protocol revision within v1.
+  uint32 revision = 2;
+  // The guest user every call runs as.
+  string user = 3;
+  // That user's home.
+  string home = 4;
+}
+
+// A variable added to a process's environment. Never written to disk.
+message Variable {
+  string name = 1;
+  string value = 2;
+}
+
+message TtySize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+enum Signal {
+  SIGNAL_UNSPECIFIED = 0;
+  // SIGINT, as Ctrl-C.
+  SIGNAL_INTERRUPT = 1;
+  // SIGTERM.
+  SIGNAL_TERMINATE = 2;
+  // SIGKILL.
+  SIGNAL_KILL = 3;
+}
+
+message CloseStdin {}
+
+message Started {
+  uint32 pid = 1;
+}
+
+message Exited {
+  // The exit code; a signal n is 128 + n.
+  int32 code = 1;
+}
+
+message ExecStart {
+  // Program and arguments; never empty.
+  repeated string argv = 1;
+  // Absolute; the guest user's home when absent.
+  optional string cwd = 2;
+  repeated Variable env = 3;
+  // Whether stdin is streamed; otherwise it is closed.
+  bool stdin = 4;
+  // Created or truncated. stdout and stderr may be the same file.
+  string stdout = 5;
+  string stderr = 6;
+  // Runs it in a terminal of this size: everything goes to stdout.
+  optional TtySize tty = 7;
+}
+
+message ExecInput {
+  oneof input {
+    ExecStart start = 1;
+    bytes stdin = 2;
+    CloseStdin close_stdin = 3;
+    Signal signal = 4;
+    TtySize resize = 5;
+  }
+}
+
+message ExecOutput {
+  oneof output {
+    Started started = 1;
+    Exited exited = 2;
+  }
+}
+
+message SpawnStart {
+  repeated string argv = 1;
+  optional string cwd = 2;
+  repeated Variable env = 3;
+}
+
+message SpawnInput {
+  oneof input {
+    SpawnStart start = 1;
+    bytes stdin = 2;
+    CloseStdin close_stdin = 3;
+    Signal signal = 4;
+  }
+}
+
+message SpawnOutput {
+  oneof output {
+    Started started = 1;
+    bytes stdout = 2;
+    bytes stderr = 3;
+    Exited exited = 4;
+  }
+}
+
+message StartRequest {
+  // 1-64 letters, digits, '-', '_' or '.'.
+  string name = 1;
+  repeated string argv = 2;
+  optional string cwd = 3;
+  repeated Variable env = 4;
+  // The file its stdout and stderr go to.
+  string log = 5;
+}
+
+message StartResponse {
+  uint32 pid = 1;
+}
+
+message ListProcessesRequest {}
+
+message ProcessInfo {
+  string name = 1;
+  uint32 pid = 2;
+  repeated string argv = 3;
+  string log = 4;
+  // Nanoseconds since the Unix epoch.
+  uint64 started_ns = 5;
+  // Absent while it runs.
+  optional Exited exited = 6;
+}
+
+message ListProcessesResponse {
+  repeated ProcessInfo processes = 1;
+}
+
+message StopRequest {
+  string name = 1;
+  Signal signal = 2;
+}
+
+message StopResponse {}
+
+message ReadRequest {
+  string path = 1;
+  // The first byte to read.
+  uint64 offset = 2;
+  // The most bytes to read; to the end when absent.
+  optional uint64 max = 3;
+}
+
+message ReadTailRequest {
+  string path = 1;
+  uint64 max = 2;
+}
+
+message Opened {
+  // The file's length.
+  uint64 len = 1;
+}
+
+message ReadResponse {
+  oneof output {
+    Opened opened = 1;
+    bytes data = 2;
+  }
+}
+
+message WriteInput {
+  oneof input {
+    string path = 1;
+    bytes data = 2;
+  }
+}
+
+message WriteResponse {
+  uint64 written = 1;
+}
+
+enum FileKind {
+  FILE_KIND_UNSPECIFIED = 0;
+  FILE_KIND_FILE = 1;
+  FILE_KIND_DIR = 2;
+  FILE_KIND_SYMLINK = 3;
+  // A socket, a device, a pipe.
+  FILE_KIND_OTHER = 4;
+}
+
+message StatRequest {
+  string path = 1;
+}
+
+message FileStat {
+  FileKind kind = 1;
+  uint64 len = 2;
+  // Nanoseconds since the Unix epoch.
+  uint64 modified_ns = 3;
+}
+
+message StatResponse {
+  // Absent when the path doesn't exist.
+  optional FileStat stat = 1;
+}
+
+message ListRequest {
+  string path = 1;
+}
+
+message DirEntry {
+  string name = 1;
+  FileKind kind = 2;
+}
+
+message ListResponse {
+  repeated DirEntry entries = 1;
+}
+
+message RemoveRequest {
+  string path = 1;
+  bool recursive = 2;
+}
+
+message RemoveResponse {}
+
+message ForwardInput {
+  oneof input {
+    // 1-65535, on 127.0.0.1.
+    uint32 port = 1;
+    bytes data = 2;
+  }
+}
+
+message Connected {}
+
+message ForwardOutput {
+  oneof output {
+    Connected connected = 1;
+    bytes data = 2;
+  }
+}
+
+message ListeningRequest {}
+
+message ListeningPort {
+  uint32 port = 1;
+  // Such as 0.0.0.0 or 127.0.0.1.
+  string address = 2;
+  optional uint32 pid = 3;
+  optional string program = 4;
+}
+
+message ListeningResponse {
+  repeated ListeningPort ports = 1;
+}
