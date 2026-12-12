@@ -39,6 +39,7 @@ The Go version's [architecture](../docs/ARCHITECTURE.md), [design docs](../docs/
 ```sh
 task rust:lint     # rustfmt, clippy and rustdoc, warnings as errors
 task rust:test     # tests
+task rust:guest    # the guest agent as a static Linux binary, for images
 ```
 
 Rust 1.91 or newer. CI runs both on every change under `rust/`.

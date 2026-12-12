@@ -85,6 +85,8 @@ images/image.sh         # builds the read-only root filesystem with the toolset
 
 The result is `/var/tmp/boxface-images/main/out/vmlinux` and `/var/tmp/boxface-images/main/out/rootfs.ext4`. No credentials, host keys, or machine IDs are built into the image; the build fails if it finds any.
 
+To add the Rust guest agent, which the [Rust rewrite](rust/README.md) talks to, build it with `task rust:guest` and pass it to the image build: `BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/image.sh`. The Go version doesn't use it; it only delays the ready signal until the guest agent serves.
+
 For [profiles](#profiles), build a base image without a toolset and the builder image instead, with `images/profile-images.sh` after `kernel.sh` and `profile.sh`. The results are `vmlinux`, `base.ext4`, and `builder.ext4` in `/var/tmp/boxface-images/profiles/out/`.
 
 ### Customise the baseline
@@ -95,6 +97,7 @@ The baseline is read-only inside environments, so nothing an agent or workload d
 |---|---|
 | System packages and services (Debian, Docker, SSH) | `images/system/` ([mkosi](https://github.com/systemd/mkosi) configuration and files) |
 | Guest integration: PATH, credential launchers, first-boot setup | `images/guest/` |
+| The Rust guest agent's unit and configuration, when `BOXFACE_GUEST` is set | `images/guest-agent/` |
 | Toolset: agents, languages, CLIs | `images/profile/flake.nix` (Nix packages or a Home Manager module) |
 | Personal configuration seeded on first boot | `images/dotfiles/` ([chezmoi](https://www.chezmoi.io) source, rendered at build time) |
 | Guest kernel options | `images/kernel.fragment` |

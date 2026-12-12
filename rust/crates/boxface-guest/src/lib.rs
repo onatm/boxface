@@ -10,8 +10,8 @@
 //! | Item | What it is |
 //! | --- | --- |
 //! | [`Guest`] | The services, as the user the process runs as; [`Guest::serve`] serves them |
-//! | [`Config`] | `guest.toml`: the vsock ports the binary serves on and signals ready to |
-//! | `vsock` | On Linux: connections from the host, and the ready signal |
+//! | [`Config`] | `guest.toml`: the vsock port the binary serves on |
+//! | `vsock` | On Linux: the connections from the host |
 //!
 //! Serving on a Unix socket:
 //!

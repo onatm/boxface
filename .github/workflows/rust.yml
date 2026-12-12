@@ -57,3 +57,24 @@ jobs:
         with:
           workspaces: rust
       - run: cargo check --workspace --all-targets --all-features
+
+  guest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl -p boxface-guest
+      - name: The guest agent is static and starts
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/boxface-guest
+          file "$bin"
+          file "$bin" | grep -qE 'statically linked|static-pie linked'
+          printf 'port = 1026\nready_port = 1024\n' > old.toml
+          if "$bin" old.toml 2> err; then echo "accepted an unknown key" >&2; exit 1; fi
+          cat err
+          grep -q 'unknown field' err

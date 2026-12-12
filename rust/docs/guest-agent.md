@@ -2,7 +2,7 @@
 
 `boxface-guest` is the program in each VM that runs commands, works with files and reaches ports for the host. `boxface-client` is how the host calls it. "Guest agent" is the usual name for such a daemon, as in QEMU's guest agent; it has nothing to do with AI. Whatever drives the VM, whether a person's tools, a CI runner, an editor or a coding agent, uses the same calls. They speak the [guest protocol](guest-protocol.md): gRPC over vsock in a VM, or over a Unix socket anywhere else.
 
-Both are libraries first. The `boxface-guest` binary is a few lines that read [`guest.toml`](configuration.md), serve on vsock and send the ready signal. An app that wants the guest agent somewhere else, such as on a machine of its own or in a test, embeds `Guest` and gives it connections.
+Both are libraries first. The `boxface-guest` binary is a few lines that read [`guest.toml`](configuration.md), serve on vsock and tell systemd they serve. An app that wants the guest agent somewhere else, such as on a machine of its own or in a test, embeds `Guest` and gives it connections.
 
 ## Serving
 
@@ -16,7 +16,7 @@ let listener = tokio::net::UnixListener::bind("/tmp/guest.sock")?;
 Guest::new()?.serve(UnixListenerStream::new(listener)).await?;
 ```
 
-In a VM, `boxface_guest::vsock::incoming(port)` yields the host's connections and closes any other, and `vsock::announce_ready(port, retry)` tells the host the guest agent serves. That is all the binary does.
+In a VM, `boxface_guest::vsock::incoming(port)` yields the host's connections and closes any other. That, and telling systemd it serves, is all the binary does.
 
 The guest agent runs as the guest user, not as root. Its systemd unit names the user with `User=`, so everything a command runs or touches is that user's, and the guest agent can't do anything the user can't.
 
@@ -110,3 +110,15 @@ Every call returns `Result<_, boxface_client::Error>`. `Error::kind()` says what
 
 Paths, commands and variables are checked before they are sent: a `GuestPath` is absolute, an `Argv` is never empty, and a `Variable`'s name is valid. So a call can't be malformed by mistake, and a variable's value never appears in `Debug` output.
 
+
+## In an image
+
+`task rust:guest` builds the guest agent as a static Linux binary, `bin/linux-amd64/boxface-guest`. Run it on Linux, such as the host that builds images, after `rustup target add x86_64-unknown-linux-musl`; CI builds and checks the same binary. Image builds add it when `BOXFACE_GUEST` names that binary:
+
+```sh
+BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/image.sh
+```
+
+The build installs `images/guest-agent/`: the systemd unit `boxface-guest.service`, which runs it as `dev` with the environment from `/etc/environment`; `/etc/boxface/guest.toml`; and a drop-in that makes `boxface-ready.service` wait for it. The [image contract](../../docs/designs/guest.md#image-contract) checks these whenever the binary is in the image. Stopping the unit stops every command and background process the guest agent started.
+
+The guest agent is optional while the Go version is the one in use; it becomes part of every image when the Rust server replaces it.

@@ -1,0 +1,2 @@
+# The vsock port the guest agent serves gRPC on. The server's guest.agent_port must match.
+port = 1026

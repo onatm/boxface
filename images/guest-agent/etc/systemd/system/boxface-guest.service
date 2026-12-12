@@ -1,0 +1,22 @@
+[Unit]
+Description=Boxface guest agent: the host's commands, files and ports over vsock
+Requires=boxface-data.service
+After=boxface-data.service user@1000.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=dev
+Group=dev
+WorkingDirectory=~
+# What a login session gets from PAM: PATH with the toolset, DOCKER_HOST, LANG.
+EnvironmentFile=/etc/environment
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStart=/usr/local/bin/boxface-guest /etc/boxface/guest.toml
+# Stopping the guest agent stops every command and background process it started.
+KillMode=control-group
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
