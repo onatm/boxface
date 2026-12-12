@@ -122,3 +122,11 @@ BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/image.sh
 The build installs `images/guest-agent/`: the systemd unit `boxface-guest.service`, which runs it as `dev` with the environment from `/etc/environment`; `/etc/boxface/guest.toml`; and a drop-in that makes `boxface-ready.service` wait for it. The [image contract](../../docs/designs/guest.md#image-contract) checks these whenever the binary is in the image. Stopping the unit stops every command and background process the guest agent started.
 
 The guest agent is optional while the Go version is the one in use; it becomes part of every image when the Rust server replaces it.
+
+To check a booted image, run `guest_check` as root on the host against the environment's vsock socket; it makes every call of the protocol and times each one, and exits non-zero if any fails:
+
+```sh
+cargo run --release -p boxface-client --example guest_check -- /var/lib/boxface/environments/<id>/vsock.sock 1026
+```
+
+The [first boot](../../docs/research/2026-12-guest-agent.md) records what it found on a test droplet.
