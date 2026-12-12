@@ -50,3 +50,19 @@ tasks:
     cmds:
       - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - go vet ./...
+
+  rust:lint:
+    desc: Check the Rust workspace's formatting, run clippy, and build its docs, with warnings as errors
+    dir: rust
+    env:
+      RUSTDOCFLAGS: -D warnings
+    cmds:
+      - cargo fmt --all --check
+      - cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - cargo doc --workspace --no-deps --all-features
+
+  rust:test:
+    desc: Run the Rust workspace's tests
+    dir: rust
+    cmds:
+      - cargo test --workspace --all-features

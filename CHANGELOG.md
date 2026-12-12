@@ -2,6 +2,12 @@
 
 All notable changes to Boxface are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Rust workspace.** `rust/` holds the start of Boxface's rewrite in Rust: the workspace, CI, and its [philosophy](rust/docs/philosophy.md), [guest protocol](rust/docs/guest-protocol.md) and [configuration](rust/docs/configuration.md) as drafts for review. The Go version is unchanged and stays in use.
+
 ## [0.1.0] - 2026-10-12
 
 The first release: persistent development environments in Firecracker microVMs on a single KVM host, for one owner.

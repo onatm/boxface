@@ -310,6 +310,8 @@ CI runs lint, tests, and the build on every pull request. To release, add the ve
 
 `AGENTS.md` describes the project conventions.
 
+Boxface is being rewritten in Rust in [`rust/`](rust/README.md), beside the Go version, which stays in use until the Rust one replaces it. `task rust:lint` and `task rust:test` check it.
+
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md): system design and decisions
@@ -317,3 +319,4 @@ CI runs lint, tests, and the build on every pull request. To release, add the ve
 - [Design docs](docs/designs/): API, host worker, operations, guest, CLI, and more
 - [Research results](docs/research/): feasibility and validation results
 - [Changelog](CHANGELOG.md): what changed in each release
+- [The Rust version](rust/README.md): its philosophy, guest protocol and configuration
