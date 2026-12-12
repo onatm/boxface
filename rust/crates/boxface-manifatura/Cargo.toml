@@ -18,6 +18,7 @@ manifatura-core.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
 
 [dev-dependencies]
+manifatura = { workspace = true, features = ["auth", "tools", "providers-openai", "providers-anthropic"] }
 boxface-testing.workspace = true
 manifatura-testing.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
