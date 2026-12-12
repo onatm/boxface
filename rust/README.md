@@ -10,7 +10,7 @@ Each crate is added in the phase that builds it.
 
 | Crate | What it is | Status |
 | --- | --- | --- |
-| [`boxface-proto`](crates/boxface-proto) | The [guest protocol](docs/guest-protocol.md): framing, requests and replies, versions | specified |
+| [`boxface-proto`](crates/boxface-proto) | The [guest protocol](docs/guest-protocol.md): gRPC services over vsock, and checked values | specified |
 | `boxface-guest` | The guest agent: a static binary in the image that runs commands, reads and writes files, and relays ports | planned |
 | `boxface-client` | The host's side of the guest protocol | planned |
 | `boxface-core` | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | planned |

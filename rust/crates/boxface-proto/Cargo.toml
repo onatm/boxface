@@ -1,6 +1,6 @@
 [package]
 name = "boxface-proto"
-description = "The protocol between Boxface's host and the guest agent in each VM"
+description = "The gRPC protocol between Boxface's host and the guest agent in each VM"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

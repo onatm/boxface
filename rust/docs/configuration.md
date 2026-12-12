@@ -31,6 +31,11 @@ sqlite = { path = "/var/lib/boxface/boxface.db" }
 [worker]
 socket = "/run/boxface/worker.sock"
 
+[guest]
+agent_port = 1026
+connect_timeout = "5s"
+keepalive = "30s"
+
 [identity]
 # Exactly one of, or several in `any`, tried in order:
 local = { }                            # no users: refused unless every listener is loopback or a Unix socket
@@ -69,6 +74,9 @@ timeout = "1h"
 | `database.sqlite.path` | the SQLite file; created on first start |
 | `database.postgres.url_file` | a file holding the Postgres URL (Phase 3h). A URL holds a password, so it never goes in this file |
 | `worker.socket` | the worker's Unix socket |
+| `guest.agent_port` | the vsock port the guest agent serves on; must match the guest agent's `port` ([guest protocol](guest-protocol.md)) |
+| `guest.connect_timeout` | how long opening the gRPC connection to a guest may take |
+| `guest.keepalive` | how often an idle connection to a guest is pinged, so a dead guest is noticed |
 | `identity.local` | no users: every request is the one local principal. The server refuses to start if any listener is a non-loopback TCP address |
 | `identity.tailscale` | the identity `tailscale serve` passes on, trusted only on `socket`, which must be one of the Unix listeners. `admin` is the Tailscale login that may manage images, profiles, templates and limits |
 | `identity.oidc` | an auth server's tokens (Phase 4): `issuer`, `audience`, `algorithms`, `admin_claim`, `admin_value`, `clock_skew`, `max_token_lifetime` |
@@ -103,7 +111,6 @@ pool = "172.20.0.0/16"
 tap_prefix = "bfx"
 
 [guest]
-agent_port = 1026
 ready_port = 1024
 broker_port = 1025
 
@@ -119,7 +126,7 @@ image = "/var/lib/boxface/images/builder"
 | `vms.user` | the unprivileged user each VM runs as |
 | `vms.memory_overhead_mib` | memory each VM's unit may use beyond the guest's own |
 | `network.pool`, `network.tap_prefix` | the address range each environment gets a `/30` from, and the prefix of tap device names |
-| `guest.*` | the vsock ports, which must match the guest agent's ([guest protocol](guest-protocol.md)) |
+| `guest.ready_port`, `guest.broker_port` | the vsock ports the worker listens on for each VM, which must match the guest agent's ([guest protocol](guest-protocol.md)) |
 | `builds.image` | the builder image for profile builds |
 
 ## Guest agent: `/etc/boxface/guest.toml`, in the image
@@ -128,14 +135,12 @@ image = "/var/lib/boxface/images/builder"
 user = "dev"
 port = 1026
 ready_port = 1024
-max_connections = 900
 ```
 
 | Key | Meaning |
 | --- | --- |
 | `user` | the guest user every request runs as |
-| `port` | the vsock port the guest agent listens on |
+| `port` | the vsock port the guest agent serves gRPC on |
 | `ready_port` | the host port it sends its ready signal to |
-| `max_connections` | open connections beyond which a request is refused with `busy`. Firecracker allows 1023 per VM; leave room for the ready signal and the broker |
 
 The image build writes this file, and the image contract checks that it is there.

@@ -1,187 +1,111 @@
 # The guest protocol
 
-The host talks to every VM through the **guest agent**, a small static binary in the image that systemd starts at boot. This is the contract between the two. `boxface-proto` holds its types, `boxface-guest` is the guest side, and `boxface-client` is the host side.
+The host talks to every VM through the **guest agent**, a small static binary in the image that systemd starts at boot. The two speak **gRPC over vsock**: one HTTP/2 connection per VM carries every call, and the services are defined in protobuf. This is the contract between them. `boxface-proto` holds the `.proto` files and the code generated from them, `boxface-guest` is the guest side, and `boxface-client` is the host side.
 
-Version 1. Status: draft, for review before the code is written. It covers what Phase 1 builds: information, commands, programs that keep running, files, port streams and listening ports. Terminals that survive a disconnect (PTY sessions) and per-command credentials are added in later versions.
+Status: draft, for review before the guest agent is written. It covers what Phase 1 builds: information, commands, programs that keep running, files, port streams and listening ports. Terminals that survive a disconnect (PTY sessions) and per-command credentials come later, as new methods.
 
-## Who connects to whom
+## Why gRPC
+
+The operations are Boxface's own: they match manifatura's `Env`, run everything as the guest user, and kill a command when its caller goes away. How they cross the wire is not, and gRPC already solves it:
+- many calls and streams on one connection;
+- streaming in both directions;
+- schema evolution;
+- typed status codes;
+- tools such as `grpcurl` and `buf`;
+- clients generated for any language.
+
+The services borrow their shape from E2B's `envd`, the daemon in E2B's Firecracker sandboxes: a process service and a filesystem service. Their behaviour is Boxface's.
+
+The services are in [`boxface/guest/v1/guest.proto`](../crates/boxface-proto/proto/boxface/guest/v1/guest.proto). This document says what they mean; the `.proto` file says what they carry.
+
+## Connecting
 
 | Port | Direction | What |
 | --- | --- | --- |
-| guest agent port, `1026` in the image's configuration | host → guest | every request in this document |
-| ready port, `1024` | guest → host | the guest agent's ready signal, sent once after it listens |
+| agent port, `1026` in the image | host → guest | the gRPC connection |
+| ready port, `1024` | guest → host | the ready signal |
 | broker port, `1025` | guest → host | the credential broker, unchanged until the guest agent takes it over |
 
-The ports are set in the guest agent's configuration and in the server's ([configuration](configuration.md)); this document uses the image's values.
+The ports are set in the guest agent's configuration and the host's ([configuration](configuration.md)).
 
-**From the host.** The host connects to the VM's vsock Unix socket (Firecracker's `uds_path`), writes `CONNECT 1026\n` and reads `OK <port>\n`. Firecracker closes the socket if nothing listens. From then on the connection carries this protocol. In tests, the guest agent listens on a Unix socket instead, and a connection starts directly with the protocol.
+**The host connects.** It opens the VM's vsock Unix socket (Firecracker's `uds_path`), writes `CONNECT 1026\n` and reads `OK <port>\n`. Firecracker closes the socket if nothing listens. The stream then carries HTTP/2 with gRPC, as a TCP connection would. The host keeps one connection per VM, opens it again when it fails, and sends HTTP/2 keepalive pings so a dead guest is noticed. In tests, the guest agent serves on a Unix socket or an in-memory stream instead.
 
-**From the guest.** The guest agent connects to host CID 2 on the ready port and writes one frame (below) carrying `{"ready": {"version": 1}}`, retrying until it is delivered, as the Go version's `boxface-ready` service does. The worker listens on `<uds_path>_1024`.
+**Only the host may connect.** The guest agent serves connections from CID 2 only. A connection from inside the guest, through vsock loopback, is closed at once.
 
-**Who may connect.** The guest agent accepts connections only from the host (CID 2). A connection from inside the guest, through vsock loopback, is closed without a reply.
+**Ready.** Once it serves, the guest agent connects to host CID 2 on the ready port, writes `ready\n` and closes, retrying until it is delivered. This is what the Go version's `boxface-ready` service sends, so the worker's side doesn't change.
 
-**How many.** Each request is one connection, and a stream keeps its connection open. Firecracker allows 1023 vsock connections per VM in all. The guest agent refuses a request with `busy` once it has `max_connections` open (its configuration), which must leave room for the ready signal and the broker.
+## Versions
 
-## Frames
-
-Every message is a frame:
-
-```text
-length: u32, big-endian    the number of bytes that follow: kind and payload
-kind:   u8
-payload: length - 1 bytes
-```
-
-| Kind | Payload | Sent by |
-| --- | --- | --- |
-| `0` control | one JSON object | both |
-| `1` stdin | bytes for the program's standard input or terminal; an empty payload closes it | host |
-| `2` stdout | bytes from standard output, or from the terminal | guest |
-| `3` stderr | bytes from standard error | guest |
-| `4` data | file contents | both |
-
-A control payload is at most 64 KiB, and any other payload at most 256 KiB. A frame over its limit, an unknown kind, or a control payload that isn't a JSON object ends the connection: the side that sees it sends an `invalid` error if it can, then closes.
-
-Port streams don't use frames after their reply: see [port streams](#port-streams).
-
-## Starting a connection
-
-The host's first frame is a control frame with the request:
-
-```json
-{"version": 1, "request": {"exec": {"argv": ["make", "test"], "cwd": "/workspace"}}}
-```
-
-- `version` is the protocol version the host speaks. The guest agent supports a range, which `info` reports. A version outside it is refused with `unsupported_version`, naming the range, before anything else happens. The host refuses a guest agent older than its minimum, with an error that names the image to rebuild.
-- `request` holds exactly one request, keyed by its name.
-- Unknown fields and unknown requests are refused with `invalid` and `unsupported`. Additions come with a new version, which `info` advertises.
-
-The guest agent's first frame back is a control frame: `{"ok": {...}}` with the request's reply, or `{"error": {...}}`. After an error the guest agent closes the connection.
+The package is `boxface.guest.v1`. Within v1, changes are additive only, by protobuf's rules: new methods and new fields, never a renumbered or retyped field. Each additive change raises the `revision` that `Agent.Info` reports. The host refuses a guest agent whose revision is older than it needs, with an error that names the image to rebuild. A breaking change would be a new package, `v2`, which a guest agent could serve beside `v1` during a transition.
 
 ## Errors
 
-```json
-{"error": {"kind": "not_found", "message": "/workspace/missing: no such file or directory"}}
-```
+A failed call ends with a gRPC status. The host acts on the code; the message is for logs.
 
-| Kind | Meaning |
+| Code | Meaning |
 | --- | --- |
-| `unsupported_version` | the host's version is outside the guest agent's range; `message` names the range, and the reply carries `{"min": 1, "max": 1}` |
-| `unsupported` | a request this version doesn't have |
-| `invalid` | a malformed frame or request: a bad path, an empty `argv`, a field of the wrong type |
-| `not_found` | a path, process or port that isn't there |
-| `exists` | something is already there, where a request needs it absent |
-| `permission_denied` | the guest user may not do this |
-| `busy` | too many open connections |
-| `io` | anything else the system reported; `message` has it |
+| `INVALID_ARGUMENT` | a malformed request: a relative path, an empty `argv`, a bad variable name, a port of 0, a stream that didn't start with its first message |
+| `NOT_FOUND` | a path, process or port that isn't there |
+| `ALREADY_EXISTS` | something is already there, such as a background process with that name |
+| `PERMISSION_DENIED` | the guest user may not do this |
+| `RESOURCE_EXHAUSTED` | the disk is full, or a limit was reached |
+| `UNIMPLEMENTED` | a method this guest agent doesn't have: an older revision |
+| `INTERNAL` | anything else the system reported |
 
-`message` is for logs. A caller acts on `kind`.
+`boxface-client` turns these into a typed error, so no caller reads a status code.
 
 ## Who runs things
 
-The guest agent runs as root, only so it can start processes as the guest user. Everything a request runs or touches runs as the guest user, `dev` in the image (named in the guest agent's configuration), with that user's home, groups and login environment. No request can choose another user.
+The guest agent runs as root, only so it can start processes as the guest user. Everything a call runs or touches runs as the guest user, `dev` in the image (named in the guest agent's configuration), with that user's home, groups and login environment. No call can choose another user.
 
-Paths are absolute. A relative path is `invalid`; the host resolves paths against its own working directory before sending them.
+Paths are absolute: a relative path is `INVALID_ARGUMENT`, and the host resolves paths against its own working directory before sending them. Variables passed with a call go to that process only and are never written to disk. The generated code never prints a variable's value in `Debug` output.
 
-## Requests
+Bytes travel in chunks of at most 256 KiB, and no message may exceed 1 MiB.
 
-### `info`
+## The services
 
-No fields. Replies with what the guest agent is:
+### `Agent`
 
-```json
-{"ok": {"agent": "0.1.0", "protocol": {"min": 1, "max": 1}, "user": "dev", "home": "/home/dev"}}
-```
+`Info` replies with the guest agent's version, the protocol `revision`, the guest user and its home.
 
-### `exec`: a command whose output goes to files
+### `Process`
 
-Matches manifatura's `Env::exec`:
+`Exec` runs a command whose output goes to files, as manifatura's `Env::exec` does. It is a bidirectional stream:
+- **The first input message is `start`:** `argv` (never empty; no shell unless `argv` names one), `cwd` (the guest user's home when absent), `env`, whether stdin is streamed, the `stdout` and `stderr` files (created or truncated, possibly the same file, which then gets both in order), and an optional `tty` size. With a terminal, everything goes to `stdout` and stdin is what is typed.
+- **The first output is `started`,** with the pid.
+- **The host may then send** stdin bytes, `close_stdin`, a `signal` (`INTERRUPT`, `TERMINATE` or `KILL`) for the process group, or `resize` for a terminal.
+- **The last output is `exited`,** with the exit code; a process ended by signal `n` has code `128 + n`.
+- **When the call ends early,** whether the host cancels it or the connection drops, the guest agent kills the process group. A command never outlives the call that started it; that's what background processes are for.
 
-```json
-{"exec": {
-  "argv": ["cargo", "test"],
-  "cwd": "/workspace",
-  "env": [["RUST_LOG", "debug"]],
-  "stdin": "closed",
-  "stdout": "/tmp/job-1.out",
-  "stderr": "/tmp/job-1.out",
-  "tty": null
-}}
-```
+`Spawn` runs a program spoken to over pipes, such as an MCP server on stdio, as `Env::spawn` does. The first input is `start` (`argv`, `cwd`, `env`). The outputs are `started`, then `stdout` and `stderr` chunks, then `exited`. Stdin, `close_stdin`, signals and early ends work as for `Exec`.
 
-- `argv` must not be empty; no shell runs unless `argv` names one.
-- `cwd` is optional: `null` means the guest user's home.
-- `env` adds variables to the login environment. They are passed to the process only and never written to disk.
-- `stdin` is `"closed"`, or `"stream"` to send stdin frames.
-- `stdout` and `stderr` are files the guest agent creates or truncates. They may be the same file: both streams then go to it in the order they are written.
-- `tty`, when set (`{"rows": 24, "cols": 80}`), runs the command in a terminal of that size. Everything goes to `stdout`, `stderr` isn't written, and stdin frames are what is typed.
+**Background processes** are commands that outlive the call that started them: dev servers, watchers, long builds. The guest agent keeps them, with their output in a log file, until they end, are stopped, or the VM stops.
+- **`Start`** takes a `name` (1–64 letters, digits, `-`, `_` or `.`), `argv`, `cwd`, `env` and `log`, and replies with the pid. `ALREADY_EXISTS` if a process with that name is running.
+- **`List`** replies with every process: name, pid, argv, log, start time, and its exit code once it has ended, until it is started again.
+- **`Stop`** sends a signal to the named process's group.
 
-The reply is `{"ok": {"pid": 4242}}`. Then the guest agent sends `{"exited": {"code": 0}}` when the process ends; a process ended by signal `n` reports code `128 + n`. The host may send, as control frames:
-- `{"signal": "interrupt"}`, which sends `SIGINT` to the process group;
-- `{"signal": "kill"}`, which sends `SIGKILL` to it;
-- `{"resize": {"rows": 40, "cols": 120}}`, for a terminal.
+Their output is read with `Files.ReadTail` on `log`.
 
-**When the connection closes, the process group is killed,** whatever the reason: the host closed it, or the host went away. A command never outlives the connection that started it; that's what [background processes](#background-processes) are for.
+### `Files`
 
-### `spawn`: a program spoken to over pipes
+All match manifatura's `Env`:
 
-Matches manifatura's `Env::spawn`, such as an MCP server on stdio:
+| Method | Does |
+| --- | --- |
+| `Read` | streams part of a file: first `opened` with the file's length, then `data` chunks. `offset` is the first byte; `max`, when set, the most bytes |
+| `ReadTail` | as `Read`, with the last `max` bytes |
+| `Write` | the first input is the `path`, then `data` chunks; replies with the bytes written. Parent directories are created. The file is written under a temporary name and renamed, so a reader never sees half of it |
+| `Stat` | what a path is: kind, length and modification time in nanoseconds since the Unix epoch. Absent when the path doesn't exist. A symbolic link is followed |
+| `List` | a directory's entries, in no particular order. A symbolic link is listed as one, not followed |
+| `Remove` | removes a path, or a directory and everything in it when `recursive`. A symbolic link is removed, not what it points at |
 
-```json
-{"spawn": {"argv": ["node", "server.js"], "cwd": "/workspace", "env": []}}
-```
+### `Ports`
 
-The reply is `{"ok": {"pid": 4243}}`. Then stdin frames go to its standard input, and its output comes back as stdout and stderr frames; `exited`, the signals and closing the connection work as for `exec`.
+`Connect` relays a TCP connection to `127.0.0.1` in the guest. The first input is the `port` (1–65535). The first output is `connected`, once the TCP connection is open, or the call ends with `NOT_FOUND` if nothing listens. Then `data` chunks flow both ways until either side ends the call. WebSockets and any other TCP pass through unchanged.
 
-### Files
+`Listening` replies with the TCP ports in the `LISTEN` state, on any address, and the program listening on each when the guest agent can tell.
 
-All match manifatura's `Env`. Each replies once and closes, except where data frames follow.
+## Not in v1 yet
 
-| Request | Fields | Reply |
-| --- | --- | --- |
-| `read` | `path`, `offset`, `max` (`null` for the rest of the file) | `{"len": <file length>}`, then data frames, then an empty data frame |
-| `read_tail` | `path`, `max` | as `read`, with the last `max` bytes |
-| `write` | `path` | `{}`; then the host sends data frames and an empty one; then the guest agent replies `{"written": <bytes>}`. Parent directories are created. The file is written to a temporary name and renamed, so a reader never sees half of it |
-| `stat` | `path` | `{"stat": null}` when the path doesn't exist, or `{"stat": {"kind": "file", "len": 12, "modified_ns": 1765500000000000000}}`. Symbolic links are followed |
-| `list` | `path` | `{"entries": [{"name": "src", "kind": "dir"}]}`, in no particular order. Symbolic links are listed as `symlink`, not followed |
-| `remove` | `path`, `recursive` | `{}`. A symbolic link is removed, not what it points at |
-
-`kind` is `file`, `dir`, `symlink` or `other`.
-
-### Background processes
-
-Commands that outlive the connection that started them: dev servers, watchers, long builds. The guest agent keeps them, with their output in a log file, until they end or are stopped. They end when the VM stops.
-
-| Request | Fields | Reply |
-| --- | --- | --- |
-| `start` | `name`, `argv`, `cwd`, `env`, `log` (a file path) | `{"pid": 4244}`. `exists` if a process with that name is running |
-| `processes` | none | `{"processes": [{"name": "web", "pid": 4244, "argv": [...], "log": "/tmp/web.log", "started_ns": ..., "exited": null}]}`; `exited` is `{"code": 1}` once it has ended, until the next `start` with that name |
-| `stop` | `name`, `signal` (`"interrupt"`, `"terminate"` or `"kill"`) | `{}` once the signal is sent |
-
-Their output is read with `read_tail` on `log`.
-
-### Port streams
-
-Opens a TCP connection from the guest agent to a port in the guest, and relays bytes:
-
-```json
-{"connect": {"port": 3000}}
-```
-
-`port` is 1–65535; the address is always `127.0.0.1`. The reply is `{"ok": {}}` once the TCP connection is open, or `not_found` if nothing listens. **After the reply, the connection carries raw bytes in both directions, with no frames,** until either side closes it. WebSockets and any other TCP pass through unchanged.
-
-### `listening`: ports in use
-
-No fields. Replies with the TCP ports in the `LISTEN` state, on any address, and the program listening on each:
-
-```json
-{"ok": {"ports": [{"port": 3000, "address": "0.0.0.0", "pid": 4244, "program": "node"}]}}
-```
-
-`pid` and `program` are `null` when the guest agent can't tell.
-
-## Not in version 1
-
-- Terminals that keep running when the client detaches, with several clients attached (PTY sessions). They come with Phase 3d as new requests.
-- Credentials per command for interactive shells, which today go through the broker on port 1025. They come with Phase 5.
-- Copying whole directory trees in one request.
+- Terminals that keep running when the client detaches, with several clients attached (PTY sessions), in Phase 3d.
+- Credentials per command for interactive shells, which today go through the broker on port 1025, in Phase 5.
