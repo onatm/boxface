@@ -191,6 +191,22 @@ impl Control {
         self.send(Message::Signal(signal)).await
     }
 
+    /// Signals its process group without waiting, for code that can't: a synchronous `kill`,
+    /// or a `Drop`. [`ErrorKind::ResourceExhausted`] when input sent before it is still
+    /// queued and fills the call's queue; [`signal`](Self::signal) waits for room instead.
+    pub fn try_signal(&self, signal: Signal) -> Result<(), Error> {
+        let sender = self.sender.upgrade().ok_or_else(ended)?;
+        sender
+            .try_send(Message::Signal(signal))
+            .map_err(|e| match e {
+                mpsc::error::TrySendError::Full(_) => Error::new(
+                    ErrorKind::ResourceExhausted,
+                    "the command's input queue is full",
+                ),
+                mpsc::error::TrySendError::Closed(_) => ended(),
+            })
+    }
+
     /// Resizes its terminal. [`ErrorKind::InvalidArgument`] when it has none.
     pub async fn resize(&self, size: TtySize) -> Result<(), Error> {
         if !self.tty {
@@ -200,10 +216,13 @@ impl Control {
     }
 
     async fn send(&self, message: Message) -> Result<(), Error> {
-        let ended = || Error::new(ErrorKind::Ended, "the command's call has ended");
         let sender = self.sender.upgrade().ok_or_else(ended)?;
         sender.send(message).await.map_err(|_| ended())
     }
+}
+
+fn ended() -> Error {
+    Error::new(ErrorKind::Ended, "the command's call has ended")
 }
 
 /// A command started by [`Guest::exec`](crate::Guest::exec). Dropping it ends the call, and

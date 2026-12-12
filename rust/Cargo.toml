@@ -14,6 +14,7 @@ publish = false
 boxface-client = { path = "crates/boxface-client" }
 boxface-guest = { path = "crates/boxface-guest" }
 boxface-proto = { path = "crates/boxface-proto" }
+boxface-testing = { path = "crates/boxface-testing" }
 bytes = "1.11.1"
 hyper-util = "0.1.22"
 nix = { version = "0.32.0", default-features = false }

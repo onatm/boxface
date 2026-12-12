@@ -101,6 +101,7 @@ version = "0.0.0"
 dependencies = [
  "boxface-guest",
  "boxface-proto",
+ "boxface-testing",
  "bytes",
  "hyper-util",
  "tempfile",
@@ -145,6 +146,19 @@ dependencies = [
  "tonic-prost",
  "tonic-prost-build",
  "tower",
+]
+
+[[package]]
+name = "boxface-testing"
+version = "0.0.0"
+dependencies = [
+ "boxface-client",
+ "boxface-guest",
+ "boxface-proto",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]

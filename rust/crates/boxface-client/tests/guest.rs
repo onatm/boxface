@@ -10,10 +10,11 @@ use boxface_client::{
     connect,
 };
 use boxface_proto::{Argv, GuestPath, MAX_CHUNK, Port, ProcessName, Variable, v1};
+use boxface_testing::GuestHarness;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
-use tokio_stream::wrappers::{ReceiverStream, UnixListenerStream};
+use tokio_stream::wrappers::ReceiverStream;
 
 const OPTIONS: connect::Options = connect::Options {
     connect_timeout: Duration::from_secs(5),
@@ -22,38 +23,28 @@ const OPTIONS: connect::Options = connect::Options {
 
 /// A guest agent serving in a temporary directory, which the tests also use for files.
 struct Harness {
-    dir: TempDir,
+    inner: GuestHarness,
     guest: Guest,
 }
 
 impl Harness {
     async fn new() -> Self {
-        // macOS's temporary directory is behind a symbolic link; the guest sees real paths.
-        let dir = TempDir::new().unwrap();
-        let socket = dir.path().join("guest.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let guest = boxface_guest::Guest::new().unwrap();
-        tokio::spawn(guest.serve(UnixListenerStream::new(listener)));
-        let channel = connect::unix(&socket, &OPTIONS).await.unwrap();
-        Self {
-            dir,
-            guest: Guest::new(channel),
-        }
+        let inner = GuestHarness::start().await.unwrap();
+        let guest = inner.guest().clone();
+        Self { inner, guest }
     }
 
     /// The temporary directory, as the guest sees it.
     fn root(&self) -> GuestPath {
-        let path = self.dir.path().canonicalize().unwrap();
-        GuestPath::try_from(path.to_str().unwrap()).unwrap()
+        self.inner.root().clone()
     }
 
     fn path(&self, name: &str) -> GuestPath {
-        let path = self.dir.path().canonicalize().unwrap().join(name);
-        GuestPath::try_from(path.to_str().unwrap()).unwrap()
+        self.inner.path(name).unwrap()
     }
 
     async fn contents(&self, path: &GuestPath) -> String {
-        String::from_utf8(self.guest.read(path, 0, None).await.unwrap()).unwrap()
+        String::from_utf8(self.guest.read(path, 0, None).await.unwrap().bytes).unwrap()
     }
 }
 
@@ -151,6 +142,25 @@ async fn a_signal_reaches_the_command() {
 }
 
 #[tokio::test]
+async fn a_signal_is_sent_without_waiting() {
+    let h = Harness::new().await;
+    let log = h.path("log");
+    let execution = h
+        .guest
+        .exec(Exec::new(argv(&["sleep", "30"]), log.clone(), log))
+        .await
+        .unwrap();
+    // Right after exec, as a synchronous kill would.
+    let control = execution.control();
+    control.try_signal(Signal::Kill).unwrap();
+    assert_eq!(execution.wait().await.unwrap(), 128 + 9);
+    assert_eq!(
+        control.try_signal(Signal::Kill).unwrap_err().kind(),
+        ErrorKind::Ended
+    );
+}
+
+#[tokio::test]
 async fn dropping_an_execution_kills_the_command_and_what_it_started() {
     let h = Harness::new().await;
     let (log, pids) = (h.path("log"), h.path("pids"));
@@ -163,7 +173,7 @@ async fn dropping_an_execution_kills_the_command_and_what_it_started() {
         .unwrap();
     let control = execution.control();
     let pids = loop {
-        match h.guest.read(&pids, 0, None).await {
+        match h.guest.read(&pids, 0, None).await.map(|c| c.bytes) {
             Ok(bytes) if bytes.ends_with(b"\n") => break String::from_utf8(bytes).unwrap(),
             _ => tokio::time::sleep(Duration::from_millis(20)).await,
         }
@@ -331,9 +341,23 @@ async fn files_are_written_read_and_listed() {
     let file = h.path("a/b/file.txt");
     assert_eq!(h.guest.write(&file, b"0123456789").await.unwrap(), 10);
     assert_eq!(h.contents(&file).await, "0123456789");
-    assert_eq!(h.guest.read(&file, 3, Some(4)).await.unwrap(), b"3456");
-    assert_eq!(h.guest.read_tail(&file, 3).await.unwrap(), b"789");
-    assert_eq!(h.guest.read_tail(&file, 100).await.unwrap(), b"0123456789");
+    assert_eq!(
+        h.guest.read(&file, 3, Some(4)).await.unwrap().bytes,
+        b"3456"
+    );
+    assert_eq!(h.guest.read_tail(&file, 3).await.unwrap().bytes, b"789");
+    assert_eq!(
+        h.guest.read_tail(&file, 100).await.unwrap().bytes,
+        b"0123456789"
+    );
+    // Every read gives the whole file's length, however little of it was read.
+    for contents in [
+        h.guest.read(&file, 3, Some(4)).await.unwrap(),
+        h.guest.read(&file, 20, None).await.unwrap(),
+        h.guest.read_tail(&file, 3).await.unwrap(),
+    ] {
+        assert_eq!(contents.len, 10);
+    }
 
     let stat = h.guest.stat(&file).await.unwrap().unwrap();
     assert_eq!((stat.kind, stat.len), (FileKind::File, 10));
@@ -360,7 +384,7 @@ async fn a_large_file_crosses_in_chunks() {
     let file = h.path("large");
     let contents: Vec<u8> = (0..MAX_CHUNK * 3 + 11).map(|i| (i % 253) as u8).collect();
     h.guest.write(&file, &contents).await.unwrap();
-    assert_eq!(h.guest.read(&file, 0, None).await.unwrap(), contents);
+    assert_eq!(h.guest.read(&file, 0, None).await.unwrap().bytes, contents);
 }
 
 #[tokio::test]
@@ -473,7 +497,7 @@ async fn a_background_process_outlives_its_call_until_stopped() {
     assert_eq!(again.kind(), ErrorKind::AlreadyExists);
 
     // It has started once it says so.
-    while h.guest.read(&log, 0, None).await.unwrap().is_empty() {
+    while h.guest.read(&log, 0, None).await.unwrap().bytes.is_empty() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     h.guest
