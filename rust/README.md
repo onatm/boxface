@@ -22,7 +22,7 @@ Each crate is added in the phase that builds it.
 | `boxface-api-client` | A typed client of the API | planned |
 | `boxface` | The server: reads its configuration and composes the pieces | planned |
 | `boxfacectl` | The CLI | planned |
-| `boxface-manifatura` | manifatura's `Env` on a VM, and a VM per session | planned |
+| [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
 | [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`); store checks and a fake worker backend later | built in part |
 
 ## Documentation
@@ -30,6 +30,7 @@ Each crate is added in the phase that builds it.
 - [Philosophy](docs/philosophy.md): what Boxface is, what it leaves to apps, and how to tell where a change belongs
 - [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
 - [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, commands, background processes, files and ports
+- [An agent in a VM](docs/manifatura.md): manifatura's `Env` on a VM, with `boxface-manifatura`
 - [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent
 
 The Go version's [architecture](../docs/ARCHITECTURE.md), [design docs](../docs/designs/) and [research results](../docs/research/) still describe the system's behaviour and the evidence behind it.

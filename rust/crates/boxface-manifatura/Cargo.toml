@@ -1,0 +1,23 @@
+[package]
+name = "boxface-manifatura"
+description = "manifatura's Env on a Boxface VM: an agent built with manifatura works in a microVM through its guest agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+boxface-client.workspace = true
+boxface-proto.workspace = true
+manifatura-core.workspace = true
+tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
+
+[dev-dependencies]
+boxface-testing.workspace = true
+manifatura-testing.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
