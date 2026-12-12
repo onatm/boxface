@@ -50,3 +50,15 @@ let runtime = Runtime::builder().provider(provider).env(env).build();
 ```sh
 cargo run --release -p boxface-manifatura --example env_checks -- /var/lib/boxface/environments/<id>/vsock.sock 1026
 ```
+
+## An agent fixing a test in a VM
+
+`agent-in-vm` puts it together. It writes a small Rust crate with a failing test into a fresh workspace in the VM, and asks an agent, with manifatura's file tools and `exec_command` on `VmEnv`, to fix it. It then runs `cargo test` in the VM itself to confirm the fix. The model comes from `MANIFATURA_MODEL`, with any provider manifatura's `providers::from_env` knows; its key stays on the machine the example runs on:
+
+```sh
+ssh -N -o StreamLocalBindUnlink=yes -L /tmp/vm.sock:/var/lib/boxface/environments/<id>/vsock.sock root@<host>
+MANIFATURA_MODEL=openrouter/<model> OPENROUTER_API_KEY=… \
+  cargo run --release -p boxface-manifatura --example agent-in-vm -- /tmp/vm.sock 1026
+```
+
+Afterwards, whether the agent succeeded or not, every provider key set on this machine is looked for in the VM: in the environment and command line of every process the guest agent's user can read, and in every file under its home and `/tmp`. What is searched is read back and searched outside the VM, so the key never enters it for the search either. The example exits non-zero if the test still fails or a key is found, and removes the run's directory from the VM.

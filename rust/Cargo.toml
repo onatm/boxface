@@ -17,6 +17,7 @@ boxface-proto = { path = "crates/boxface-proto" }
 boxface-testing = { path = "crates/boxface-testing" }
 bytes = "1.11.1"
 hyper-util = "0.1.22"
+manifatura = { version = "0.12.0", default-features = false }
 manifatura-core = "0.12.0"
 manifatura-testing = "0.12.0"
 nix = { version = "0.32.0", default-features = false }
