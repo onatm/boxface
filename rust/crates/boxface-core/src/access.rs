@@ -9,18 +9,6 @@ use crate::{Environment, OwnerId};
 pub struct Principal {
     /// Whose resources a create makes, and whose limits apply.
     pub owner: OwnerId,
-    /// Whether they may manage what is the host's: images, profiles, templates and limits.
-    pub privilege: Privilege,
-}
-
-/// Whether a principal may manage what is the host's, beside their own environments.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[non_exhaustive]
-pub enum Privilege {
-    /// Their own environments, and those others give them a role on.
-    User,
-    /// That, and the host's images, profiles, templates and limits.
-    Admin,
 }
 
 /// What a principal may do with an environment that isn't theirs.

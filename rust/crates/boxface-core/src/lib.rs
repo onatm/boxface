@@ -22,10 +22,10 @@ mod resources;
 mod store;
 mod worker;
 
-pub use access::{Access, AccessError, NoSharing, Principal, Privilege, Role};
+pub use access::{Access, AccessError, NoSharing, Principal, Role};
 pub use async_trait::async_trait;
 pub use audit::{AuditAction, AuditEvent};
-pub use boxface::{Boxface, CreateRequest, Error};
+pub use boxface::{Accessible, Boxface, BoxfaceBuilder, CreateRequest, Error};
 pub use environment::{DataDisk, DesiredState, Environment, ObservedState, Retention, StopCause};
 pub use error::InvalidValue;
 pub use id::{
@@ -38,7 +38,7 @@ pub use operation::{
 };
 pub use resources::{DiskGib, MemoryMib, Resources, Vcpus};
 pub use store::{
-    Cleanup, DesiredChange, Effects, Finish, LifecycleStore, Limits, Reconciled, Refusal, Resource,
-    StoreError, Submission, Submitted, Usage,
+    Cleanup, DesiredChange, Effects, Failure, LifecycleStore, Limits, Refusal, Resource,
+    StoreError, Submission, SubmitError, Submitted, Usage,
 };
 pub use worker::{Worker, WorkerError};

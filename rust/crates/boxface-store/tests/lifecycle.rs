@@ -5,10 +5,10 @@
 use std::time::Duration;
 
 use boxface_core::{
-    Access, AccessError, AuditAction, Boxface, CreateParams, CreateRequest, DesiredState,
-    DiskDisposal, Environment, EnvironmentName, Error, IdempotencyKey, ImageId, Limits, NoSharing,
-    ObservedState, Operation, OperationError, OperationId, OperationState, OwnerId, Principal,
-    Privilege, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
+    Access, AccessError, AuditAction, Boxface, BoxfaceBuilder, CreateParams, CreateRequest,
+    DesiredState, DiskDisposal, Environment, EnvironmentName, Error, IdempotencyKey, ImageId,
+    Limits, NoSharing, ObservedState, Operation, OperationError, OperationId, OperationState,
+    OwnerId, Principal, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
 };
 use boxface_store::SqliteStore;
 use boxface_testing::FakeWorker;
@@ -16,7 +16,6 @@ use boxface_testing::FakeWorker;
 fn principal(owner: &str) -> Principal {
     Principal {
         owner: OwnerId::try_from(owner).unwrap(),
-        privilege: Privilege::User,
     }
 }
 
@@ -36,12 +35,16 @@ fn request(name: &str) -> CreateRequest {
     }
 }
 
-async fn boxface_on(worker: &FakeWorker) -> Boxface {
-    Boxface::new(
+async fn builder(worker: &FakeWorker) -> BoxfaceBuilder {
+    Boxface::builder(
         SqliteStore::memory().await.unwrap(),
         worker.clone(),
         NoSharing,
     )
+}
+
+async fn boxface_on(worker: &FakeWorker) -> Boxface {
+    builder(worker).await.build()
 }
 
 /// Waits for an operation to finish, and returns it.
@@ -70,7 +73,7 @@ async fn environment_of(
         .environment(owner, operation.target)
         .await
         .unwrap()
-        .0
+        .environment
 }
 
 #[tokio::test]
@@ -195,9 +198,10 @@ async fn an_unavailable_worker_is_tried_again_only_when_asked() {
 
     let worker = FakeWorker::new();
     worker.unavailable(2);
-    let boxface = boxface_on(&worker)
+    let boxface = builder(&worker)
         .await
-        .retry_every(Duration::from_millis(10));
+        .retry_every(Duration::from_millis(10))
+        .build();
     let created = boxface.create(&alice, request("dev")).await.unwrap();
     let created = finished(&boxface, &alice, created.id).await;
     assert_eq!(created.state, OperationState::Succeeded);
@@ -234,7 +238,7 @@ async fn a_restart_runs_an_operation_again_from_the_first_step_not_done() {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let created = runtime.block_on(async {
                 let store = SqliteStore::open(&path).await.unwrap();
-                let boxface = Boxface::new(store, first.clone(), NoSharing);
+                let boxface = Boxface::builder(store, first.clone(), NoSharing).build();
                 let created = boxface.create(&alice, request("dev")).await.unwrap();
                 while !first.steps(created.target).contains(&Step::CreateNetwork) {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -249,12 +253,13 @@ async fn a_restart_runs_an_operation_again_from_the_first_step_not_done() {
     };
 
     let second = FakeWorker::new();
-    let boxface = Boxface::new(
+    let boxface = Boxface::builder(
         SqliteStore::open(&path).await.unwrap(),
         second.clone(),
         NoSharing,
-    );
-    boxface.kick().await;
+    )
+    .build();
+    boxface.kick().await.unwrap();
     let created = finished(&boxface, &alice, created.id).await;
     assert_eq!(created.state, OperationState::Succeeded);
     assert_eq!(
@@ -309,7 +314,7 @@ impl Access for BobUses {
 async fn access_decides_what_others_may_do() {
     let worker = FakeWorker::new();
     let store = SqliteStore::memory().await.unwrap();
-    let boxface = Boxface::new(store, worker.clone(), BobUses);
+    let boxface = Boxface::builder(store, worker.clone(), BobUses).build();
     let (alice, bob, carol) = (principal("alice"), principal("bob"), principal("carol"));
     let created = boxface.create(&alice, request("dev")).await.unwrap();
     finished(&boxface, &alice, created.id).await;
@@ -347,7 +352,11 @@ async fn reconcile_stops_an_environment_whose_vm_is_gone() {
     finished(&boxface, &alice, kept.id).await;
 
     worker.lose(lost.target);
-    assert_eq!(boxface.reconcile().await.unwrap(), [lost.target]);
+    let stopped = boxface.reconcile().await.unwrap();
+    assert_eq!(
+        stopped.iter().map(|e| e.id).collect::<Vec<_>>(),
+        [lost.target]
+    );
     let environment = environment_of(&boxface, &alice, &lost).await;
     assert_eq!(
         environment.observed,
@@ -367,10 +376,13 @@ async fn reconcile_stops_an_environment_whose_vm_is_gone() {
 #[tokio::test]
 async fn a_create_over_the_limits_is_refused() {
     let worker = FakeWorker::new();
-    let boxface = boxface_on(&worker).await.limits(Limits {
-        vcpus: Some(3),
-        ..Limits::default()
-    });
+    let boxface = builder(&worker)
+        .await
+        .limits(Limits {
+            vcpus: Some(3),
+            ..Limits::default()
+        })
+        .build();
     let alice = principal("alice");
     boxface.create(&alice, request("a")).await.unwrap();
     assert!(matches!(

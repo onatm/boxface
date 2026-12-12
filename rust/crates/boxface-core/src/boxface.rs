@@ -10,10 +10,9 @@ use serde::Serialize;
 use tokio::sync::Mutex;
 
 use crate::{
-    Access, AccessError, Cleanup, CreateParams, DiskDisposal, Environment, EnvironmentId, Finish,
+    Access, AccessError, Cleanup, CreateParams, DiskDisposal, Environment, EnvironmentId, Failure,
     IdempotencyKey, LifecycleStore, Limits, Operation, OperationError, OperationKind, Principal,
-    Reconciled, Refusal, RequestHash, Role, Step, StoreError, Submission, Submitted, Worker,
-    WorkerError,
+    Refusal, RequestHash, Role, Step, StoreError, Submission, SubmitError, Worker, WorkerError,
 };
 
 /// Boxface's lifecycle: requests become operations, kept in the store before anything is done,
@@ -21,15 +20,22 @@ use crate::{
 ///
 /// ```no_run
 /// # use boxface_core::*;
-/// # async fn run(store: impl LifecycleStore + 'static, worker: impl Worker + 'static) {
-/// let boxface = Boxface::new(store, worker, NoSharing).limits(Limits {
-///     environments: Some(4),
-///     ..Limits::default()
-/// });
+/// # async fn run(
+/// #     store: impl LifecycleStore + 'static,
+/// #     worker: impl Worker + 'static,
+/// # ) -> Result<(), Error> {
+/// let boxface = Boxface::builder(store, worker, NoSharing)
+///     .limits(Limits {
+///         environments: Some(4),
+///         ..Limits::default()
+///     })
+///     .build();
 /// // Picks up what was running before a restart.
-/// boxface.kick().await;
+/// boxface.kick().await?;
+/// # Ok(())
 /// # }
 /// ```
+#[derive(Clone)]
 pub struct Boxface {
     inner: Arc<Inner>,
 }
@@ -53,10 +59,49 @@ impl std::fmt::Debug for Boxface {
     }
 }
 
-impl Clone for Boxface {
-    fn clone(&self) -> Self {
-        Self {
-            inner: Arc::clone(&self.inner),
+/// Puts a [`Boxface`] together: what it can't run without, then what is optional.
+pub struct BoxfaceBuilder {
+    store: Arc<dyn LifecycleStore>,
+    worker: Arc<dyn Worker>,
+    access: Arc<dyn Access>,
+    limits: Limits,
+    retry_every: Option<Duration>,
+}
+
+impl std::fmt::Debug for BoxfaceBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoxfaceBuilder")
+            .field("limits", &self.limits)
+            .field("retry_every", &self.retry_every)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BoxfaceBuilder {
+    /// The host's limits, which a create must stay within. Without them there are none.
+    pub fn limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// How long to wait before trying a step again when the worker is unavailable; a step is
+    /// then tried until the worker answers. Without it, the step fails.
+    pub fn retry_every(mut self, every: Duration) -> Self {
+        self.retry_every = Some(every);
+        self
+    }
+
+    /// The `Boxface`.
+    pub fn build(self) -> Boxface {
+        Boxface {
+            inner: Arc::new(Inner {
+                store: self.store,
+                worker: self.worker,
+                access: self.access,
+                limits: self.limits,
+                retry_every: self.retry_every,
+                busy: Mutex::new(HashSet::new()),
+            }),
         }
     }
 }
@@ -72,51 +117,29 @@ pub struct CreateRequest {
     pub idempotency_key: Option<IdempotencyKey>,
 }
 
+/// An environment a principal may see, and what they may do with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Accessible {
+    /// The environment.
+    pub environment: Environment,
+    /// What they may do: [`Role::Manage`] for their own.
+    pub role: Role,
+}
+
 impl Boxface {
-    /// Boxface over `store` and `worker`, with `access` answering for environments a principal
-    /// doesn't own. There are no limits until [`limits`](Self::limits) sets them, and a step
-    /// that finds the worker unavailable fails unless [`retry_every`](Self::retry_every) says
-    /// how often to try it again.
-    pub fn new(
+    /// A builder over `store` and `worker`, with `access` answering for environments a principal
+    /// doesn't own.
+    pub fn builder(
         store: impl LifecycleStore + 'static,
         worker: impl Worker + 'static,
         access: impl Access + 'static,
-    ) -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                store: Arc::new(store),
-                worker: Arc::new(worker),
-                access: Arc::new(access),
-                limits: Limits::default(),
-                retry_every: None,
-                busy: Mutex::new(HashSet::new()),
-            }),
-        }
-    }
-
-    /// The host's limits, which a create must stay within.
-    pub fn limits(self, limits: Limits) -> Self {
-        self.with(|inner| inner.limits = limits)
-    }
-
-    /// How long to wait before trying a step again when the worker is unavailable. A step keeps
-    /// being tried until the worker answers.
-    pub fn retry_every(self, every: Duration) -> Self {
-        self.with(|inner| inner.retry_every = Some(every))
-    }
-
-    fn with(self, change: impl FnOnce(&mut Inner)) -> Self {
-        let mut inner = Arc::try_unwrap(self.inner).unwrap_or_else(|shared| Inner {
-            store: Arc::clone(&shared.store),
-            worker: Arc::clone(&shared.worker),
-            access: Arc::clone(&shared.access),
-            limits: shared.limits,
-            retry_every: shared.retry_every,
-            busy: Mutex::new(HashSet::new()),
-        });
-        change(&mut inner);
-        Self {
-            inner: Arc::new(inner),
+    ) -> BoxfaceBuilder {
+        BoxfaceBuilder {
+            store: Arc::new(store),
+            worker: Arc::new(worker),
+            access: Arc::new(access),
+            limits: Limits::default(),
+            retry_every: None,
         }
     }
 
@@ -131,17 +154,14 @@ impl Boxface {
         principal: &Principal,
         request: CreateRequest,
     ) -> Result<Operation, Error> {
-        let hash = hash(
-            OperationKind::Create(request.params.clone()).name(),
-            &request,
-        );
+        let kind = OperationKind::Create(request.params.clone());
         let submission = Submission {
             actor: principal.owner.clone(),
             owner: principal.owner.clone(),
             target: EnvironmentId::new(),
-            kind: OperationKind::Create(request.params),
+            request_hash: hash(kind.name(), &request)?,
+            kind,
             idempotency_key: request.idempotency_key,
-            request_hash: hash,
             limits: self.inner.limits,
             at: Timestamp::now(),
         };
@@ -182,28 +202,28 @@ impl Boxface {
     }
 
     /// An environment `principal` may see: their own, or one `Access` gives them a role on.
+    /// Without a role, another owner's environment is [`Error::NotFound`].
     pub async fn environment(
         &self,
         principal: &Principal,
         id: EnvironmentId,
-    ) -> Result<(Environment, Role), Error> {
+    ) -> Result<Accessible, Error> {
         let environment = self
             .inner
             .store
             .find_environment(id)
             .await?
             .ok_or(Error::NotFound)?;
-        if environment.owner == principal.owner {
-            return Ok((environment, Role::Manage));
-        }
-        // Without a role, another owner's environment isn't there.
-        let role = self
-            .inner
-            .access
-            .environment(principal, &environment)
-            .await?
-            .ok_or(Error::NotFound)?;
-        Ok((environment, role))
+        let role = if environment.owner == principal.owner {
+            Role::Manage
+        } else {
+            self.inner
+                .access
+                .environment(principal, &environment)
+                .await?
+                .ok_or(Error::NotFound)?
+        };
+        Ok(Accessible { environment, role })
     }
 
     async fn change(
@@ -213,14 +233,15 @@ impl Boxface {
         kind: OperationKind,
         key: Option<IdempotencyKey>,
     ) -> Result<Operation, Error> {
-        let (environment, role) = self.environment(principal, id).await?;
+        let Accessible { environment, role } = self.environment(principal, id).await?;
         let needs = match kind {
             OperationKind::Delete { .. } => Role::Manage,
-            _ => Role::Use,
+            OperationKind::Create(_) | OperationKind::Start | OperationKind::Stop => Role::Use,
         };
         if role < needs {
             return Err(Error::NotAllowed);
         }
+        /// What a start, stop or delete was asked, as hashed.
         #[derive(Serialize)]
         struct Request {
             environment: EnvironmentId,
@@ -231,20 +252,20 @@ impl Boxface {
             OperationKind::Delete { disk } => Some(disk),
             _ => None,
         };
-        let hash = hash(
+        let request_hash = hash(
             kind.name(),
             &Request {
                 environment: id,
                 disk,
             },
-        );
+        )?;
         let submission = Submission {
             actor: principal.owner.clone(),
             owner: environment.owner,
             target: id,
             kind,
             idempotency_key: key,
-            request_hash: hash,
+            request_hash,
             limits: self.inner.limits,
             at: Timestamp::now(),
         };
@@ -252,10 +273,7 @@ impl Boxface {
     }
 
     async fn submit(&self, submission: Submission) -> Result<Operation, Error> {
-        let operation = match self.inner.store.submit(submission).await? {
-            Submitted::New(operation) | Submitted::Existing(operation) => operation,
-            Submitted::Refused(refusal) => return Err(Error::Refused(refusal)),
-        };
+        let operation = self.inner.store.submit(submission).await?.into_operation();
         if !operation.state.is_finished() {
             self.run_environment(operation.target).await;
         }
@@ -264,12 +282,9 @@ impl Boxface {
 
     /// Runs every unfinished operation: at start, to pick up what was running before a restart,
     /// and whenever an operation may have been left waiting.
-    pub async fn kick(&self) {
-        let Ok(unfinished) = self.inner.store.unfinished().await else {
-            return;
-        };
+    pub async fn kick(&self) -> Result<(), Error> {
         let mut targets: Vec<EnvironmentId> = Vec::new();
-        for operation in unfinished {
+        for operation in self.inner.store.unfinished().await? {
             if !targets.contains(&operation.target) {
                 targets.push(operation.target);
             }
@@ -277,15 +292,15 @@ impl Boxface {
         for target in targets {
             self.run_environment(target).await;
         }
+        Ok(())
     }
 
     /// Starts a task running `target`'s operations in order, unless one is.
     async fn run_environment(&self, target: EnvironmentId) {
-        if !self.inner.busy.lock().await.insert(target) {
-            return;
+        if self.inner.busy.lock().await.insert(target) {
+            let inner = Arc::clone(&self.inner);
+            tokio::spawn(async move { inner.run_environment(target).await });
         }
-        let inner = Arc::clone(&self.inner);
-        tokio::spawn(async move { inner.run_environment(target).await });
     }
 
     /// Compares the environments the store has running, with nothing to run, against the VMs
@@ -293,7 +308,7 @@ impl Boxface {
     /// stopped, and stays stopped: nothing restarts it on its own. Returns the ones stopped.
     ///
     /// Boxface doesn't call it on a schedule: the app does, as often as it chooses.
-    pub async fn reconcile(&self) -> Result<Vec<EnvironmentId>, Error> {
+    pub async fn reconcile(&self) -> Result<Vec<Environment>, Error> {
         let running = self.inner.worker.running().await?;
         let mut stopped = Vec::new();
         for environment in self.inner.store.running_idle().await? {
@@ -306,9 +321,7 @@ impl Boxface {
             }
             let result = self.inner.stop_lost(&environment).await;
             self.inner.busy.lock().await.remove(&environment.id);
-            if result? == Reconciled::Stopped {
-                stopped.push(environment.id);
-            }
+            stopped.extend(result?);
             // A request may have come while it was held.
             self.run_environment(environment.id).await;
         }
@@ -317,93 +330,104 @@ impl Boxface {
 }
 
 impl Inner {
+    /// Runs `target`'s operations until none is left. If the store fails, the task ends and the
+    /// operation stays unfinished, for the next [`Boxface::kick`].
     async fn run_environment(self: Arc<Self>, target: EnvironmentId) {
         loop {
-            let next = match self.store.unfinished().await {
-                Ok(unfinished) => unfinished.into_iter().find(|o| o.target == target),
-                Err(_) => None,
-            };
-            let Some(operation) = next else {
-                // Leave only if nothing came meanwhile: a request that came after the store
-                // was read found the environment busy, and is run here.
-                let mut busy = self.busy.lock().await;
-                let more = self
-                    .store
-                    .unfinished()
-                    .await
-                    .map(|unfinished| unfinished.iter().any(|o| o.target == target))
-                    .unwrap_or(false);
-                if !more {
-                    busy.remove(&target);
-                    return;
+            match self.next(target).await {
+                Ok(Some(operation)) => {
+                    if self.run(&operation).await.is_err() {
+                        break;
+                    }
                 }
-                continue;
-            };
-            if self.run(&operation).await.is_err() {
-                // The store failed: leave the operation for the next kick.
-                self.busy.lock().await.remove(&target);
-                return;
+                // `next` released it.
+                Ok(None) => return,
+                Err(_) => break,
             }
         }
+        self.busy.lock().await.remove(&target);
+    }
+
+    /// The next operation to run on `target`. `None` releases it, with the busy set held, so a
+    /// request that came after the store was read is run either here or by its own task.
+    async fn next(&self, target: EnvironmentId) -> Result<Option<Operation>, StoreError> {
+        let unfinished = self.store.unfinished().await?;
+        if let Some(operation) = unfinished.into_iter().find(|o| o.target == target) {
+            return Ok(Some(operation));
+        }
+        let mut busy = self.busy.lock().await;
+        let next = self
+            .store
+            .unfinished()
+            .await?
+            .into_iter()
+            .find(|o| o.target == target);
+        if next.is_none() {
+            busy.remove(&target);
+        }
+        Ok(next)
     }
 
     /// Runs an operation from its first step not done, and finishes it.
     async fn run(&self, operation: &Operation) -> Result<(), StoreError> {
         self.store.begin(operation.id, Timestamp::now()).await?;
+        let outcome = self.steps(operation).await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            // The store failed mid-way: record it on the operation if the store lets us.
+            Err(error) => Err(Failure {
+                error: OperationError::Internal {
+                    message: error.to_string(),
+                },
+                cleanup: Cleanup::NotDone,
+            }),
+        };
+        self.store
+            .finish(operation.id, outcome, Timestamp::now())
+            .await
+    }
+
+    /// Runs the steps not done yet. The outer `Result` is the store's; the inner one is the
+    /// operation's outcome.
+    async fn steps(&self, operation: &Operation) -> Result<Result<(), Failure>, StoreError> {
         let done = self.store.steps_done(operation.id).await?;
         let Some(environment) = self.store.find_environment(operation.target).await? else {
-            let error = OperationError::Internal {
-                message: "its environment is not in the store".into(),
-            };
-            return self.finish(operation, error, Cleanup::NotDone).await;
+            return Ok(Err(Failure {
+                error: OperationError::Internal {
+                    message: "its environment is not in the store".into(),
+                },
+                cleanup: Cleanup::NotDone,
+            }));
         };
-        for step in operation.kind.steps() {
-            if done.contains(step) {
+        for &step in operation.kind.steps() {
+            if done.contains(&step) {
                 continue;
             }
-            if let Err(message) = self.step(*step, &environment).await {
-                let error = OperationError::Step {
-                    step: *step,
-                    message,
-                };
+            if let Err(error) = self.step(step, &environment).await {
                 let cleanup = if operation.kind.cleans_up() {
                     self.clean_up(&environment).await
                 } else {
                     Cleanup::NotDone
                 };
-                return self.finish(operation, error, cleanup).await;
+                let error = OperationError::Step {
+                    step,
+                    message: error.to_string(),
+                };
+                return Ok(Err(Failure { error, cleanup }));
             }
             self.store
-                .complete_step(operation.id, *step, Timestamp::now())
+                .complete_step(operation.id, step, Timestamp::now())
                 .await?;
         }
-        self.store
-            .finish(operation.id, Finish::Succeeded, Timestamp::now())
-            .await
-    }
-
-    async fn finish(
-        &self,
-        operation: &Operation,
-        error: OperationError,
-        cleanup: Cleanup,
-    ) -> Result<(), StoreError> {
-        let finish = Finish::Failed { error, cleanup };
-        self.store
-            .finish(operation.id, finish, Timestamp::now())
-            .await
+        Ok(Ok(()))
     }
 
     /// Runs a step, trying again while the worker is unavailable if Boxface was told how often.
-    async fn step(&self, step: Step, environment: &Environment) -> Result<(), String> {
+    async fn step(&self, step: Step, environment: &Environment) -> Result<(), WorkerError> {
         loop {
-            match self.worker.run(step, environment).await {
-                Ok(()) => return Ok(()),
-                Err(WorkerError::Unavailable(message)) => match self.retry_every {
-                    Some(every) => tokio::time::sleep(every).await,
-                    None => return Err(WorkerError::Unavailable(message).to_string()),
-                },
-                Err(error) => return Err(error.to_string()),
+            match (self.worker.run(step, environment).await, self.retry_every) {
+                (Err(WorkerError::Unavailable(_)), Some(every)) => tokio::time::sleep(every).await,
+                (result, _) => return result,
             }
         }
     }
@@ -418,7 +442,7 @@ impl Inner {
         }
     }
 
-    async fn stop_lost(&self, environment: &Environment) -> Result<Reconciled, Error> {
+    async fn stop_lost(&self, environment: &Environment) -> Result<Option<Environment>, Error> {
         self.worker.run(Step::RemoveNetwork, environment).await?;
         Ok(self
             .store
@@ -427,15 +451,12 @@ impl Inner {
     }
 }
 
-/// The hash of a request: its kind's name, then its JSON.
-fn hash(kind: &str, request: &impl Serialize) -> RequestHash {
+/// The hash of a request: its kind's name, a zero byte, then its JSON.
+fn hash(kind: &str, request: &impl Serialize) -> Result<RequestHash, Error> {
     let mut bytes = kind.as_bytes().to_vec();
     bytes.push(0);
-    // Core's types always serialize; a failure would leave only the kind, which still hashes.
-    if let Ok(json) = serde_json::to_vec(request) {
-        bytes.extend(json);
-    }
-    RequestHash::of(&bytes)
+    serde_json::to_writer(&mut bytes, request).map_err(|e| Error::Encode(e.to_string()))?;
+    Ok(RequestHash::of(&bytes))
 }
 
 /// A request Boxface didn't take.
@@ -451,6 +472,9 @@ pub enum Error {
     /// The principal may see the environment, but not do this to it.
     #[error("not allowed")]
     NotAllowed,
+    /// The request couldn't be encoded to hash it.
+    #[error("encoding the request: {0}")]
+    Encode(String),
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -460,4 +484,13 @@ pub enum Error {
     /// The worker failed.
     #[error(transparent)]
     Worker(#[from] WorkerError),
+}
+
+impl From<SubmitError> for Error {
+    fn from(error: SubmitError) -> Self {
+        match error {
+            SubmitError::Refused(refusal) => Self::Refused(refusal),
+            SubmitError::Store(error) => Self::Store(error),
+        }
+    }
 }

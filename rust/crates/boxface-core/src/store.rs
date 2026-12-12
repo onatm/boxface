@@ -25,7 +25,7 @@ pub trait LifecycleStore: Send + Sync {
     ///    any other kind needs an environment of the owner's that can still take it;
     /// 3. the operation is added, queued, and the environment's desired state set;
     /// 4. the audit event is written.
-    async fn submit(&self, submission: Submission) -> Result<Submitted, StoreError>;
+    async fn submit(&self, submission: Submission) -> Result<Submitted, SubmitError>;
 
     /// An environment by its id, whoever's, deleted ones included: for asking `Access` about
     /// one a principal doesn't own.
@@ -66,11 +66,12 @@ pub trait LifecycleStore: Send + Sync {
         at: Timestamp,
     ) -> Result<(), StoreError>;
 
-    /// Ends a running operation, and changes its environment as [`Finish::effects`] says.
+    /// Ends a running operation, done or failed, and changes its environment as
+    /// [`Effects::of`] says.
     async fn finish(
         &self,
         id: OperationId,
-        finish: Finish,
+        outcome: Result<(), Failure>,
         at: Timestamp,
     ) -> Result<(), StoreError>;
 
@@ -79,8 +80,13 @@ pub trait LifecycleStore: Send + Sync {
     async fn running_idle(&self) -> Result<Vec<Environment>, StoreError>;
 
     /// Marks an environment whose VM was found gone as stopped, and asks for it to stay
-    /// stopped, if it is still seen running with no operation unfinished.
-    async fn stop_lost(&self, id: EnvironmentId, at: Timestamp) -> Result<Reconciled, StoreError>;
+    /// stopped, if it is still seen running with no operation unfinished. Returns it as it is
+    /// now, or `None` if it was left as it was.
+    async fn stop_lost(
+        &self,
+        id: EnvironmentId,
+        at: Timestamp,
+    ) -> Result<Option<Environment>, StoreError>;
 
     /// The audit log of the owner's environments, oldest first.
     async fn audit(&self, owner: &OwnerId) -> Result<Vec<AuditEvent>, StoreError>;
@@ -114,8 +120,27 @@ pub enum Submitted {
     New(Operation),
     /// The operation the same key and request made before, as it is now.
     Existing(Operation),
-    /// Nothing was kept.
-    Refused(Refusal),
+}
+
+impl Submitted {
+    /// The operation, new or not.
+    pub fn into_operation(self) -> Operation {
+        match self {
+            Self::New(operation) | Self::Existing(operation) => operation,
+        }
+    }
+}
+
+/// A submission that wasn't kept.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SubmitError {
+    /// The store refused it, and kept nothing.
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    /// The store failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 /// Why a submission was refused.
@@ -236,20 +261,6 @@ impl Limits {
     }
 }
 
-/// How an operation ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Finish {
-    /// Every step ran.
-    Succeeded,
-    /// A step failed, or something else did.
-    Failed {
-        /// What failed.
-        error: OperationError,
-        /// Whether what the operation had started was cleaned up.
-        cleanup: Cleanup,
-    },
-}
-
 /// Whether what a failed operation had started was cleaned up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cleanup {
@@ -259,13 +270,14 @@ pub enum Cleanup {
     NotDone,
 }
 
-/// What [`LifecycleStore::stop_lost`] did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Reconciled {
-    /// The environment was marked stopped.
-    Stopped,
-    /// It wasn't running with nothing to run, so it was left as it was.
-    Unchanged,
+/// Why an operation failed, and whether what it had started was cleaned up.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{error}")]
+pub struct Failure {
+    /// What failed.
+    pub error: OperationError,
+    /// Whether what it had started was cleaned up.
+    pub cleanup: Cleanup,
 }
 
 /// What finishing an operation changes, worked out here so that every store does the same.
@@ -290,54 +302,49 @@ pub struct DesiredChange {
     pub to: DesiredState,
 }
 
-impl Finish {
-    /// What finishing an operation of `kind` this way changes.
+impl Effects {
+    /// What ending an operation of `kind` with `outcome` changes.
     ///
-    /// - Success leaves the environment as the kind has it after; a delete keeps its disk as
-    ///   retained, or purged if it was asked to purge it.
+    /// - Success leaves the environment as the kind has it after; a delete retains its disk or
+    ///   purges it.
     /// - A failure that was cleaned up leaves it stopped, and a request to run it becomes one to
     ///   stop it, so nothing tries again on its own.
     /// - Any other failure leaves it in error.
-    pub fn effects(&self, kind: &OperationKind) -> Effects {
-        match self {
-            Self::Succeeded => Effects {
+    pub fn of(kind: &OperationKind, outcome: &Result<(), Failure>) -> Self {
+        let Err(failure) = outcome else {
+            return Self {
                 operation: OperationState::Succeeded,
                 observed: kind.after(),
                 desired: None,
                 retention: match kind {
-                    OperationKind::Delete {
-                        disk: DiskDisposal::Purge,
-                    } => Some(Retention::Purged),
-                    OperationKind::Delete {
-                        disk: DiskDisposal::Retain,
-                    } => Some(Retention::Retained),
+                    OperationKind::Delete { disk } => Some(match disk {
+                        DiskDisposal::Retain => Retention::Retained,
+                        DiskDisposal::Purge => Retention::Purged,
+                    }),
                     _ => None,
                 },
+            };
+        };
+        let message = failure.error.to_string();
+        let (observed, desired) = match failure.cleanup {
+            Cleanup::Done => (
+                ObservedState::Stopped {
+                    cause: Some(StopCause::StartFailed { message }),
+                },
+                Some(DesiredChange {
+                    from: DesiredState::Running,
+                    to: DesiredState::Stopped,
+                }),
+            ),
+            Cleanup::NotDone => (ObservedState::Error { message }, None),
+        };
+        Self {
+            operation: OperationState::Failed {
+                error: failure.error.clone(),
             },
-            Self::Failed { error, cleanup } => {
-                let message = error.to_string();
-                let (observed, desired) = if *cleanup == Cleanup::Done {
-                    (
-                        ObservedState::Stopped {
-                            cause: Some(StopCause::StartFailed { message }),
-                        },
-                        Some(DesiredChange {
-                            from: DesiredState::Running,
-                            to: DesiredState::Stopped,
-                        }),
-                    )
-                } else {
-                    (ObservedState::Error { message }, None)
-                };
-                Effects {
-                    operation: OperationState::Failed {
-                        error: error.clone(),
-                    },
-                    observed,
-                    desired,
-                    retention: None,
-                }
-            }
+            observed,
+            desired,
+            retention: None,
         }
     }
 }
@@ -400,14 +407,14 @@ mod tests {
 
     #[test]
     fn a_cleaned_up_failure_stops_the_environment() {
-        let finish = Finish::Failed {
+        let failure = Failure {
             error: OperationError::Step {
                 step: Step::WaitReady,
                 message: "timed out".into(),
             },
             cleanup: Cleanup::Done,
         };
-        let effects = finish.effects(&OperationKind::Start);
+        let effects = Effects::of(&OperationKind::Start, &Err(failure));
         assert_eq!(
             effects.observed,
             ObservedState::Stopped {

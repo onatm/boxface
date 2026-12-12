@@ -42,7 +42,7 @@ A request may carry an `IdempotencyKey`, scoped to its owner and the kind of ope
 
 ## Who may do what
 
-A `Principal` is who sent a request, as the app's identity found it: an owner, and their `Privilege`: `User`, or `Admin`, who may also manage what is the host's (images, profiles, templates and limits). An owner may do anything with their own environments. For an environment that isn't theirs, the app's `Access` answers with a `Role` (`Use` or `Manage`) or nothing. `NoSharing` answers nothing, for no users or one.
+A `Principal` is who sent a request, as the app's identity found it: its owner. What an admin may do comes with the catalog, which is what it manages. An owner may do anything with their own environments. For an environment that isn't theirs, the app's `Access` answers with a `Role` (`Use` or `Manage`) or nothing. `NoSharing` answers nothing, for no users or one.
 
 ## The audit log
 
@@ -54,11 +54,11 @@ Core keeps all of this through `LifecycleStore`, a trait a backend implements. E
 
 | Method | What it does |
 | --- | --- |
-| `submit` | Keeps a request as an operation, all or nothing: the idempotency key, the name and the host's `Limits` for a create, the operation queued, the desired state, the audit event. Returns `Submitted::New`, `Existing` or `Refused` with why |
+| `submit` | Keeps a request as an operation, all or nothing: the idempotency key, the name and the host's `Limits` for a create, the operation queued, the desired state, the audit event. Returns `Submitted::New` or `Existing`, or `SubmitError::Refused` with why and nothing kept |
 | `environment`, `environments`, `operation`, `audit` | Read what an owner has; nothing of another owner's |
 | `unfinished` | Every queued or running operation, in the order they came: what the runner picks up, after a restart too |
-| `begin`, `complete_step`, `steps_done`, `finish` | Run an operation: running, each step recorded once, and the end, whose effects on the environment `Finish::effects` works out in core so every backend does the same |
-| `running_idle`, `stop_lost` | Reconcile: environments seen running with nothing to run, and marking one stopped when its VM was found gone |
+| `begin`, `complete_step`, `steps_done`, `finish` | Run an operation: running, each step recorded once, and the end, `Ok(())` or `Err(Failure)`, whose effects on the environment `Effects::of` works out in core so every backend does the same |
+| `running_idle`, `stop_lost` | Reconcile: environments seen running with nothing to run, and marking one stopped when its VM was found gone, which returns it, or `None` if it was left as it was |
 
 `Limits` has an `Option` for each of environments, vCPUs, memory and disk; `None` is no limit, and nothing is assumed. Environments, vCPUs and memory count environments that aren't deleted; disk counts every disk not purged, retained ones included.
 
@@ -87,19 +87,20 @@ StoreChecks::run(|| async { SqliteStore::memory().await.unwrap() })
 `Boxface` takes requests and runs their operations in the background:
 
 ```rust
-let boxface = Boxface::new(store, worker, NoSharing)
+let boxface = Boxface::builder(store, worker, NoSharing)
     .limits(Limits { environments: Some(4), vcpus: Some(8), ..Limits::default() })
-    .retry_every(Duration::from_secs(2));
-boxface.kick().await; // picks up what was running before a restart
+    .retry_every(Duration::from_secs(2))
+    .build();
+boxface.kick().await?; // picks up what was running before a restart
 
 let operation = boxface.create(&principal, request).await?;
 ```
 
-- **`Boxface::new`** takes what it can't run without: a `LifecycleStore`, a `Worker` and an `Access`. The builder methods take the rest, and nothing is assumed: without `limits` there are none, and without `retry_every` a step that finds the worker unavailable fails.
-- **`create`, `start`, `stop` and `delete`** check who is asking, keep the request through `submit`, and start the operation's environment running. They return the operation, queued, or the earlier one when an idempotency key is sent again. A refusal is `Error::Refused` with why; an environment the principal has no role on is `Error::NotFound`, so another owner's environments stay invisible; `Error::NotAllowed` is a role too low for the request (`Use` can start and stop, `Manage` can delete).
+- **`Boxface::builder`** takes what it can't run without: a `LifecycleStore`, a `Worker` and an `Access`. The builder's methods take the rest, and nothing is assumed: without `limits` there are none, and without `retry_every` a step that finds the worker unavailable fails.
+- **`create`, `start`, `stop` and `delete`** check who is asking, keep the request through `submit`, and start the operation's environment running. `environment` returns what a principal may see as `Accessible`: the environment and their `Role` on it. The requests return the operation, queued, or the earlier one when an idempotency key is sent again. A refusal is `Error::Refused` with why; an environment the principal has no role on is `Error::NotFound`, so another owner's environments stay invisible; `Error::NotAllowed` is a role too low for the request (`Use` can start and stop, `Manage` can delete).
 - **The runner** runs each environment's operations one at a time, in the order they came, from the first step not recorded as done. When a step of a create or start fails, it stops the VM and removes its network; the environment is left stopped if that worked, and in error if it didn't.
-- **`kick`** runs every unfinished operation. Call it once at start, so that what was running before a restart runs again.
-- **`reconcile`** compares the environments seen running, with nothing to run, against the VMs the `Worker` says are running. One whose VM is gone has its network removed and is marked stopped, with `StopCause::VmLost`; nothing restarts it. Boxface has no timer of its own: the app calls `reconcile` as often as it chooses.
+- **`kick`** runs every unfinished operation. Call it once at start, so that what was running before a restart runs again. If the store fails meanwhile, the operation stays unfinished for the next `kick`.
+- **`reconcile`** compares the environments seen running, with nothing to run, against the VMs the `Worker` says are running. One whose VM is gone has its network removed and is marked stopped, with `StopCause::VmLost`; nothing restarts it. It returns the environments it stopped. Boxface has no timer of its own: the app calls `reconcile` as often as it chooses.
 
 ### The worker
 
