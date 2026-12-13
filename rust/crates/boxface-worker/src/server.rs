@@ -3,15 +3,18 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
-use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, MemoryMib, ProfileRevisionId, Vcpus};
+use boxface_core::{
+    DiskGib, DiskId, EnvironmentId, ImageId, MemoryMib, OwnerId, ProfileRevisionId, Vcpus,
+};
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::server::UdsConnectInfo;
 use tonic::{Request, Response, Status};
 
 use crate::v1::worker_server::{self, WorkerServer as Generated};
-use crate::{Backend, BackendError, VmSpec, VmState, v1};
+use crate::{Backend, BackendError, BuildSpec, BuildState, Dotfiles, Flake, VmSpec, VmState, v1};
 
 /// The users allowed to call a worker, by uid. Nobody is allowed unless named, root included.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +109,20 @@ fn id<T: FromStr>(field: &str, value: &str) -> Result<T, Status> {
 fn amount<T: TryFrom<u32>>(field: &str, value: u32) -> Result<T, Status> {
     T::try_from(value)
         .map_err(|_| Status::invalid_argument(format!("{field}: {value} is out of range")))
+}
+
+/// A line of text that the worker writes into a file the builder reads line by line.
+fn line(field: &str, value: String) -> Result<String, Status> {
+    if value.is_empty() || value.contains(['\0', '\r', '\n']) {
+        return Err(Status::invalid_argument(format!(
+            "{field}: must be one line, not empty"
+        )));
+    }
+    Ok(value)
+}
+
+fn internal(error: BackendError) -> Status {
+    Status::internal(error.to_string())
 }
 
 fn done(result: Result<(), BackendError>) -> Result<Response<v1::Done>, Status> {
@@ -210,6 +227,114 @@ impl<B: Backend> worker_server::Worker for Service<B> {
                 })
                 .collect(),
             disks: inventory.disks.iter().map(ToString::to_string).collect(),
+        }))
+    }
+
+    async fn start_build(
+        &self,
+        request: Request<v1::StartBuildRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let request = request.into_inner();
+        if request.timeout_secs == 0 {
+            return Err(Status::invalid_argument(
+                "timeout_secs: must be more than 0",
+            ));
+        }
+        let build = BuildSpec {
+            profile: id::<ProfileRevisionId>("profile", &request.profile)?,
+            owner: OwnerId::try_from(request.owner)
+                .map_err(|e| Status::invalid_argument(format!("owner: {e}")))?,
+            flake: Flake {
+                nix: request.flake_nix,
+                lock: request.flake_lock,
+                user: request.user_nix,
+            },
+            dotfiles: request
+                .dotfiles
+                .map(|dotfiles| {
+                    Ok::<_, Status>(Dotfiles {
+                        repository: line("dotfiles.repository", dotfiles.repository)?,
+                        reference: line("dotfiles.reference", dotfiles.reference)?,
+                    })
+                })
+                .transpose()?,
+            vcpus: amount::<Vcpus>("vcpus", request.vcpus)?,
+            memory: amount::<MemoryMib>("memory_mib", request.memory_mib)?,
+            timeout: Duration::from_secs(request.timeout_secs),
+        };
+        if build.flake.nix.is_empty() || build.flake.lock.is_empty() {
+            return Err(Status::invalid_argument(
+                "a build needs flake_nix and flake_lock",
+            ));
+        }
+        done(self.backend.start_build(&build).await)
+    }
+
+    async fn build_status(
+        &self,
+        request: Request<v1::ProfileRequest>,
+    ) -> Result<Response<v1::BuildStatusResponse>, Status> {
+        let profile = id("profile", &request.into_inner().profile)?;
+        use v1::build_status_response::State;
+        let state = match self.backend.build_status(profile).await.map_err(internal)? {
+            BuildState::Unknown => State::Unknown(v1::Unknown {}),
+            BuildState::Running => State::Running(v1::Running {}),
+            BuildState::Ready(report) => State::Ready(v1::BuildReport {
+                home_path: report.home_path,
+                closure_mib: report.closure_mib,
+                dotfiles_commit: report.dotfiles_commit,
+                log_tail: report.log_tail,
+            }),
+            BuildState::Failed(failure) => State::Failed(v1::BuildFailure {
+                error: failure.error,
+                log_tail: failure.log_tail,
+                dotfiles_commit: failure.dotfiles_commit,
+            }),
+        };
+        Ok(Response::new(v1::BuildStatusResponse {
+            state: Some(state),
+        }))
+    }
+
+    async fn profile_drives(
+        &self,
+        _: Request<v1::ProfileDrivesRequest>,
+    ) -> Result<Response<v1::ProfileDrivesResponse>, Status> {
+        let profiles = self.backend.profile_drives().await.map_err(internal)?;
+        Ok(Response::new(v1::ProfileDrivesResponse {
+            profiles: profiles.iter().map(ToString::to_string).collect(),
+        }))
+    }
+
+    async fn remove_profile_drive(
+        &self,
+        request: Request<v1::ProfileRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let profile = id("profile", &request.into_inner().profile)?;
+        done(self.backend.remove_profile_drive(profile).await)
+    }
+
+    async fn remove_build_cache(
+        &self,
+        request: Request<v1::OwnerRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let owner = OwnerId::try_from(request.into_inner().owner)
+            .map_err(|e| Status::invalid_argument(format!("owner: {e}")))?;
+        done(self.backend.remove_build_cache(&owner).await)
+    }
+
+    async fn storage(
+        &self,
+        _: Request<v1::StorageRequest>,
+    ) -> Result<Response<v1::StorageResponse>, Status> {
+        let storage = self.backend.storage().await.map_err(internal)?;
+        Ok(Response::new(v1::StorageResponse {
+            total: storage.total,
+            free: storage.free,
+            images: storage.images,
+            profile_drives: storage.profile_drives,
+            build_caches: storage.build_caches,
+            data_disks: storage.data_disks,
         }))
     }
 }

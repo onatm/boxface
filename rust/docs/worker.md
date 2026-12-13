@@ -18,6 +18,11 @@ The protocol is gRPC over the Unix socket, defined in `boxface/worker/v1/worker.
 | `RemoveNetwork` | `remove_network` | Removes the network and what the worker keeps for the environment; fails while its VM runs |
 | `RemoveDisk` | `purge_disk` | Removes the data disk |
 | `Inventory` | (reconcile) | The environments with a network, the running VMs, booting or ready, and the data disks |
+| `StartBuild` | | Starts building a profile drive from a flake; done already if the drive exists or its build runs, refused while another build runs |
+| `BuildStatus` | | `Unknown`, `Running`, `Ready` with what it built, or `Failed` with why; once a build ends, the worker cleans up after it and keeps its outcome |
+| `ProfileDrives`, `RemoveProfileDrive` | | The profile drives the worker has, and removing one; refused while a running VM has it attached |
+| `RemoveBuildCache` | | Removes an owner's Nix store cache; refused while a build runs |
+| `Storage` | | The state directory's filesystem: its size, what is free, and what images, profile drives, build caches and data disks take |
 
 ## Who may call
 
@@ -53,6 +58,16 @@ A `Backend` is the trait the server serves: one async method per call, each retu
 | Ready | The guest connects to the host's vsock ready port and says `ready`; Firecracker passes the connection to a socket the worker listens on, and the worker records it. `WaitReady` returns once it is recorded, or fails if the VM exits first, with the last lines of its console, or when the timeout passes |
 | Stopping | Ctrl-Alt-Del through Firecracker's API, then `systemctl stop` if the VM hasn't gone within the stop timeout |
 | Inventory | Environment directories and `boxface-vm-*` units, each with its tap device and unit state, and the disks in the state directory |
+
+### Profile builds
+
+A profile drive holds a Home Manager configuration's closure, mounted read-only at `/nix` in each VM that uses it. A build runs `nix build` on the profile's flake in a builder VM, one build at a time, with the build tap on the pool's last `/30`:
+
+1. `StartBuild` writes the flake (and the dotfiles repository and reference, if any) to an inputs drive, and gives the builder the owner's Nix store cache, an empty output drive and a result drive. The VM runs in `boxface-build-<profile>.service`, which systemd stops at the build's timeout.
+2. The builder formats the output as `boxface-profile` and writes a JSON line and its log's tail to the result drive.
+3. `BuildStatus`, once the unit has ended, reads the result. If the build succeeded and the output's label is right, the drive becomes root's, read-only, and is published under its profile's id; otherwise the build failed, with the builder's error, or the console's last lines if it left no result. The outcome is kept, and the build's other files and tap are removed.
+
+Each owner's cache is named by a hash of the owner, so the owner id never becomes a path.
 
 ### The binary
 

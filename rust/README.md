@@ -17,7 +17,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-store`](crates/boxface-store) | Store backends: SQLite and Postgres | built in part: SQLite |
 | `boxface-identity` | Who sent a request: local, Tailscale, an auth server's tokens; grants | planned |
 | `boxface-secrets` | Encrypted secrets and their bindings | planned |
-| [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built in part: the protocol, VMs, networks and disks |
+| [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built: VMs, networks, disks and profile builds; the credentials broker comes in Phase 5 |
 | `boxface-api` | HTTP routes as a library, for an app to mount | planned |
 | `boxface-api-client` | A typed client of the API | planned |
 | `boxface` | The server: reads its configuration and composes the pieces | planned |

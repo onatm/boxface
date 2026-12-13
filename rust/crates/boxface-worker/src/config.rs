@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::firecracker::FirecrackerConfig;
+use crate::firecracker::{BuildsConfig, FirecrackerConfig};
 
 /// The worker's configuration: its socket, and its Firecracker backend. Every key is
 /// required, and an unknown key is an error.
@@ -83,6 +83,8 @@ struct File {
     network: Network,
     #[serde(default)]
     guest: Guest,
+    #[serde(default)]
+    builds: Builds,
 }
 
 #[derive(Default, Deserialize)]
@@ -129,6 +131,16 @@ struct Network {
 #[serde(deny_unknown_fields)]
 struct Guest {
     ready_port: Option<u32>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Builds {
+    image: Option<PathBuf>,
+    cache_gib: Option<u64>,
+    output_gib: Option<u64>,
+    min_free_gib: Option<u64>,
+    log_lines: Option<u32>,
 }
 
 /// Collects the keys that are missing, so that all are named at once.
@@ -195,8 +207,23 @@ impl std::str::FromStr for Config {
             missing.take("network.nft_table", nft_table),
         );
         let ready_port = missing.take("guest.ready_port", file.guest.ready_port);
+        let builds = (
+            missing.take("builds.image", file.builds.image),
+            missing.take("builds.cache_gib", file.builds.cache_gib),
+            missing.take("builds.output_gib", file.builds.output_gib),
+            missing.take("builds.min_free_gib", file.builds.min_free_gib),
+            missing.take("builds.log_lines", file.builds.log_lines),
+        );
 
-        match (socket, paths, vms, min_free_gib, network, ready_port) {
+        match (
+            socket,
+            paths,
+            vms,
+            min_free_gib,
+            network,
+            ready_port,
+            builds,
+        ) {
             (
                 (Some(path), Some(group), Some(users)),
                 (Some(state), Some(images), Some(firecracker)),
@@ -210,6 +237,13 @@ impl std::str::FromStr for Config {
                 Some(min_free_gib),
                 (Some(pool), Some(tap_prefix), Some(nft_table)),
                 Some(ready_port),
+                (
+                    Some(image),
+                    Some(cache_gib),
+                    Some(output_gib),
+                    Some(builds_min_free_gib),
+                    Some(log_lines),
+                ),
             ) => Ok(Self {
                 socket: SocketConfig { path, group, users },
                 firecracker: FirecrackerConfig {
@@ -226,6 +260,13 @@ impl std::str::FromStr for Config {
                     tap_prefix,
                     nft_table,
                     ready_port,
+                    builds: BuildsConfig {
+                        image,
+                        cache_gib,
+                        output_gib,
+                        min_free_gib: builds_min_free_gib,
+                        log_lines,
+                    },
                 },
             }),
             _ => Err(ConfigError::Missing(missing.0)),
@@ -284,6 +325,13 @@ nft_table = "boxface"
 
 [guest]
 ready_port = 1024
+
+[builds]
+image = "/var/lib/boxface/images/builder"
+cache_gib = 40
+output_gib = 16
+min_free_gib = 10
+log_lines = 200
 "#;
 
     #[test]
@@ -303,7 +351,8 @@ ready_port = 1024
             "missing keys: socket.path, socket.group, socket.users, paths.state, paths.images, \
              paths.firecracker, vms.user, vms.memory_overhead_mib, vms.ready_timeout, \
              vms.stop_timeout, vms.check_every, disks.min_free_gib, network.pool, \
-             network.tap_prefix, network.nft_table, guest.ready_port"
+             network.tap_prefix, network.nft_table, guest.ready_port, builds.image, \
+             builds.cache_gib, builds.output_gib, builds.min_free_gib, builds.log_lines"
         );
         let without_pool = COMPLETE.replace("pool = \"172.20.0.0/16\"\n", "");
         assert_eq!(

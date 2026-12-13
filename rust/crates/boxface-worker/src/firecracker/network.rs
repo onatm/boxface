@@ -117,6 +117,12 @@ impl TapPrefix {
         name
     }
 
+    /// The tap device of profile builds. Its name has letters past `f`, so it is never an
+    /// environment's.
+    pub(crate) fn build_device(&self) -> String {
+        format!("{}build", self.0)
+    }
+
     /// Matches every device of this prefix, in nftables.
     fn wildcard(&self) -> String {
         format!("{}*", self.0)

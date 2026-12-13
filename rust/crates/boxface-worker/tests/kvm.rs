@@ -6,7 +6,8 @@
 //! BOXFACE_KVM_SOCKET=/run/boxface-rust/worker.sock \
 //! BOXFACE_KVM_STATE=/var/lib/boxface-rust/worker \
 //! BOXFACE_KVM_IMAGE=<image id> BOXFACE_KVM_GUEST_PORT=1026 \
-//!   ./kvm --ignored --nocapture
+//! BOXFACE_KVM_FLAKE=<a directory with flake.nix and flake.lock> \
+//!   ./kvm --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! It runs as root, which the worker's `socket.users` must name, so that it can kill a VM
@@ -21,12 +22,12 @@ use boxface_client::Guest;
 use boxface_client::connect::{Options, firecracker};
 use boxface_core::{
     Boxface, CreateParams, CreateRequest, DiskDisposal, Environment, EnvironmentName, NoSharing,
-    ObservedState, Operation, OperationId, OperationState, OwnerId, Principal, Resources,
-    StopCause, Worker,
+    ObservedState, Operation, OperationId, OperationState, OwnerId, Principal, ProfileRevisionId,
+    Resources, StopCause, Worker,
 };
 use boxface_proto::GuestPath;
 use boxface_store::SqliteStore;
-use boxface_worker::{VmState, WorkerClient};
+use boxface_worker::{BuildSpec, BuildState, Flake, VmState, WorkerClient};
 
 struct Host {
     socket: PathBuf,
@@ -221,5 +222,121 @@ async fn an_environment_runs_survives_a_restart_and_is_deleted() {
             .join("environments")
             .join(id.to_string())
             .exists()
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a KVM host with boxface-worker running; see the module's docs"]
+async fn a_profile_drive_is_built_and_attached_to_a_vm() {
+    let host = host();
+    let flake = PathBuf::from(std::env::var("BOXFACE_KVM_FLAKE").expect("BOXFACE_KVM_FLAKE"));
+    let worker = WorkerClient::new(&host.socket, Duration::from_secs(5));
+    let owner = OwnerId::try_from("kvm-owner").unwrap();
+    let profile = ProfileRevisionId::new();
+
+    println!("build");
+    let spec = BuildSpec {
+        profile,
+        owner: owner.clone(),
+        flake: Flake {
+            nix: std::fs::read_to_string(flake.join("flake.nix")).unwrap(),
+            lock: std::fs::read_to_string(flake.join("flake.lock")).unwrap(),
+            user: None,
+        },
+        dotfiles: None,
+        vcpus: 2.try_into().unwrap(),
+        memory: 2048.try_into().unwrap(),
+        timeout: Duration::from_secs(40 * 60),
+    };
+    let started = Instant::now();
+    worker.start_build(&spec).await.unwrap();
+    // Starting it again while it runs is done already.
+    worker.start_build(&spec).await.unwrap();
+    let state = loop {
+        match worker.build_status(profile).await.unwrap() {
+            BuildState::Running => tokio::time::sleep(Duration::from_secs(5)).await,
+            state => break state,
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(45 * 60),
+            "the build is stuck"
+        );
+    };
+    let BuildState::Ready(report) = state else {
+        panic!("the build didn't succeed: {state:?}");
+    };
+    println!(
+        "  built in {:.0?}: {} MiB, {}",
+        started.elapsed(),
+        report.closure_mib,
+        report.home_path
+    );
+    assert!(report.home_path.starts_with("/nix/store/"));
+    assert_eq!(
+        worker.build_status(profile).await.unwrap(),
+        BuildState::Ready(report),
+        "the outcome is kept"
+    );
+    assert!(worker.profile_drives().await.unwrap().contains(&profile));
+    assert!(worker.storage().await.unwrap().profile_drives > 0);
+
+    println!("boot with the drive");
+    let boxface = Boxface::builder(
+        SqliteStore::memory().await.unwrap(),
+        worker.clone(),
+        NoSharing,
+    )
+    .build();
+    let alice = Principal {
+        owner: owner.clone(),
+    };
+    let request = CreateRequest {
+        params: CreateParams {
+            name: EnvironmentName::try_from("profiled").unwrap(),
+            image: host.image.parse().unwrap(),
+            profile: Some(profile),
+            resources: Resources {
+                vcpus: 2.try_into().unwrap(),
+                memory: 1024.try_into().unwrap(),
+                disk: 4.try_into().unwrap(),
+            },
+        },
+        idempotency_key: None,
+    };
+    let created = boxface.create(&alice, request).await.unwrap();
+    let created = finished(&boxface, &alice, created.id).await;
+    assert_eq!(created.state, OperationState::Succeeded);
+    let env = environment(&boxface, &alice, created.target).await;
+    // Mounting the drive at /nix is the image's part; the worker's is to attach it, read-only,
+    // as the fourth drive.
+    let guest = guest(&host, &env).await;
+    let read_only = guest
+        .read(&GuestPath::try_from("/sys/block/vdd/ro").unwrap(), 0, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_only.bytes, b"1\n",
+        "the profile drive is vdd, read-only"
+    );
+    assert!(
+        worker.remove_profile_drive(profile).await.is_err(),
+        "a drive in use can't be removed"
+    );
+
+    println!("clean up");
+    let delete = boxface
+        .delete(&alice, env.id, DiskDisposal::Purge, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        finished(&boxface, &alice, delete.id).await.state,
+        OperationState::Succeeded
+    );
+    worker.remove_profile_drive(profile).await.unwrap();
+    worker.remove_build_cache(&owner).await.unwrap();
+    assert!(!worker.profile_drives().await.unwrap().contains(&profile));
+    assert_eq!(
+        worker.build_status(profile).await.unwrap(),
+        BuildState::Unknown
     );
 }
