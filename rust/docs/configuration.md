@@ -46,10 +46,6 @@ local = { }                            # no users: refused unless every listener
 [secrets]
 key_file = "/var/lib/boxface/secrets.key"   # 32 bytes, mode 0600; created by `boxface init`, never by the server
 
-[images]
-directory = "/var/lib/boxface/images"
-imports = "/var/tmp/boxface-images"
-
 [limits]
 environments = 4
 vcpus = 8
@@ -82,7 +78,6 @@ timeout = "1h"
 | `identity.oidc` | an auth server's tokens (Phase 4): `issuer`, `audience`, `algorithms`, `admin_claim`, `admin_value`, `clock_skew`, `max_token_lifetime` |
 | `identity.any` | several identities, tried in order; the first that recognises a request decides |
 | `secrets.key_file` | the key that encrypts stored secrets |
-| `images.directory`, `images.imports` | where imported images are kept, and where `boxfacectl image import` looks for them |
 | `limits` | the host's totals across all environments: how many, and their vCPUs, memory and disk |
 | `lifecycle.reconcile_every` | how often the server compares what it recorded with what the worker reports |
 | `lifecycle.ready_timeout`, `stop_timeout` | how long a VM may take to report ready, and to shut down before it is stopped by force |
@@ -103,6 +98,7 @@ users = ["boxface"]                    # who may call, checked by each connectio
 [paths]
 state = "/var/lib/boxface/worker"
 images = "/var/lib/boxface/images"
+imports = "/var/lib/boxface/imports"   # where an admin stages an image to import
 firecracker = "/usr/local/bin/firecracker"
 
 [vms]
@@ -114,6 +110,9 @@ check_every = "250ms"
 
 [disks]
 min_free_gib = 2
+
+[imports]
+min_free_gib = 10
 
 [network]
 pool = "172.20.0.0/16"
@@ -138,6 +137,8 @@ log_lines = 200
 | `socket.users` | the users who may call, by name; each connection's credentials are checked, and nobody else is served, root included |
 | `paths.state` | the worker's state: each environment's directory (network slot, Firecracker's config and sockets) and the data disks |
 | `paths.images`, `paths.firecracker` | images to boot, each a directory named by its id with `vmlinux` and `rootfs.ext4`; and the Firecracker binary |
+| `paths.imports` | where an admin stages an image to import: a directory per image, with `vmlinux` and `rootfs.ext4`. The worker copies an import into `paths.images` and removes the staged directory |
+| `imports.min_free_gib` | the free space an import must leave on the images directory's filesystem |
 | `vms.user` | the unprivileged user each VM runs as |
 | `vms.memory_overhead_mib` | memory each VM's unit may use beyond the guest's own |
 | `vms.ready_timeout` | how long a guest may take to say it is ready |

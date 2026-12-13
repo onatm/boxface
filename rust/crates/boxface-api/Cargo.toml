@@ -30,6 +30,7 @@ server = [
 
 [dependencies]
 async-trait.workspace = true
+boxface-catalog.workspace = true
 boxface-core.workspace = true
 http.workspace = true
 serde.workspace = true

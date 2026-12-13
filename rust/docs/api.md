@@ -6,13 +6,14 @@
 
 ```rust
 let app = axum::Router::new()
-    .merge(boxface_api::environments(boxface.clone()))
+    .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
+    .merge(boxface_api::catalog(catalog))
     .merge(boxface_api::host(limits));
 let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
 serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 ```
 
-- **The routers** are pieces of the API, and an app nests the ones it has, next to its own routes: a product with a catalog of its own leaves Boxface's out.
+- **The routers** are pieces of the API, and an app nests the ones it has, next to its own routes. `environments` takes the [catalog](catalog.md) a create is filled in from; a product that makes environments from a catalog of its own leaves out `catalog` and serves a create of its own.
 - **`Listener::new`** pairs a transport with the identity that judges its requests. An app that serves the routers its own way puts a `ListenerIdentity` in each request; a request without one is `401`.
 - **`serve`** takes the app, the listeners, how long a client may take to send a request's headers (a TLS handshake included), and a future that ends it. Shutting down doesn't wait for requests in flight, since a stream of events would hold it up for as long as an operation runs: they are dropped, and a client sends them again.
 
@@ -20,18 +21,26 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 | Route | What it does |
 | --- | --- |
-| `POST /v1/environments` | creates an environment: `{"name", "image", "profile"?, "vcpus", "memory_mib", "disk_gib"}`. `202` with the operation, and its URL in `Location` |
+| `POST /v1/environments` | creates an environment: `{"name", "template"?, "image"?, "profile"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`. What it leaves out comes from the template it names, then the caller's `default`; a field still missing is `400`, naming every one. `image` is an id or an alias, looked up now. `202` with the operation, and its URL in `Location` |
 | `GET /v1/environments`, `GET /v1/environments/{id}` | the caller's environments that aren't deleted; one, deleted or not, with the caller's `role` |
 | `POST /v1/environments/{id}/start`, `.../stop` | `202` with the operation |
 | `DELETE /v1/environments/{id}?disk=retain\|purge` | `202` with the operation. What happens to the disk is always stated: there is no default |
 | `GET /v1/operations/{id}` | an operation: its kind, `state` (`queued`, `running`, `succeeded`, or `failed` with its `error`), and its times |
 | `GET /v1/operations/{id}/events` | server-sent events: `step` for each step done, with its number as the event's id, then `finished` with the operation. With `Last-Event-ID: n`, only the steps after the `n`th |
+| `GET /v1/images` | the host's images, oldest first, each with its `digest` and `aliases` |
+| `POST /v1/images` | imports the image staged in the worker's imports directory: `{"source"}`. `201` with a new image; `200` with the one the host had with the same digest. Admin |
+| `GET /v1/images/staged` | the images staged to import, with their size in `bytes`. Admin |
+| `DELETE /v1/images/{id}` | removes an image no alias points to and no environment that isn't deleted uses; `409 image_in_use` names them. Removing it again succeeds. Admin |
+| `PUT /v1/image-aliases/{name}`, `DELETE ...` | points an alias to `{"image"}`, made or moved, or removes it. Admin |
+| `GET /v1/templates`, `GET /v1/templates/{name}` | the caller's templates, by name; one |
+| `PUT /v1/templates/{name}`, `DELETE ...` | saves one of the caller's templates, `{"image"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`, made or replaced; or removes it. Its image must be there now |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
 - Every route but `/health` asks the listener's identity first; a request it doesn't recognise is `401`.
 - A mutation takes an `Idempotency-Key` header: sending the same request with the same key gets the same operation back, and another request with it is `409 idempotency_conflict`.
 - A body with a field the route doesn't know is `400`.
+- "Admin" routes need a caller whose authority is `Admin`; anyone else is `403`.
 
 ## Errors
 
@@ -39,11 +48,12 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 
 | Code | Status | When |
 | --- | --- | --- |
-| `invalid_request` | 400 | a body, id, header or query that isn't valid, with why |
+| `invalid_request` | 400 | a body, id, header or query that isn't valid, with why; a template or image a body names that isn't there |
 | `unauthorized` | 401 | the identity didn't recognise the request |
-| `forbidden` | 403 | the caller's role on the environment is too low for this |
-| `not_found` | 404 | nothing the caller may see has that id; another owner's environment is not found, not forbidden |
+| `forbidden` | 403 | the caller's role on the environment is too low for this, or the route is the admin's |
+| `not_found` | 404 | nothing the caller may see has that id or name; another owner's environment or template is not found, not forbidden |
 | `name_taken`, `environment_deleted`, `idempotency_conflict`, `capacity_exceeded` | 409 | the store refused the request |
+| `image_in_use` | 409 | the image is kept: aliases point to it, or environments use it |
 | `worker_failed` | 502 | the worker failed |
 | `worker_unavailable` | 503 | the worker didn't answer; `retryable` |
 | `internal` | 500 | the store or the identity failed; the server's log says why, the response doesn't |
@@ -51,6 +61,8 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 ## Identities
 
 An `Identity` gets each request's headers and its `Peer`, which the listener puts there: `Unix { uid }` with the caller's user id from the socket's credentials, or `Tcp { address }`. A client can't set it. `caller` returns the `Caller`, or `None` for a request it doesn't recognise, which is `401`.
+
+A `Caller` is a `Principal`, which core sees, and an `Authority`: `Owner`, for their own environments and templates only, or `Admin`, for the host's images and aliases too. `Caller::admin` makes the catalog's `Admin` from one whose authority is `Admin`. `Local` and `Tailscale` have one user, who is the admin; an auth server's tokens will say it with a claim.
 
 Each listener has exactly one identity, so a request is judged only by the identity of the listener it came on, as PostgreSQL's `pg_hba.conf` picks one rule by how a connection arrives. That matters for a proxy on the host: `tailscale serve` connects as a local process, so the socket it connects to gets the identity that trusts its headers, and no other, while the host's own socket gets `Local`. Nothing decides between identities, so their order can't let a request in.
 

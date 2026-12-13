@@ -14,6 +14,8 @@ use tonic::transport::server::UdsConnectInfo;
 use tonic::{Request, Response, Status};
 
 use crate::v1::worker_server::{self, WorkerServer as Generated};
+use boxface_catalog::ImportSource;
+
 use crate::{Backend, BackendError, BuildSpec, BuildState, Dotfiles, Flake, VmSpec, VmState, v1};
 
 /// The users allowed to call a worker, by uid. Nobody is allowed unless named, root included.
@@ -327,6 +329,48 @@ impl<B: Backend> worker_server::Worker for Service<B> {
         let owner = OwnerId::try_from(request.into_inner().owner)
             .map_err(|e| Status::invalid_argument(format!("owner: {e}")))?;
         done(self.backend.remove_build_cache(&owner).await)
+    }
+
+    async fn staged_images(
+        &self,
+        _: Request<v1::StagedImagesRequest>,
+    ) -> Result<Response<v1::StagedImagesResponse>, Status> {
+        let images = self.backend.staged_images().await.map_err(internal)?;
+        Ok(Response::new(v1::StagedImagesResponse {
+            images: images
+                .into_iter()
+                .map(|image| v1::StagedImage {
+                    source: image.source.into(),
+                    bytes: image.bytes,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn import_image(
+        &self,
+        request: Request<v1::ImportImageRequest>,
+    ) -> Result<Response<v1::ImportImageResponse>, Status> {
+        let request = request.into_inner();
+        let source = ImportSource::try_from(request.source)
+            .map_err(|e| Status::invalid_argument(format!("source: {e}")))?;
+        let image = id::<ImageId>("image", &request.image)?;
+        let digest = self
+            .backend
+            .import_image(&source, image)
+            .await
+            .map_err(internal)?;
+        Ok(Response::new(v1::ImportImageResponse {
+            digest: digest.into(),
+        }))
+    }
+
+    async fn remove_image(
+        &self,
+        request: Request<v1::ImageRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let image = id::<ImageId>("image", &request.into_inner().image)?;
+        done(self.backend.remove_image(image).await)
     }
 
     async fn storage(

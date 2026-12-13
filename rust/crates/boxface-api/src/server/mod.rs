@@ -1,5 +1,6 @@
 //! The routers, and the errors they answer with.
 
+mod catalog;
 mod environments;
 mod serve;
 
@@ -9,6 +10,7 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use boxface_catalog::{Catalog, CatalogError};
 use boxface_core::{Error, Limits, Refusal, WorkerError};
 
 use crate::Identity;
@@ -16,7 +18,8 @@ use crate::wire::{ApiError, Capabilities, ErrorBody, ErrorCode, LimitsView};
 
 pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 
-/// Environments and their operations, over `boxface`:
+/// Environments and their operations, over `boxface`, with `catalog` filling in what a create
+/// leaves out:
 ///
 /// - `POST /v1/environments`, `GET /v1/environments`, `GET /v1/environments/{id}`;
 /// - `POST /v1/environments/{id}/start`, `POST /v1/environments/{id}/stop`,
@@ -24,8 +27,20 @@ pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 /// - `GET /v1/operations/{id}`, and `GET /v1/operations/{id}/events` as server-sent events.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called.
-pub fn environments(boxface: boxface_core::Boxface) -> Router {
-    guarded(environments::router(boxface))
+pub fn environments(boxface: boxface_core::Boxface, catalog: Catalog) -> Router {
+    guarded(environments::router(boxface, catalog))
+}
+
+/// The catalog: images and aliases, which anyone may list and only an admin may change, and
+/// the caller's own templates.
+///
+/// - `GET /v1/images`; `POST /v1/images`, `GET /v1/images/staged`, `DELETE /v1/images/{id}`;
+/// - `PUT /v1/image-aliases/{name}`, `DELETE /v1/image-aliases/{name}`;
+/// - `GET /v1/templates`, and `GET`, `PUT` and `DELETE /v1/templates/{name}`.
+///
+/// Every route asks the request's [`ListenerIdentity`] who called.
+pub fn catalog(catalog: Catalog) -> Router {
+    guarded(catalog::router(catalog))
 }
 
 /// The host: `GET /v1/capabilities` (the version and `limits`), which asks the request's
@@ -105,6 +120,38 @@ impl IntoResponse for Failure {
         let status = self.0.code.status();
         (status, axum::Json(ErrorBody { error: self.0 })).into_response()
     }
+}
+
+/// Where a catalog error came from: a name in a create's body is a bad request, and one in a
+/// catalog route's path names nothing there.
+#[derive(Clone, Copy)]
+enum Named {
+    InBody,
+    InPath,
+}
+
+fn catalog_failure(error: CatalogError, named: Named) -> Failure {
+    let not_found = match named {
+        Named::InBody => ErrorCode::InvalidRequest,
+        Named::InPath => ErrorCode::NotFound,
+    };
+    let code = match &error {
+        CatalogError::NoSuchImage(_)
+        | CatalogError::NoSuchAlias(_)
+        | CatalogError::NoSuchTemplate(_) => not_found,
+        CatalogError::ImageInUse { .. } => ErrorCode::ImageInUse,
+        CatalogError::Missing(_) => ErrorCode::InvalidRequest,
+        CatalogError::Worker(WorkerError::Unavailable(_)) => ErrorCode::WorkerUnavailable,
+        CatalogError::Worker(_) => ErrorCode::WorkerFailed,
+        _ => {
+            tracing::error!(%error, "a catalog request failed");
+            return Failure(ApiError::new(
+                ErrorCode::Internal,
+                "the server failed; its log says why",
+            ));
+        }
+    };
+    Failure(ApiError::new(code, error.to_string()))
 }
 
 impl From<Error> for Failure {

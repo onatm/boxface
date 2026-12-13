@@ -1,8 +1,8 @@
 //! Test helpers for Boxface.
 //!
 //! [`StoreChecks`] runs the checks every `LifecycleStore` must pass against a backend, each on
-//! a fresh store, and [`FakeWorker`] is a `Worker` that runs nothing, for testing what drives
-//! one.
+//! a fresh store, and [`CatalogChecks`] those every `CatalogStore` must. [`FakeWorker`] is a
+//! `Worker` and an `ImageWorker` that runs nothing, for testing what drives one.
 //!
 //! [`GuestHarness`] serves the guest agent on a Unix socket in a temporary directory and
 //! connects a [`Guest`] to it, so code that talks to a guest agent is tested on any machine,
@@ -19,9 +19,11 @@
 //! # }
 //! ```
 
+mod catalog;
 mod store;
 mod worker;
 
+pub use catalog::CatalogChecks;
 pub use store::{Report, StoreChecks};
 pub use worker::FakeWorker;
 

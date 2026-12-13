@@ -35,6 +35,14 @@ service Worker {
   rpc RemoveBuildCache(OwnerRequest) returns (Done);
   // How the state directory's filesystem is used.
   rpc Storage(StorageRequest) returns (StorageResponse);
+  // The complete images staged in the imports directory.
+  rpc StagedImages(StagedImagesRequest) returns (StagedImagesResponse);
+  // Copies a staged image into the images directory under an id, hashing it, and removes the
+  // staged directory. Done already, with the same digest, if the image is there and the
+  // staged directory isn't.
+  rpc ImportImage(ImportImageRequest) returns (ImportImageResponse);
+  // Removes an image from the images directory. Done already if it is gone.
+  rpc RemoveImage(ImageRequest) returns (Done);
 }
 
 message Done {}
@@ -147,6 +155,34 @@ message OwnerRequest {
 }
 
 message StorageRequest {}
+
+message StagedImagesRequest {}
+
+message StagedImage {
+  // Its directory in the imports directory.
+  string source = 1;
+  // The size of its files.
+  uint64 bytes = 2;
+}
+
+message StagedImagesResponse {
+  repeated StagedImage images = 1;
+}
+
+message ImportImageRequest {
+  string source = 1;
+  // The id it is kept under.
+  string image = 2;
+}
+
+message ImportImageResponse {
+  // sha256: and the hex digest of each file's name, a newline, and its contents.
+  string digest = 1;
+}
+
+message ImageRequest {
+  string image = 1;
+}
 
 // Bytes.
 message StorageResponse {

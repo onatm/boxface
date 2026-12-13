@@ -14,17 +14,18 @@ Each crate is added in the phase that builds it.
 | [`boxface-guest`](crates/boxface-guest) | The [guest agent](docs/guest-agent.md): a static binary in the image that runs commands, reads and writes files, and relays ports | built |
 | [`boxface-client`](crates/boxface-client) | The host's side of the guest protocol: a typed client | built |
 | [`boxface-core`](crates/boxface-core) | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | built in part: the lifecycle, without the catalog |
+| [`boxface-catalog`](crates/boxface-catalog) | The [catalog](docs/catalog.md): images, aliases and templates, and filling in a create | built in part: images, aliases and templates; profiles come next |
 | [`boxface-store`](crates/boxface-store) | Store backends: SQLite and Postgres | built in part: SQLite |
 | [`boxface-identity`](crates/boxface-identity) | Identities built on standards: `Local`; an auth server's tokens and grants later | built in part: `Local` |
 | [`boxface-identity-tailscale`](crates/boxface-identity-tailscale) | Tailscale's identity, for the socket `tailscale serve` connects to | built |
 | `boxface-secrets` | Encrypted secrets and their bindings | planned |
 | [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built: VMs, networks, disks and profile builds; the credentials broker comes in Phase 5 |
-| [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments and operations |
-| [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments and operations |
+| [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations and the catalog |
+| [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments, operations and the catalog |
 | `boxface` | The server: reads its configuration and composes the pieces | planned |
 | `boxfacectl` | The CLI | planned |
 | [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
-| [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store checks (`StoreChecks`), a fake worker (`FakeWorker`) | built in part |
+| [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store and catalog checks (`StoreChecks`, `CatalogChecks`), a fake worker (`FakeWorker`) | built in part |
 
 ## Documentation
 
@@ -32,6 +33,7 @@ Each crate is added in the phase that builds it.
 - [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
 - [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, commands, background processes, files and ports
 - [Environments and operations](docs/lifecycle.md): environments, their states, operations and their steps, idempotency and access
+- [The catalog](docs/catalog.md): images, aliases and templates, and how a create is filled in from them
 - [The API](docs/api.md): the routes, errors, identities, listeners and the client
 - [The worker](docs/worker.md): the root process's calls, who may make them, and the client the lifecycle runs steps through
 - [An agent in a VM](docs/manifatura.md): manifatura's `Env` on a VM, with `boxface-manifatura`

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use boxface_catalog::{ImageDigest, ImageWorker, ImportSource, StagedImage};
 use boxface_core::{
     DataDisk, DesiredState, DiskGib, DiskId, Environment, EnvironmentId, EnvironmentName, ImageId,
     ObservedState, OwnerId, ProfileRevisionId, Resources, Retention, Step, Timestamp, Worker,
@@ -34,6 +35,8 @@ enum Call {
     StartBuild(BuildSpec),
     RemoveProfileDrive(ProfileRevisionId),
     RemoveBuildCache(OwnerId),
+    ImportImage(ImportSource, ImageId),
+    RemoveImage(ImageId),
 }
 
 #[derive(Clone, Default)]
@@ -110,6 +113,23 @@ impl Backend for Fake {
     }
     async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError> {
         self.record(Call::RemoveBuildCache(owner.clone()))
+    }
+    async fn staged_images(&self) -> Result<Vec<StagedImage>, BackendError> {
+        Ok(vec![StagedImage {
+            source: ImportSource::try_from("base").unwrap(),
+            bytes: 2 << 30,
+        }])
+    }
+    async fn import_image(
+        &self,
+        source: &ImportSource,
+        image: ImageId,
+    ) -> Result<ImageDigest, BackendError> {
+        self.record(Call::ImportImage(source.clone(), image))?;
+        Ok(ImageDigest::try_from(format!("sha256:{}", "ab".repeat(32))).unwrap())
+    }
+    async fn remove_image(&self, image: ImageId) -> Result<(), BackendError> {
+        self.record(Call::RemoveImage(image))
     }
     async fn storage(&self) -> Result<Storage, BackendError> {
         Ok(Storage {
@@ -301,6 +321,24 @@ fn build(dotfiles: Option<Dotfiles>) -> BuildSpec {
         memory: 2048.try_into().unwrap(),
         timeout: Duration::from_secs(1800),
     }
+}
+
+#[tokio::test]
+async fn image_calls_come_through_whole() {
+    let served = serve(|uid| Peers::uids([uid]));
+    let client = client(&served.socket);
+    let staged = client.staged_images().await.unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged[0].source.as_str(), "base");
+    assert_eq!(staged[0].bytes, 2 << 30);
+    let (source, image) = (ImportSource::try_from("base").unwrap(), ImageId::new());
+    let digest = client.import_image(&source, image).await.unwrap();
+    assert_eq!(digest.as_str(), format!("sha256:{}", "ab".repeat(32)));
+    client.remove_image(image).await.unwrap();
+    assert_eq!(
+        served.fake.calls(),
+        vec![Call::ImportImage(source, image), Call::RemoveImage(image)]
+    );
 }
 
 #[tokio::test]

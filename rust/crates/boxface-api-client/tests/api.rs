@@ -6,11 +6,15 @@
 use std::time::Duration;
 
 use boxface_api::wire::{CreateEnvironment, ErrorCode, OperationEvent, StepDone};
-use boxface_api::{Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
-use boxface_api_client::{ApiClient, ClientError, Endpoint};
+use boxface_api::{Authority, Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
+use boxface_api_client::{ApiClient, ClientError, Endpoint, Imported};
+use boxface_catalog::{
+    Added, Admin, Catalog, ImageAlias, ImageDigest, ImageRef, ImportSource, Template, TemplateName,
+};
 use boxface_core::{
     Boxface, DesiredState, DiskDisposal, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId,
-    Limits, NoSharing, ObservedState, OperationState, OwnerId, Retention, Role, Step, async_trait,
+    Limits, NoSharing, ObservedState, OperationState, OwnerId, Principal, Retention, Role, Step,
+    async_trait,
 };
 use boxface_identity::Local;
 use boxface_store::SqliteStore;
@@ -37,15 +41,25 @@ impl Served {
 
 async fn app(limits: Limits) -> (axum::Router, FakeWorker) {
     let worker = FakeWorker::new();
-    let boxface = Boxface::builder(
-        SqliteStore::memory().await.unwrap(),
-        worker.clone(),
-        NoSharing,
-    )
-    .limits(limits)
-    .build();
+    let store = SqliteStore::memory().await.unwrap();
+    let catalog = Catalog::new(store.clone(), worker.clone());
+    // One image, which `main` points to.
+    let admin = Admin::new(Principal { owner: me() });
+    let source = ImportSource::try_from("base").unwrap();
+    worker.stage(source.clone(), digest(1));
+    let Added::New(image) = catalog.import(&admin, &source).await.unwrap() else {
+        panic!("expected a new image");
+    };
+    catalog
+        .point_alias(&admin, &main_alias(), image.id)
+        .await
+        .unwrap();
+    let boxface = Boxface::builder(store, worker.clone(), NoSharing)
+        .limits(limits)
+        .build();
     let app = axum::Router::new()
-        .merge(boxface_api::environments(boxface))
+        .merge(boxface_api::environments(boxface, catalog.clone()))
+        .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::host(limits));
     (app, worker)
 }
@@ -84,14 +98,39 @@ async fn local() -> Served {
     .await
 }
 
+fn me() -> OwnerId {
+    OwnerId::try_from("me").unwrap()
+}
+
+fn digest(n: u8) -> ImageDigest {
+    ImageDigest::try_from(format!("sha256:{}", format!("{n:02x}").repeat(32))).unwrap()
+}
+
+fn main_alias() -> ImageAlias {
+    ImageAlias::try_from("main").unwrap()
+}
+
 fn environment(name: &str) -> CreateEnvironment {
     CreateEnvironment {
         name: EnvironmentName::try_from(name).unwrap(),
-        image: ImageId::new(),
+        template: None,
+        image: Some(ImageRef::Alias(main_alias())),
         profile: None,
-        vcpus: 2.try_into().unwrap(),
-        memory_mib: 2048.try_into().unwrap(),
-        disk_gib: 20.try_into().unwrap(),
+        vcpus: Some(2.try_into().unwrap()),
+        memory_mib: Some(2048.try_into().unwrap()),
+        disk_gib: Some(20.try_into().unwrap()),
+    }
+}
+
+fn named(name: &str) -> CreateEnvironment {
+    CreateEnvironment {
+        name: EnvironmentName::try_from(name).unwrap(),
+        template: None,
+        image: None,
+        profile: None,
+        vcpus: None,
+        memory_mib: None,
+        disk_gib: None,
     }
 }
 
@@ -409,4 +448,179 @@ async fn routes_served_without_a_listener_identity_are_unauthorized() {
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), 401);
+}
+
+#[tokio::test]
+async fn a_create_takes_what_it_leaves_out_from_its_template_then_the_default() {
+    let served = local().await;
+    let client = &served.client;
+    let main = client.images().await.unwrap()[0].id;
+    let default = TemplateName::default_template();
+    client
+        .save_template(
+            &default,
+            &Template {
+                image: Some(ImageRef::Alias(main_alias())),
+                vcpus: Some(2.try_into().unwrap()),
+                memory_mib: Some(2048.try_into().unwrap()),
+                disk_gib: Some(20.try_into().unwrap()),
+            },
+        )
+        .await
+        .unwrap();
+    let big = TemplateName::try_from("big").unwrap();
+    client
+        .save_template(
+            &big,
+            &Template {
+                vcpus: Some(8.try_into().unwrap()),
+                ..Template::default()
+            },
+        )
+        .await
+        .unwrap();
+    let names: Vec<String> = client
+        .templates()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|template| template.name.to_string())
+        .collect();
+    assert_eq!(names, ["big", "default"]);
+
+    let body = CreateEnvironment {
+        template: Some(big),
+        memory_mib: Some(4096.try_into().unwrap()),
+        ..named("dev")
+    };
+    let created = client.create(&body, None).await.unwrap();
+    client.wait(created.id).await.unwrap();
+    let environment = client.environment(created.environment).await.unwrap();
+    assert_eq!(environment.image, main);
+    assert_eq!(environment.vcpus.get(), 8); // big
+    assert_eq!(environment.memory_mib.get(), 4096); // the request
+    assert_eq!(environment.disk.size_gib.get(), 20); // default
+}
+
+#[tokio::test]
+async fn a_create_that_leaves_fields_out_names_every_one() {
+    let served = local().await;
+    let error = served.client.create(&named("dev"), None).await.unwrap_err();
+    let ClientError::Api(error) = error else {
+        panic!("expected the API's error, got {error}");
+    };
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(
+        error
+            .message
+            .starts_with("image, vcpus, memory_mib, disk_gib must be given"),
+        "{}",
+        error.message
+    );
+    let unknown = CreateEnvironment {
+        template: Some(TemplateName::try_from("big").unwrap()),
+        ..environment("dev")
+    };
+    assert_eq!(
+        code(served.client.create(&unknown, None).await),
+        ErrorCode::InvalidRequest
+    );
+}
+
+#[tokio::test]
+async fn the_admin_imports_aliases_and_removes_images() {
+    let served = local().await;
+    let client = &served.client;
+    let images = client.images().await.unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].aliases, [main_alias()]);
+    let main = images[0].id;
+
+    let source = ImportSource::try_from("next").unwrap();
+    served.worker.stage(source.clone(), digest(2));
+    assert_eq!(client.staged_images().await.unwrap().len(), 1);
+    let Imported::New(next) = client.import_image(&source).await.unwrap() else {
+        panic!("expected a new image");
+    };
+    // The same files again are the same image.
+    let copy = ImportSource::try_from("copy").unwrap();
+    served.worker.stage(copy.clone(), digest(2));
+    assert_eq!(
+        client.import_image(&copy).await.unwrap(),
+        Imported::Existing(next.clone())
+    );
+
+    assert_eq!(code(client.remove_image(main).await), ErrorCode::ImageInUse);
+    client.point_alias(&main_alias(), next.id).await.unwrap();
+    client.remove_image(main).await.unwrap();
+    // Again, it is done already: a retry after the worker failed removes its files.
+    client.remove_image(main).await.unwrap();
+    assert_eq!(
+        code(client.remove_image(ImageId::new()).await),
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        code(client.point_alias(&main_alias(), main).await),
+        ErrorCode::InvalidRequest
+    );
+    client.remove_alias(&main_alias()).await.unwrap();
+    assert_eq!(
+        code(client.remove_alias(&main_alias()).await),
+        ErrorCode::NotFound
+    );
+    let ids: Vec<ImageId> = client
+        .images()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|image| image.id)
+        .collect();
+    assert_eq!(ids, [next.id]);
+}
+
+/// One owner who isn't the host's admin.
+struct Owner;
+
+#[async_trait]
+impl Identity for Owner {
+    async fn caller(
+        &self,
+        _: &axum::http::request::Parts,
+    ) -> Result<Option<Caller>, IdentityError> {
+        Ok(Some(Caller {
+            principal: Principal {
+                owner: OwnerId::try_from("someone").unwrap(),
+            },
+            authority: Authority::Owner,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn an_owner_sees_the_images_and_keeps_templates_but_changes_no_image() {
+    let served = serve_on_unix(Owner, Limits::default()).await;
+    let client = &served.client;
+    assert_eq!(client.images().await.unwrap().len(), 1);
+    let source = ImportSource::try_from("base").unwrap();
+    assert_eq!(
+        code(client.import_image(&source).await),
+        ErrorCode::Forbidden
+    );
+    assert_eq!(code(client.staged_images().await), ErrorCode::Forbidden);
+    assert_eq!(
+        code(client.point_alias(&main_alias(), ImageId::new()).await),
+        ErrorCode::Forbidden
+    );
+    let default = TemplateName::default_template();
+    assert_eq!(code(client.template(&default).await), ErrorCode::NotFound);
+    client
+        .save_template(&default, &Template::default())
+        .await
+        .unwrap();
+    assert_eq!(client.template(&default).await.unwrap().name, default);
+    client.remove_template(&default).await.unwrap();
+    assert_eq!(
+        code(client.remove_template(&default).await),
+        ErrorCode::NotFound
+    );
 }

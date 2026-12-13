@@ -4,6 +4,7 @@
 mod build;
 mod command;
 mod disk;
+mod image;
 mod network;
 mod vm;
 
@@ -12,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use boxface_core::{DiskGib, DiskId, EnvironmentId, OwnerId, ProfileRevisionId};
+use boxface_catalog::{ImageDigest, ImportSource, StagedImage};
+use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, OwnerId, ProfileRevisionId};
 use tokio::task::JoinHandle;
 
 pub use network::{NftTable, Pool, TapPrefix};
@@ -28,6 +30,11 @@ pub struct FirecrackerConfig {
     /// Where images are: each in a directory named by its id, with `vmlinux` and
     /// `rootfs.ext4`.
     pub images: PathBuf,
+    /// Where an admin stages an image to import: a directory per image, with `vmlinux` and
+    /// `rootfs.ext4`. On the images directory's filesystem or another.
+    pub imports: PathBuf,
+    /// The free space an import must leave on the images directory's filesystem, in GiB.
+    pub import_min_free_gib: u64,
     /// The Firecracker binary.
     pub firecracker: PathBuf,
     /// The unprivileged user each VM runs as.
@@ -265,6 +272,22 @@ impl Backend for Firecracker {
 
     async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError> {
         self.remove_build_cache(owner).await
+    }
+
+    async fn staged_images(&self) -> Result<Vec<StagedImage>, BackendError> {
+        self.staged_images().await
+    }
+
+    async fn import_image(
+        &self,
+        source: &ImportSource,
+        image: ImageId,
+    ) -> Result<ImageDigest, BackendError> {
+        self.import_image(source, image).await
+    }
+
+    async fn remove_image(&self, image: ImageId) -> Result<(), BackendError> {
+        self.remove_image(image).await
     }
 
     async fn storage(&self) -> Result<Storage, BackendError> {

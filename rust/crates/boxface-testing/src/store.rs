@@ -68,16 +68,13 @@ impl StoreChecks {
     {
         let mut report = Report::default();
         for (name, check) in all::<S>() {
-            match check(fresh().await).await {
-                Ok(()) => report.passed.push(name),
-                Err(failure) => report.failures.push((name, failure)),
-            }
+            report.record(name, check(fresh().await).await);
         }
         report
     }
 }
 
-/// What [`StoreChecks::run`] found.
+/// What [`StoreChecks::run`] or [`CatalogChecks::run`](crate::CatalogChecks::run) found.
 #[derive(Debug, Default)]
 pub struct Report {
     passed: Vec<&'static str>,
@@ -85,6 +82,13 @@ pub struct Report {
 }
 
 impl Report {
+    pub(crate) fn record(&mut self, name: &'static str, outcome: Outcome) {
+        match outcome {
+            Ok(()) => self.passed.push(name),
+            Err(failure) => self.failures.push((name, failure)),
+        }
+    }
+
     /// The checks that passed.
     pub fn passed(&self) -> &[&'static str] {
         &self.passed
@@ -105,7 +109,7 @@ impl Report {
                 .map(|(name, why)| format!("{name}: {why}"))
                 .collect();
             panic!(
-                "{} of {} store checks failed:\n{}",
+                "{} of {} checks failed:\n{}",
                 self.failures.len(),
                 self.failures.len() + self.passed.len(),
                 list.join("\n")
@@ -114,33 +118,33 @@ impl Report {
     }
 }
 
-type Outcome = Result<(), String>;
+pub(crate) type Outcome = Result<(), String>;
 
-fn ensure(ok: bool, why: impl FnOnce() -> String) -> Outcome {
+pub(crate) fn ensure(ok: bool, why: impl FnOnce() -> String) -> Outcome {
     if ok { Ok(()) } else { Err(why()) }
 }
 
-fn eq<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Outcome {
+pub(crate) fn eq<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Outcome {
     ensure(got == want, || {
         format!("{what}: got {got:?}, want {want:?}")
     })
 }
 
-fn failed(error: impl std::fmt::Display) -> String {
+pub(crate) fn failed(error: impl std::fmt::Display) -> String {
     format!("the store failed: {error}")
 }
 
-fn owner(name: &str) -> OwnerId {
+pub(crate) fn owner(name: &str) -> OwnerId {
     OwnerId::try_from(name).unwrap_or_else(|_| unreachable!("a valid owner"))
 }
 
 /// Now, to the microsecond: what a store keeps.
-fn now() -> Timestamp {
+pub(crate) fn now() -> Timestamp {
     let micros = Timestamp::now().as_microsecond();
     Timestamp::from_microsecond(micros).unwrap_or_else(|_| unreachable!("now is in range"))
 }
 
-fn resources(vcpus: u32, memory: u32, disk: u32) -> Resources {
+pub(crate) fn resources(vcpus: u32, memory: u32, disk: u32) -> Resources {
     let valid = "valid amounts";
     Resources {
         vcpus: Vcpus::try_from(vcpus).unwrap_or_else(|_| unreachable!("{valid}")),
@@ -163,7 +167,11 @@ fn create(owner: &OwnerId, name: &str) -> Submission {
     )
 }
 
-fn submission(owner: &OwnerId, target: EnvironmentId, kind: OperationKind) -> Submission {
+pub(crate) fn submission(
+    owner: &OwnerId,
+    target: EnvironmentId,
+    kind: OperationKind,
+) -> Submission {
     Submission {
         actor: owner.clone(),
         owner: owner.clone(),
@@ -182,7 +190,10 @@ fn keyed(mut submission: Submission, key: &str) -> Submission {
     submission
 }
 
-async fn new(store: &impl LifecycleStore, submission: Submission) -> Result<Operation, String> {
+pub(crate) async fn new(
+    store: &impl LifecycleStore,
+    submission: Submission,
+) -> Result<Operation, String> {
     match store.submit(submission).await.map_err(failed)? {
         Submitted::New(operation) => Ok(operation),
         other => Err(format!("expected a new operation, got {other:?}")),
@@ -197,7 +208,7 @@ async fn refused(store: &impl LifecycleStore, submission: Submission) -> Result<
 }
 
 /// Runs an operation through to `outcome`, recording all its steps.
-async fn run(
+pub(crate) async fn run(
     store: &impl LifecycleStore,
     operation: &Operation,
     outcome: Result<(), Failure>,

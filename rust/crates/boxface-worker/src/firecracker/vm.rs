@@ -326,6 +326,8 @@ mod tests {
             config: FirecrackerConfig {
                 state: "/var/lib/boxface/worker".into(),
                 images: "/var/lib/boxface/images".into(),
+                imports: "/var/lib/boxface/imports".into(),
+                import_min_free_gib: 10,
                 firecracker: "/usr/local/bin/firecracker".into(),
                 vm_user: "boxface-vm".into(),
                 memory_overhead_mib: 256,

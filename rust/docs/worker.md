@@ -23,6 +23,9 @@ The protocol is gRPC over the Unix socket, defined in `boxface/worker/v1/worker.
 | `ProfileDrives`, `RemoveProfileDrive` | | The profile drives the worker has, and removing one; refused while a running VM has it attached |
 | `RemoveBuildCache` | | Removes an owner's Nix store cache; refused while a build runs |
 | `Storage` | | The state directory's filesystem: its size, what is free, and what images, profile drives, build caches and data disks take |
+| `StagedImages` | (catalog) | The complete images in the imports directory, with their sizes |
+| `ImportImage` | (catalog) | Copies a staged image into the images directory under the id the catalog gives, hashing it, and removes the staged directory; done already if the image is there and the staged directory isn't. Each staged file is opened without following a link and must be a regular file with one link |
+| `RemoveImage` | (catalog) | Removes an image's directory; done already if it is gone |
 
 ## Who may call
 

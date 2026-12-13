@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 
 use async_trait::async_trait;
+use boxface_catalog::Admin;
 use boxface_core::Principal;
 use http::request::Parts;
 
@@ -28,6 +29,29 @@ pub enum Peer {
 pub struct Caller {
     /// Who core sees.
     pub principal: Principal,
+    /// What they may change beyond their own resources.
+    pub authority: Authority,
+}
+
+impl Caller {
+    /// The caller as an [`Admin`], if their authority is [`Authority::Admin`].
+    pub fn admin(&self) -> Option<Admin> {
+        match self.authority {
+            Authority::Admin => Some(Admin::new(self.principal.clone())),
+            Authority::Owner => None,
+        }
+    }
+}
+
+/// What a caller may change beyond their own environments and templates. An identity says it:
+/// `Local` and `Tailscale` have one user, who is the host's admin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Authority {
+    /// Nothing more: their own resources only.
+    Owner,
+    /// The host too: its images and aliases.
+    Admin,
 }
 
 /// Says who sent a request. Boxface signs no one in: an identity checks what the request
