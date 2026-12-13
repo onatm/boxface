@@ -1,0 +1,47 @@
+[package]
+name = "boxface-api"
+description = "Boxface's HTTP API: the routes, as routers an app composes, the listeners that serve them, and the types on the wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["server"]
+# The routes and the listeners. Without it, only the types on the wire and `Identity`, for a
+# client or an identity.
+server = [
+    "dep:axum",
+    "dep:futures-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:rustls",
+    "dep:rustls-pki-types",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:tower",
+    "dep:tracing",
+]
+
+[dependencies]
+async-trait.workspace = true
+boxface-core.workspace = true
+http.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+axum = { workspace = true, optional = true, features = ["http1", "http2", "json", "query", "tokio"] }
+futures-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true, features = ["server", "http1", "http2"] }
+hyper-util = { workspace = true, optional = true, features = ["server-auto", "service", "tokio", "http1", "http2"] }
+rustls = { workspace = true, optional = true, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { workspace = true, optional = true, features = ["std"] }
+tokio = { workspace = true, optional = true, features = ["macros", "net", "rt", "time"] }
+tokio-rustls = { workspace = true, optional = true, features = ["aws_lc_rs", "tls12"] }
+tower = { workspace = true, optional = true, features = ["util"] }
+tracing = { workspace = true, optional = true }

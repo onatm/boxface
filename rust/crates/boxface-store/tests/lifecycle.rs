@@ -8,7 +8,7 @@ use boxface_core::{
     Access, AccessError, AuditAction, Boxface, BoxfaceBuilder, CreateParams, CreateRequest,
     DesiredState, DiskDisposal, Environment, EnvironmentName, Error, IdempotencyKey, ImageId,
     Limits, NoSharing, ObservedState, Operation, OperationError, OperationId, OperationState,
-    OwnerId, Principal, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
+    OwnerId, Principal, Progress, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
 };
 use boxface_store::SqliteStore;
 use boxface_testing::FakeWorker;
@@ -393,4 +393,97 @@ async fn a_create_over_the_limits_is_refused() {
             limit: 3
         }))
     ));
+}
+
+#[tokio::test]
+async fn a_watch_sees_each_step_as_it_is_done_then_the_end() {
+    let worker = FakeWorker::new();
+    worker.hold(Step::WaitReady);
+    let boxface = boxface_on(&worker).await;
+    let alice = principal("alice");
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    let mut watch = boxface.watch(&alice, created.id).await.unwrap();
+    let steps = [Step::CreateDisk, Step::CreateNetwork, Step::StartVm];
+    for (number, step) in (1..).zip(steps) {
+        assert_eq!(
+            watch.next().await.unwrap(),
+            Some(Progress::Step { number, step })
+        );
+    }
+    // Nothing more until the held step is let through.
+    let waiting = tokio::time::timeout(Duration::from_millis(100), watch.next()).await;
+    assert!(waiting.is_err(), "{waiting:?}");
+    worker.release(Step::WaitReady, 1);
+    assert_eq!(
+        watch.next().await.unwrap(),
+        Some(Progress::Step {
+            number: 4,
+            step: Step::WaitReady
+        })
+    );
+    let Some(Progress::Finished(operation)) = watch.next().await.unwrap() else {
+        panic!("expected the end");
+    };
+    assert_eq!(operation.state, OperationState::Succeeded);
+    assert_eq!(watch.next().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_late_watch_gets_what_it_missed_and_can_resume() {
+    let worker = FakeWorker::new();
+    let boxface = boxface_on(&worker).await;
+    let alice = principal("alice");
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    finished(&boxface, &alice, created.id).await;
+
+    let mut late = boxface.watch(&alice, created.id).await.unwrap();
+    let mut numbers = Vec::new();
+    while let Some(progress) = late.next().await.unwrap() {
+        match progress {
+            Progress::Step { number, .. } => numbers.push(number),
+            Progress::Finished(operation) => assert!(operation.state.is_finished()),
+        }
+    }
+    assert_eq!(numbers, [1, 2, 3, 4]);
+
+    let mut resumed = boxface
+        .watch(&alice, created.id)
+        .await
+        .unwrap()
+        .resume_after(3);
+    assert_eq!(
+        resumed.next().await.unwrap(),
+        Some(Progress::Step {
+            number: 4,
+            step: Step::WaitReady
+        })
+    );
+}
+
+#[tokio::test]
+async fn no_one_watches_or_reads_another_owners_operation() {
+    let worker = FakeWorker::new();
+    let boxface = boxface_on(&worker).await;
+    let created = boxface
+        .create(&principal("alice"), request("dev"))
+        .await
+        .unwrap();
+    let bob = principal("bob");
+    assert!(matches!(
+        boxface.watch(&bob, created.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        boxface.operation(&bob, created.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(boxface.environments(&bob).await.unwrap().is_empty());
+    assert_eq!(
+        boxface
+            .environments(&principal("alice"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }

@@ -1,0 +1,333 @@
+//! A typed client of Boxface's API: [`ApiClient`].
+//!
+//! ```no_run
+//! # use boxface_api_client::*;
+//! # async fn run() -> Result<(), ClientError> {
+//! let client = ApiClient::builder(
+//!     Endpoint::Unix("/run/boxface/api.sock".into()),
+//!     std::time::Duration::from_secs(5),
+//! )
+//! .build()?;
+//! for environment in client.environments().await? {
+//!     println!("{} {:?}", environment.name, environment.observed);
+//! }
+//! # Ok(())
+//! # }
+//! ```
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use boxface_api::wire::{
+    ApiError, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
+    IDEMPOTENCY_KEY, OperationEvent, OperationView, StepDone,
+};
+use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, OperationId};
+use reqwest::{Method, RequestBuilder, Response, Url};
+use serde::de::DeserializeOwned;
+
+/// Where the API is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Endpoint {
+    /// A Unix socket on this host.
+    Unix(PathBuf),
+    /// An `http://` or `https://` URL, the API's routes under it.
+    Url(Url),
+}
+
+/// Puts an [`ApiClient`] together.
+#[derive(Debug)]
+pub struct ApiClientBuilder {
+    endpoint: Endpoint,
+    http: reqwest::ClientBuilder,
+}
+
+impl ApiClientBuilder {
+    /// Trusts `pem`'s certificate for TLS, besides the system's roots: for a server with a
+    /// certificate of its own making.
+    pub fn root_certificate(mut self, pem: &[u8]) -> Result<Self, ClientError> {
+        let certificate = reqwest::Certificate::from_pem(pem).map_err(ClientError::Transport)?;
+        self.http = self.http.add_root_certificate(certificate);
+        Ok(self)
+    }
+
+    /// The client.
+    pub fn build(self) -> Result<ApiClient, ClientError> {
+        let (http, base) = match self.endpoint {
+            // The host is ignored on a Unix socket; it only makes the URLs whole.
+            Endpoint::Unix(path) => (
+                self.http.unix_socket(path),
+                Url::parse("http://boxface/").map_err(|e| ClientError::Decode(e.to_string()))?,
+            ),
+            Endpoint::Url(url) => (self.http, url),
+        };
+        Ok(ApiClient {
+            http: http.build().map_err(ClientError::Transport)?,
+            base,
+        })
+    }
+}
+
+/// A client of Boxface's API. Cloning it shares its connections.
+#[derive(Clone, Debug)]
+pub struct ApiClient {
+    http: reqwest::Client,
+    base: Url,
+}
+
+impl ApiClient {
+    /// A client of the API at `endpoint`, giving up on a connection that takes longer than
+    /// `connect_timeout` to open.
+    pub fn builder(endpoint: Endpoint, connect_timeout: Duration) -> ApiClientBuilder {
+        ApiClientBuilder {
+            endpoint,
+            http: reqwest::Client::builder().connect_timeout(connect_timeout),
+        }
+    }
+
+    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, ClientError> {
+        let url = self
+            .base
+            .join(path.trim_start_matches('/'))
+            .map_err(|e| ClientError::Decode(e.to_string()))?;
+        Ok(self.http.request(method, url))
+    }
+
+    /// `GET /health`: whether the server answers.
+    pub async fn health(&self) -> Result<(), ClientError> {
+        send(self.request(Method::GET, "/health")?).await?;
+        Ok(())
+    }
+
+    /// The server's version and the host's limits.
+    pub async fn capabilities(&self) -> Result<Capabilities, ClientError> {
+        json(self.request(Method::GET, "/v1/capabilities")?).await
+    }
+
+    /// Creates an environment; the operation that does it.
+    pub async fn create(
+        &self,
+        environment: &CreateEnvironment,
+        key: Option<&IdempotencyKey>,
+    ) -> Result<OperationView, ClientError> {
+        let request = self
+            .request(Method::POST, "/v1/environments")?
+            .json(environment);
+        json(with_key(request, key)).await
+    }
+
+    /// The caller's environments that aren't deleted.
+    pub async fn environments(&self) -> Result<Vec<EnvironmentView>, ClientError> {
+        json(self.request(Method::GET, "/v1/environments")?).await
+    }
+
+    /// An environment the caller may see.
+    pub async fn environment(&self, id: EnvironmentId) -> Result<EnvironmentView, ClientError> {
+        json(self.request(Method::GET, &format!("/v1/environments/{id}"))?).await
+    }
+
+    /// Starts an environment.
+    pub async fn start(
+        &self,
+        id: EnvironmentId,
+        key: Option<&IdempotencyKey>,
+    ) -> Result<OperationView, ClientError> {
+        let request = self.request(Method::POST, &format!("/v1/environments/{id}/start"))?;
+        json(with_key(request, key)).await
+    }
+
+    /// Stops an environment, keeping its disk.
+    pub async fn stop(
+        &self,
+        id: EnvironmentId,
+        key: Option<&IdempotencyKey>,
+    ) -> Result<OperationView, ClientError> {
+        let request = self.request(Method::POST, &format!("/v1/environments/{id}/stop"))?;
+        json(with_key(request, key)).await
+    }
+
+    /// Deletes an environment, keeping or purging its disk.
+    pub async fn delete(
+        &self,
+        id: EnvironmentId,
+        disk: DiskDisposal,
+        key: Option<&IdempotencyKey>,
+    ) -> Result<OperationView, ClientError> {
+        let disk = match disk {
+            DiskDisposal::Retain => "retain",
+            DiskDisposal::Purge => "purge",
+        };
+        let request = self.request(
+            Method::DELETE,
+            &format!("/v1/environments/{id}?disk={disk}"),
+        )?;
+        json(with_key(request, key)).await
+    }
+
+    /// One of the caller's operations.
+    pub async fn operation(&self, id: OperationId) -> Result<OperationView, ClientError> {
+        json(self.request(Method::GET, &format!("/v1/operations/{id}"))?).await
+    }
+
+    /// Follows an operation: each step done, from the one after `after` (0 for all), then the
+    /// operation once it ends.
+    pub async fn events(&self, id: OperationId, after: usize) -> Result<Events, ClientError> {
+        let mut request = self.request(Method::GET, &format!("/v1/operations/{id}/events"))?;
+        if after > 0 {
+            request = request.header("last-event-id", after.to_string());
+        }
+        Ok(Events {
+            response: send(request).await?,
+            buffer: Vec::new(),
+            finished: false,
+        })
+    }
+
+    /// Waits for an operation to end, and returns it.
+    pub async fn wait(&self, id: OperationId) -> Result<OperationView, ClientError> {
+        let mut events = self.events(id, 0).await?;
+        while let Some(event) = events.next().await? {
+            if let OperationEvent::Finished(operation) = event {
+                return Ok(*operation);
+            }
+        }
+        // The server ended the stream before the operation ended: read it as it is.
+        self.operation(id).await
+    }
+}
+
+fn with_key(request: RequestBuilder, key: Option<&IdempotencyKey>) -> RequestBuilder {
+    match key {
+        Some(key) => request.header(IDEMPOTENCY_KEY, key.as_str()),
+        None => request,
+    }
+}
+
+/// Sends a request; an answer that isn't a success is its [`ApiError`].
+async fn send(request: RequestBuilder) -> Result<Response, ClientError> {
+    let response = request.send().await.map_err(ClientError::Transport)?;
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    let status = response.status();
+    let bytes = response.bytes().await.map_err(ClientError::Transport)?;
+    let error = serde_json::from_slice::<ErrorBody>(&bytes)
+        .map(|body| body.error)
+        .unwrap_or_else(|_| ApiError {
+            code: if status.is_server_error() {
+                ErrorCode::Internal
+            } else {
+                ErrorCode::InvalidRequest
+            },
+            message: format!("{status}: {}", String::from_utf8_lossy(&bytes)),
+            retryable: false,
+        });
+    Err(ClientError::Api(error))
+}
+
+async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, ClientError> {
+    let bytes = send(request)
+        .await?
+        .bytes()
+        .await
+        .map_err(ClientError::Transport)?;
+    serde_json::from_slice(&bytes).map_err(|e| ClientError::Decode(e.to_string()))
+}
+
+/// An operation's events, from [`ApiClient::events`].
+#[derive(Debug)]
+pub struct Events {
+    response: Response,
+    buffer: Vec<u8>,
+    finished: bool,
+}
+
+impl Events {
+    /// The next event, waiting for it; `None` once the operation has ended or the server
+    /// closed the stream.
+    pub async fn next(&mut self) -> Result<Option<OperationEvent>, ClientError> {
+        loop {
+            if self.finished {
+                return Ok(None);
+            }
+            // An event ends at a blank line.
+            if let Some(end) = find(&self.buffer, b"\n\n") {
+                let block: Vec<u8> = self.buffer.drain(..end + 2).collect();
+                if let Some(event) = self.parse(&block)? {
+                    return Ok(Some(event));
+                }
+                continue;
+            }
+            match self
+                .response
+                .chunk()
+                .await
+                .map_err(ClientError::Transport)?
+            {
+                Some(chunk) => self.buffer.extend_from_slice(&chunk),
+                None => return Ok(None),
+            }
+        }
+    }
+
+    fn parse(&mut self, block: &[u8]) -> Result<Option<OperationEvent>, ClientError> {
+        let text = String::from_utf8_lossy(block);
+        let (mut kind, mut data) = ("message", String::new());
+        for line in text.lines() {
+            if let Some(value) = line.strip_prefix("event:") {
+                kind = value.trim();
+            } else if let Some(value) = line.strip_prefix("data:") {
+                data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            }
+        }
+        let decode = |e: serde_json::Error| ClientError::Decode(e.to_string());
+        match kind {
+            "step" => Ok(Some(OperationEvent::Step(
+                serde_json::from_str::<StepDone>(&data).map_err(decode)?,
+            ))),
+            "finished" => {
+                self.finished = true;
+                Ok(Some(OperationEvent::Finished(Box::new(
+                    serde_json::from_str(&data).map_err(decode)?,
+                ))))
+            }
+            "error" => {
+                self.finished = true;
+                let body: ErrorBody = serde_json::from_str(&data).map_err(decode)?;
+                Err(ClientError::Api(body.error))
+            }
+            // Comments and events this client doesn't know.
+            _ => Ok(None),
+        }
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// A request that didn't get the answer it asked for.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ClientError {
+    /// The API answered with an error.
+    #[error(transparent)]
+    Api(ApiError),
+    /// The request didn't reach the API, or its answer didn't come back.
+    #[error("reaching the API: {0}")]
+    Transport(reqwest::Error),
+    /// The answer wasn't what this client understands.
+    #[error("reading the API's answer: {0}")]
+    Decode(String),
+}
+
+impl ClientError {
+    /// The API's error code, if the API answered with one.
+    pub fn code(&self) -> Option<ErrorCode> {
+        match self {
+            Self::Api(error) => Some(error.code),
+            _ => None,
+        }
+    }
+}

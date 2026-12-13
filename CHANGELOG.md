@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **The API.** `boxface-api` serves environments and their operations over HTTP, as routers an app composes, on Unix sockets and TCP with TLS from certificate files, with server-sent events following each operation. An `Identity` says who calls; `boxface-identity`'s `Local` recognises every caller on the host. `boxface-api-client` calls it, typed. `boxface-core`'s `Boxface` gains `environments`, `operation` and `watch`.
 - **Rust workspace.** `rust/` holds the start of Boxface's rewrite in Rust: the workspace, CI, and its [philosophy](rust/docs/philosophy.md), [guest protocol](rust/docs/guest-protocol.md) and [configuration](rust/docs/configuration.md) as drafts for review. The Go version is unchanged and stays in use.
 - **Guest protocol.** `boxface-proto` defines the protocol between the host and each VM's guest agent as gRPC services in protobuf (agent, processes, files and ports), generates their clients and servers, and checks paths, commands, variables, ports and process names as they come off the wire.
 - **Guest agent and client.** `boxface-guest` serves the guest protocol as the guest user: commands with output to files, with or without a terminal; programs over pipes; and files. A command never outlives its call. `boxface-client` calls it through a Firecracker VM's vsock socket or a Unix socket, with typed errors.

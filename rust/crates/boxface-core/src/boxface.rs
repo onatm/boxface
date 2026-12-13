@@ -11,8 +11,9 @@ use tokio::sync::Mutex;
 
 use crate::{
     Access, AccessError, Cleanup, CreateParams, DiskDisposal, Environment, EnvironmentId, Failure,
-    IdempotencyKey, LifecycleStore, Limits, Operation, OperationError, OperationKind, Principal,
-    Refusal, RequestHash, Role, Step, StoreError, Submission, SubmitError, Worker, WorkerError,
+    IdempotencyKey, LifecycleStore, Limits, Operation, OperationError, OperationId, OperationKind,
+    OperationWatch, Principal, Refusal, RequestHash, Role, Step, StoreError, Submission,
+    SubmitError, Worker, WorkerError,
 };
 
 /// Boxface's lifecycle: requests become operations, kept in the store before anything is done,
@@ -40,14 +41,16 @@ pub struct Boxface {
     inner: Arc<Inner>,
 }
 
-struct Inner {
-    store: Arc<dyn LifecycleStore>,
+pub(crate) struct Inner {
+    pub(crate) store: Arc<dyn LifecycleStore>,
     worker: Arc<dyn Worker>,
     access: Arc<dyn Access>,
     limits: Limits,
     retry_every: Option<Duration>,
     /// Environments with a task running their operations, or being reconciled.
     busy: Mutex<HashSet<EnvironmentId>>,
+    /// Bumped each time the runner changes an operation, for [`OperationWatch`]es.
+    pub(crate) changes: tokio::sync::watch::Sender<u64>,
 }
 
 impl std::fmt::Debug for Boxface {
@@ -101,6 +104,7 @@ impl BoxfaceBuilder {
                 limits: self.limits,
                 retry_every: self.retry_every,
                 busy: Mutex::new(HashSet::new()),
+                changes: tokio::sync::watch::Sender::new(0),
             }),
         }
     }
@@ -224,6 +228,39 @@ impl Boxface {
                 .ok_or(Error::NotFound)?
         };
         Ok(Accessible { environment, role })
+    }
+
+    /// The principal's environments that aren't deleted, oldest first.
+    pub async fn environments(&self, principal: &Principal) -> Result<Vec<Environment>, Error> {
+        Ok(self.inner.store.environments(&principal.owner).await?)
+    }
+
+    /// One of the principal's operations.
+    pub async fn operation(
+        &self,
+        principal: &Principal,
+        id: OperationId,
+    ) -> Result<Operation, Error> {
+        self.inner
+            .store
+            .operation(&principal.owner, id)
+            .await?
+            .ok_or(Error::NotFound)
+    }
+
+    /// Follows one of the principal's operations: each step as it is done, from the first,
+    /// then the operation once it ends.
+    pub async fn watch(
+        &self,
+        principal: &Principal,
+        id: OperationId,
+    ) -> Result<OperationWatch, Error> {
+        self.operation(principal, id).await?;
+        Ok(OperationWatch::new(
+            Arc::clone(&self.inner),
+            principal.owner.clone(),
+            id,
+        ))
     }
 
     async fn change(
@@ -371,6 +408,7 @@ impl Inner {
     /// Runs an operation from its first step not done, and finishes it.
     async fn run(&self, operation: &Operation) -> Result<(), StoreError> {
         self.store.begin(operation.id, Timestamp::now()).await?;
+        self.changed();
         let outcome = self.steps(operation).await;
         let outcome = match outcome {
             Ok(outcome) => outcome,
@@ -382,9 +420,18 @@ impl Inner {
                 cleanup: Cleanup::NotDone,
             }),
         };
-        self.store
+        let finished = self
+            .store
             .finish(operation.id, outcome, Timestamp::now())
-            .await
+            .await;
+        self.changed();
+        finished
+    }
+
+    /// Wakes the watchers, which read the store again.
+    fn changed(&self) {
+        self.changes
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
     /// Runs the steps not done yet. The outer `Result` is the store's; the inner one is the
@@ -418,6 +465,7 @@ impl Inner {
             self.store
                 .complete_step(operation.id, step, Timestamp::now())
                 .await?;
+            self.changed();
         }
         Ok(Ok(()))
     }

@@ -11,15 +11,22 @@ repository = "https://github.com/onatm/boxface"
 publish = false
 
 [workspace.dependencies]
+boxface-api = { path = "crates/boxface-api", default-features = false }
+boxface-api-client = { path = "crates/boxface-api-client" }
 boxface-client = { path = "crates/boxface-client" }
 boxface-core = { path = "crates/boxface-core" }
 boxface-guest = { path = "crates/boxface-guest" }
+boxface-identity = { path = "crates/boxface-identity" }
 boxface-proto = { path = "crates/boxface-proto" }
 boxface-store = { path = "crates/boxface-store" }
 boxface-testing = { path = "crates/boxface-testing" }
 boxface-worker = { path = "crates/boxface-worker" }
 async-trait = "0.1.92"
+axum = { version = "0.8.9", default-features = false }
 bytes = "1.11.1"
+futures-util = { version = "0.3", default-features = false }
+http = "1"
+hyper = "1.13.1"
 hyper-util = "0.1.22"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
 manifatura = { version = "0.12.0", default-features = false }
@@ -37,9 +44,14 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["ansi", "fmt", "std"] }
 prost = "0.14.6"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+reqwest = { version = "0.13.5", default-features = false }
+rustls = { version = "0.23.49", default-features = false }
+rustls-pki-types = "1.16.0"
 protox = "0.10.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", default-features = false }
+tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-stream = "0.1.19"
 tokio-util = { version = "0.7.20", default-features = false }
 tonic = "0.14.10"

@@ -1,0 +1,21 @@
+[package]
+name = "boxface-identity"
+description = "Identities for Boxface's API built on standards: Local, for callers on the host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+boxface-api.workspace = true
+boxface-core.workspace = true
+http.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
