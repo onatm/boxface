@@ -41,6 +41,7 @@ macro_rules! checks {
 }
 
 checks!(
+    an_added_image_is_as_it_is_kept,
     an_image_is_added_once_per_digest,
     a_removed_image_is_gone_and_its_digest_can_be_added_again,
     an_alias_points_to_one_image_and_moves,
@@ -90,6 +91,29 @@ async fn added(store: &impl CatalogStore, digest: &ImageDigest) -> Result<ImageI
         Added::New(image) => Ok(image.id),
         other => Err(format!("expected a new image, got {other:?}")),
     }
+}
+
+async fn an_added_image_is_as_it_is_kept(store: impl CatalogStore + LifecycleStore) -> Outcome {
+    // A time finer than a microsecond, which a store may not keep.
+    let at = boxface_core::Timestamp::from_nanosecond(1_765_000_000_123_456_789)
+        .unwrap_or_else(|_| unreachable!("a valid time"));
+    let added = store
+        .add_image(ImageId::new(), &digest(1), at)
+        .await
+        .map_err(failed)?;
+    let Added::New(image) = added else {
+        return Err(format!("expected a new image, got {added:?}"));
+    };
+    eq(
+        "the image read back",
+        store.image(image.id).await.map_err(failed)?,
+        Some(image.clone()),
+    )?;
+    let again = store
+        .add_image(ImageId::new(), &digest(1), now())
+        .await
+        .map_err(failed)?;
+    eq("the image added again", again, Added::Existing(image))
 }
 
 async fn an_image_is_added_once_per_digest(store: impl CatalogStore + LifecycleStore) -> Outcome {

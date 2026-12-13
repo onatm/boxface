@@ -63,17 +63,20 @@ impl CatalogStore for SqliteStore {
         let added = match existing {
             Some(row) => Added::Existing(image(&mut tx, &row).await?),
             None => {
+                // What is kept, to the microsecond.
+                let micros = at.as_microsecond();
                 sqlx::query("INSERT INTO images (id, digest, created_at) VALUES (?, ?, ?)")
                     .bind(id.to_string())
                     .bind(digest.as_str())
-                    .bind(at.as_microsecond())
+                    .bind(micros)
                     .execute(&mut *tx)
                     .await
                     .map_err(StoreError::backend)?;
                 Added::New(Image {
                     id,
                     digest: digest.clone(),
-                    created_at: at,
+                    created_at: Timestamp::from_microsecond(micros)
+                        .map_err(|_| corrupt("created_at", &micros.to_string()))?,
                     aliases: Vec::new(),
                 })
             }
