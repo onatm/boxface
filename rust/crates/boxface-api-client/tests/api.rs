@@ -624,3 +624,35 @@ async fn an_owner_sees_the_images_and_keeps_templates_but_changes_no_image() {
         ErrorCode::NotFound
     );
 }
+
+#[tokio::test]
+async fn the_same_create_after_its_alias_moved_is_refused_and_says_why() {
+    let served = local().await;
+    let client = &served.client;
+    let key = IdempotencyKey::try_from("create-dev-1").unwrap();
+    let request = environment("dev");
+    let first = client.create(&request, Some(&key)).await.unwrap();
+
+    let source = ImportSource::try_from("next").unwrap();
+    served.worker.stage(source.clone(), image_id(2));
+    client.import_image(&source).await.unwrap();
+    client
+        .point_alias(&main_alias(), &image_id(2))
+        .await
+        .unwrap();
+
+    let error = client.create(&request, Some(&key)).await.unwrap_err();
+    let ClientError::Api(error) = error else {
+        panic!("expected the API's error, got {error}");
+    };
+    assert_eq!(error.code, ErrorCode::IdempotencyConflict);
+    assert!(
+        error.message.contains("a template or alias"),
+        "{}",
+        error.message
+    );
+    // No second environment: the first is found by its name.
+    let environments = client.environments().await.unwrap();
+    assert_eq!(environments.len(), 1);
+    assert_eq!(environments[0].id, first.environment);
+}

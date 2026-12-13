@@ -29,7 +29,7 @@ A `Template` fills in what a create leaves out, field by field: `image` (an `Ima
 
 Nothing else is filled in. A field still missing is `CatalogError::Missing`, naming every one, so a client learns all it must give at once. Go's Boxface has a built-in default (`main`, 2 vCPUs, 2048 MiB, 20 GiB) used until one is saved; here, an owner saves `default` themselves, or `boxface init` offers to.
 
-A create is resolved when it is sent. With an idempotency key, a request sent again after its template or alias changed resolves to other parameters, and is refused as a key reused with another request rather than creating a second environment.
+A create is resolved when it is sent, and its idempotency key is compared with what it resolved to. A request sent again with its key after a template or alias it uses changed resolves to other parameters, and is refused, `409 idempotency_conflict`, rather than creating a second environment; the message says a template or alias may have changed. The first environment is found by its name, which is unique among the owner's. Comparing the request as sent, before it is resolved, would need core to take a hash from the app and a lookup by key before resolving; a retry races an edit only for as long as a retry takes, so that waits until a client retries over longer gaps.
 
 ## The store and the worker
 

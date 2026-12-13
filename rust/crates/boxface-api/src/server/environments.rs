@@ -12,7 +12,8 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use boxface_catalog::{Catalog, Choice, Template};
 use boxface_core::{
-    Boxface, CreateRequest, EnvironmentId, IdempotencyKey, Operation, OperationId, Progress, Role,
+    Boxface, CreateRequest, EnvironmentId, Error, IdempotencyKey, Operation, OperationId, Progress,
+    Refusal, Role,
 };
 use futures_util::Stream;
 
@@ -108,7 +109,18 @@ async fn create(
         params,
         idempotency_key,
     };
-    Ok(accepted(boxface.create(&caller.principal, request).await?))
+    match boxface.create(&caller.principal, request).await {
+        Ok(operation) => Ok(accepted(operation)),
+        // Core compares what was filled in, which a template or alias changed since may make
+        // differ from the first request even when the body is the same.
+        Err(Error::Refused(Refusal::KeyConflict)) => Err(Failure(ApiError::new(
+            ErrorCode::IdempotencyConflict,
+            "the idempotency key was used before with another request, as filled in from the \
+             templates and aliases then: this one differs, or a template or alias it uses \
+             changed since",
+        ))),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn list(

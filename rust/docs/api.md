@@ -38,7 +38,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
 - Every route but `/health` asks the listener's identity first; a request it doesn't recognise is `401`.
-- A mutation takes an `Idempotency-Key` header: sending the same request with the same key gets the same operation back, and another request with it is `409 idempotency_conflict`.
+- A mutation takes an `Idempotency-Key` header: sending the same request with the same key gets the same operation back, and another request with it is `409 idempotency_conflict`. A create is compared as the [catalog](catalog.md#templates) filled it in, so the same body sent again after a template or alias it uses changed is `409` too.
 - A body with a field the route doesn't know is `400`.
 - "Admin" routes need a caller whose authority is `Admin`; anyone else is `403`.
 
