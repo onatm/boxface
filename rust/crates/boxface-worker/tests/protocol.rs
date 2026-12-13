@@ -363,3 +363,40 @@ async fn a_build_with_a_dotfiles_value_of_several_lines_is_refused() {
     assert!(message.contains("dotfiles.repository"), "{message}");
     assert!(served.fake.calls().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutting_down_doesnt_wait_for_a_client_that_stopped_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("worker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let uid = own_uid(dir.path());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(
+        WorkerServer::new(Fake::default(), Peers::uids([uid])).serve(listener, async {
+            let _ = stopped.await;
+        }),
+    );
+    // A client on its own runtime calls once, keeping its connection open, then stops running.
+    let (called, wait_called) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let client_thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let worker = runtime.block_on(async {
+            let worker = client(&socket);
+            worker.inventory().await.unwrap();
+            worker
+        });
+        called.send(()).unwrap();
+        let _ = released.recv();
+        drop(worker);
+    });
+    wait_called.recv().unwrap();
+    stop.send(()).unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), server).await;
+    release.send(()).unwrap();
+    client_thread.join().unwrap();
+    stopped.expect("the server stopped").unwrap().unwrap();
+}

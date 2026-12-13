@@ -67,6 +67,10 @@ impl<B: Backend> WorkerServer<B> {
 
     /// Serves connections on `listener` until `shutdown` completes. Making the socket and
     /// setting who may open it are the caller's.
+    ///
+    /// Shutting down doesn't wait for calls in flight: they end with `UNAVAILABLE`. Every call
+    /// is idempotent and the backend's state is on the host, so the caller retries the call once
+    /// a worker serves again. Waiting instead would hang on clients that keep idle connections.
     pub async fn serve(
         self,
         listener: UnixListener,
@@ -79,11 +83,13 @@ impl<B: Backend> WorkerServer<B> {
             },
             move |request: Request<()>| peers.check(&request).map(|()| request),
         );
-        tonic::transport::Server::builder()
+        let serving = tonic::transport::Server::builder()
             .add_service(service)
-            .serve_with_incoming_shutdown(UnixListenerStream::new(listener), shutdown)
-            .await?;
-        Ok(())
+            .serve_with_incoming(UnixListenerStream::new(listener));
+        tokio::select! {
+            served = serving => Ok(served?),
+            () = shutdown => Ok(()),
+        }
     }
 }
 

@@ -71,4 +71,4 @@ Each owner's cache is named by a hash of the owner, so the owner id never become
 
 ### The binary
 
-`boxface-worker <config>` reads [`worker.toml`](configuration.md#worker-etcboxfaceworkertoml), starts the Firecracker backend, makes the socket (owned by root and the configured group, mode 0660), serves the configured users, and tells systemd it is ready (`Type=notify`). It stops on `SIGTERM` or `SIGINT`.
+`boxface-worker <config>` reads [`worker.toml`](configuration.md#worker-etcboxfaceworkertoml), starts the Firecracker backend, makes the socket (owned by root and the configured group, mode 0660), serves the configured users, and tells systemd it is ready (`Type=notify`). It stops on `SIGTERM` or `SIGINT` at once, without waiting for calls in flight: they end with `UNAVAILABLE`, and since every call is idempotent and the state is on the host, the caller retries them once a worker serves again. VMs and builds keep running in their own units; a worker that starts listens again for the ready signal of VMs still booting, which the guest repeats until it is heard.
