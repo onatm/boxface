@@ -1,8 +1,7 @@
 //! `CatalogStore` for `SqliteStore`, on the same database as the lifecycle.
 
 use boxface_catalog::{
-    Added, CatalogStore, Image, ImageAlias, ImageDigest, NamedTemplate, Pointed, Removal, Template,
-    TemplateName,
+    Added, CatalogStore, Image, ImageAlias, NamedTemplate, Pointed, Removal, Template, TemplateName,
 };
 use boxface_core::{EnvironmentName, ImageId, OwnerId, StoreError, Timestamp, async_trait};
 use sqlx::sqlite::SqliteRow;
@@ -15,7 +14,7 @@ impl CatalogStore for SqliteStore {
     async fn images(&self) -> Result<Vec<Image>, StoreError> {
         let mut tx = self.begin_tx().await?;
         let rows = sqlx::query(
-            "SELECT id, digest, created_at FROM images WHERE removed_at IS NULL \
+            "SELECT id, created_at FROM images WHERE removed_at IS NULL \
              ORDER BY created_at, id",
         )
         .fetch_all(&mut *tx)
@@ -29,15 +28,14 @@ impl CatalogStore for SqliteStore {
         Ok(images)
     }
 
-    async fn image(&self, id: ImageId) -> Result<Option<Image>, StoreError> {
+    async fn image(&self, id: &ImageId) -> Result<Option<Image>, StoreError> {
         let mut tx = self.begin_tx().await?;
-        let row = sqlx::query(
-            "SELECT id, digest, created_at FROM images WHERE id = ? AND removed_at IS NULL",
-        )
-        .bind(id.to_string())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(StoreError::backend)?;
+        let row =
+            sqlx::query("SELECT id, created_at FROM images WHERE id = ? AND removed_at IS NULL")
+                .bind(id.as_str())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(StoreError::backend)?;
         let found = match row {
             Some(row) => Some(image(&mut tx, &row).await?),
             None => None,
@@ -46,50 +44,49 @@ impl CatalogStore for SqliteStore {
         Ok(found)
     }
 
-    async fn add_image(
-        &self,
-        id: ImageId,
-        digest: &ImageDigest,
-        at: Timestamp,
-    ) -> Result<Added, StoreError> {
-        let mut tx = self.begin_tx().await?;
-        let existing = sqlx::query(
-            "SELECT id, digest, created_at FROM images WHERE digest = ? AND removed_at IS NULL",
-        )
-        .bind(digest.as_str())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(StoreError::backend)?;
-        let added = match existing {
-            Some(row) => Added::Existing(image(&mut tx, &row).await?),
-            None => {
-                // What is kept, to the microsecond.
-                let micros = at.as_microsecond();
-                sqlx::query("INSERT INTO images (id, digest, created_at) VALUES (?, ?, ?)")
-                    .bind(id.to_string())
-                    .bind(digest.as_str())
-                    .bind(micros)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(StoreError::backend)?;
-                Added::New(Image {
-                    id,
-                    digest: digest.clone(),
-                    created_at: Timestamp::from_microsecond(micros)
-                        .map_err(|_| corrupt("created_at", &micros.to_string()))?,
-                    aliases: Vec::new(),
-                })
-            }
-        };
-        tx.commit().await.map_err(StoreError::backend)?;
-        Ok(added)
-    }
-
-    async fn remove_image(&self, id: ImageId, at: Timestamp) -> Result<Removal, StoreError> {
+    async fn add_image(&self, id: &ImageId, at: Timestamp) -> Result<Added, StoreError> {
         let mut tx = self.begin_tx().await?;
         let removed: Option<Option<i64>> =
             sqlx::query_scalar("SELECT removed_at FROM images WHERE id = ?")
-                .bind(id.to_string())
+                .bind(id.as_str())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(StoreError::backend)?;
+        // What is kept, to the microsecond.
+        let micros = at.as_microsecond();
+        let query = match removed {
+            Some(None) => None,
+            Some(Some(_)) => {
+                Some("UPDATE images SET created_at = ?, removed_at = NULL WHERE id = ?")
+            }
+            None => Some("INSERT INTO images (created_at, id) VALUES (?, ?)"),
+        };
+        if let Some(query) = query {
+            sqlx::query(query)
+                .bind(micros)
+                .bind(id.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(StoreError::backend)?;
+        }
+        let row = sqlx::query("SELECT id, created_at FROM images WHERE id = ?")
+            .bind(id.as_str())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(StoreError::backend)?;
+        let image = image(&mut tx, &row).await?;
+        tx.commit().await.map_err(StoreError::backend)?;
+        Ok(match query {
+            Some(_) => Added::New(image),
+            None => Added::Existing(image),
+        })
+    }
+
+    async fn remove_image(&self, id: &ImageId, at: Timestamp) -> Result<Removal, StoreError> {
+        let mut tx = self.begin_tx().await?;
+        let removed: Option<Option<i64>> =
+            sqlx::query_scalar("SELECT removed_at FROM images WHERE id = ?")
+                .bind(id.as_str())
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(StoreError::backend)?;
@@ -102,7 +99,7 @@ impl CatalogStore for SqliteStore {
                     "SELECT name FROM environments WHERE image = ? \
                      AND observed_state <> 'deleted' ORDER BY name",
                 )
-                .bind(id.to_string())
+                .bind(id.as_str())
                 .fetch_all(&mut *tx)
                 .await
                 .map_err(StoreError::backend)?
@@ -115,7 +112,7 @@ impl CatalogStore for SqliteStore {
                 if aliases.is_empty() && environments.is_empty() {
                     sqlx::query("UPDATE images SET removed_at = ? WHERE id = ?")
                         .bind(at.as_microsecond())
-                        .bind(id.to_string())
+                        .bind(id.as_str())
                         .execute(&mut *tx)
                         .await
                         .map_err(StoreError::backend)?;
@@ -135,7 +132,7 @@ impl CatalogStore for SqliteStore {
     async fn point_alias(
         &self,
         alias: &ImageAlias,
-        image: ImageId,
+        image: &ImageId,
         at: Timestamp,
     ) -> Result<Pointed, StoreError> {
         let mut tx = self.begin_tx().await?;
@@ -147,7 +144,7 @@ impl CatalogStore for SqliteStore {
         )
         .bind(alias.as_str())
         .bind(at.as_microsecond())
-        .bind(image.to_string())
+        .bind(image.as_str())
         .execute(&mut *tx)
         .await
         .map_err(StoreError::backend)?
@@ -273,20 +270,20 @@ impl CatalogStore for SqliteStore {
 /// The image in `row`, with its aliases.
 async fn image(tx: &mut Transaction<'_, Sqlite>, row: &SqliteRow) -> Result<Image, StoreError> {
     let id: ImageId = parse(row, "id")?;
+    let aliases = aliases(tx, &id).await?;
     Ok(Image {
         id,
-        digest: parse(row, "digest")?,
         created_at: timestamp(row, "created_at")?,
-        aliases: aliases(tx, id).await?,
+        aliases,
     })
 }
 
 async fn aliases(
     tx: &mut Transaction<'_, Sqlite>,
-    image: ImageId,
+    image: &ImageId,
 ) -> Result<Vec<ImageAlias>, StoreError> {
     sqlx::query("SELECT name FROM image_aliases WHERE image = ? ORDER BY name")
-        .bind(image.to_string())
+        .bind(image.as_str())
         .fetch_all(&mut **tx)
         .await
         .map_err(StoreError::backend)?

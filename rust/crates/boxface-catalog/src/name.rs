@@ -63,7 +63,7 @@ macro_rules! text_value {
 text_value!(
     /// A name an image is known by, such as `main`, which can be pointed at another image without
     /// changing the environments made from it: a lowercase letter, then up to 62 lowercase
-    /// letters, digits and hyphens, and not a UUID, so that an [`ImageRef`] is never ambiguous.
+    /// letters, digits and hyphens. It has no `:`, so it is never taken for an [`ImageId`].
     ImageAlias
 );
 
@@ -71,11 +71,10 @@ impl TryFrom<String> for ImageAlias {
     type Error = InvalidValue;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !lowercase_name(&value) || value.parse::<ImageId>().is_ok() {
+        if !lowercase_name(&value) {
             return Err(InvalidValue::new(
                 "image alias",
-                "must be a lowercase letter, then up to 62 lowercase letters, digits and \
-                 hyphens, and not a UUID",
+                "must be a lowercase letter, then up to 62 lowercase letters, digits and hyphens",
             ));
         }
         Ok(Self(value))
@@ -103,29 +102,6 @@ impl TryFrom<String> for ImportSource {
                 "import source",
                 "must be a lowercase letter or digit, then up to 63 lowercase letters, digits, \
                  dots, underscores and hyphens",
-            ));
-        }
-        Ok(Self(value))
-    }
-}
-
-text_value!(
-    /// What an image holds, as `sha256:` and 64 lowercase hex digits: the hash of each of its
-    /// files' names and contents, in order. Two imports with one digest are one image.
-    ImageDigest
-);
-
-impl TryFrom<String> for ImageDigest {
-    type Error = InvalidValue;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        let hex = value.strip_prefix("sha256:");
-        if !hex.is_some_and(|hex| {
-            hex.len() == 64 && hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
-        }) {
-            return Err(InvalidValue::new(
-                "image digest",
-                "must be sha256: and 64 lowercase hex digits",
             ));
         }
         Ok(Self(value))
@@ -162,7 +138,7 @@ impl TryFrom<String> for TemplateName {
 }
 
 /// An image, named by its id or by an alias, which is looked up when an environment is
-/// created. As text, a UUID is an id and anything else an alias.
+/// created. As text, `sha256:` and a digest is an id, and anything else an alias.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum ImageRef {
@@ -214,27 +190,31 @@ mod tests {
 
     use super::*;
 
+    fn id() -> ImageId {
+        ImageId::try_from(format!("sha256:{}", "ab".repeat(32))).unwrap()
+    }
+
     #[test]
-    fn an_alias_is_a_lowercase_name_and_never_a_uuid() {
+    fn an_alias_is_a_lowercase_name() {
         assert!(ImageAlias::try_from("main").is_ok());
         assert!(ImageAlias::try_from("ubuntu-24").is_ok());
         assert!(ImageAlias::try_from("Main").is_err());
         assert!(ImageAlias::try_from("1main").is_err());
-        assert!(ImageAlias::try_from(ImageId::new().to_string()).is_err());
+        assert!(ImageAlias::try_from(id().to_string()).is_err());
     }
 
     #[test]
-    fn an_image_ref_reads_a_uuid_as_an_id_and_a_name_as_an_alias() {
-        let id = ImageId::new();
+    fn an_image_ref_reads_a_digest_as_an_id_and_a_name_as_an_alias() {
         assert_eq!(
-            id.to_string().parse::<ImageRef>().unwrap(),
-            ImageRef::Id(id)
+            id().to_string().parse::<ImageRef>().unwrap(),
+            ImageRef::Id(id())
         );
         assert_eq!(
             "main".parse::<ImageRef>().unwrap(),
             ImageRef::Alias(ImageAlias::try_from("main").unwrap())
         );
         assert!("not an image".parse::<ImageRef>().is_err());
+        assert!("sha256:short".parse::<ImageRef>().is_err());
     }
 
     #[test]
@@ -243,13 +223,5 @@ mod tests {
         assert!(ImportSource::try_from("..").is_err());
         assert!(ImportSource::try_from(".hidden").is_err());
         assert!(ImportSource::try_from("a/b").is_err());
-    }
-
-    #[test]
-    fn a_digest_is_sha256_and_64_hex_digits() {
-        let hex = "0".repeat(64);
-        assert!(ImageDigest::try_from(format!("sha256:{hex}")).is_ok());
-        assert!(ImageDigest::try_from(hex.clone()).is_err());
-        assert!(ImageDigest::try_from(format!("sha256:{}", "A".repeat(64))).is_err());
     }
 }

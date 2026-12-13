@@ -9,7 +9,7 @@ use boxface_api::wire::{CreateEnvironment, ErrorCode, OperationEvent, StepDone};
 use boxface_api::{Authority, Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
 use boxface_api_client::{ApiClient, ClientError, Endpoint, Imported};
 use boxface_catalog::{
-    Added, Admin, Catalog, ImageAlias, ImageDigest, ImageRef, ImportSource, Template, TemplateName,
+    Added, Admin, Catalog, ImageAlias, ImageRef, ImportSource, Template, TemplateName,
 };
 use boxface_core::{
     Boxface, DesiredState, DiskDisposal, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId,
@@ -18,7 +18,7 @@ use boxface_core::{
 };
 use boxface_identity::Local;
 use boxface_store::SqliteStore;
-use boxface_testing::FakeWorker;
+use boxface_testing::{FakeWorker, image_id};
 use tokio::sync::oneshot;
 
 /// A server on a Unix socket, stopped when dropped.
@@ -46,12 +46,12 @@ async fn app(limits: Limits) -> (axum::Router, FakeWorker) {
     // One image, which `main` points to.
     let admin = Admin::new(Principal { owner: me() });
     let source = ImportSource::try_from("base").unwrap();
-    worker.stage(source.clone(), digest(1));
+    worker.stage(source.clone(), image_id(1));
     let Added::New(image) = catalog.import(&admin, &source).await.unwrap() else {
         panic!("expected a new image");
     };
     catalog
-        .point_alias(&admin, &main_alias(), image.id)
+        .point_alias(&admin, &main_alias(), &image.id)
         .await
         .unwrap();
     let boxface = Boxface::builder(store, worker.clone(), NoSharing)
@@ -100,10 +100,6 @@ async fn local() -> Served {
 
 fn me() -> OwnerId {
     OwnerId::try_from("me").unwrap()
-}
-
-fn digest(n: u8) -> ImageDigest {
-    ImageDigest::try_from(format!("sha256:{}", format!("{n:02x}").repeat(32))).unwrap()
 }
 
 fn main_alias() -> ImageAlias {
@@ -454,7 +450,7 @@ async fn routes_served_without_a_listener_identity_are_unauthorized() {
 async fn a_create_takes_what_it_leaves_out_from_its_template_then_the_default() {
     let served = local().await;
     let client = &served.client;
-    let main = client.images().await.unwrap()[0].id;
+    let main = client.images().await.unwrap()[0].id.clone();
     let default = TemplateName::default_template();
     client
         .save_template(
@@ -534,33 +530,37 @@ async fn the_admin_imports_aliases_and_removes_images() {
     let images = client.images().await.unwrap();
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].aliases, [main_alias()]);
-    let main = images[0].id;
+    let main = images[0].id.clone();
 
     let source = ImportSource::try_from("next").unwrap();
-    served.worker.stage(source.clone(), digest(2));
-    assert_eq!(client.staged_images().await.unwrap().len(), 1);
+    served.worker.stage(source.clone(), image_id(2));
+    // `base`, imported already and left staged, and `next`.
+    assert_eq!(client.staged_images().await.unwrap().len(), 2);
     let Imported::New(next) = client.import_image(&source).await.unwrap() else {
         panic!("expected a new image");
     };
     // The same files again are the same image.
     let copy = ImportSource::try_from("copy").unwrap();
-    served.worker.stage(copy.clone(), digest(2));
+    served.worker.stage(copy.clone(), image_id(2));
     assert_eq!(
         client.import_image(&copy).await.unwrap(),
         Imported::Existing(next.clone())
     );
 
-    assert_eq!(code(client.remove_image(main).await), ErrorCode::ImageInUse);
-    client.point_alias(&main_alias(), next.id).await.unwrap();
-    client.remove_image(main).await.unwrap();
-    // Again, it is done already: a retry after the worker failed removes its files.
-    client.remove_image(main).await.unwrap();
     assert_eq!(
-        code(client.remove_image(ImageId::new()).await),
+        code(client.remove_image(&main).await),
+        ErrorCode::ImageInUse
+    );
+    client.point_alias(&main_alias(), &next.id).await.unwrap();
+    client.remove_image(&main).await.unwrap();
+    // Again, it is done already: a retry after the worker failed removes its files.
+    client.remove_image(&main).await.unwrap();
+    assert_eq!(
+        code(client.remove_image(&image_id(99)).await),
         ErrorCode::NotFound
     );
     assert_eq!(
-        code(client.point_alias(&main_alias(), main).await),
+        code(client.point_alias(&main_alias(), &main).await),
         ErrorCode::InvalidRequest
     );
     client.remove_alias(&main_alias()).await.unwrap();
@@ -608,7 +608,7 @@ async fn an_owner_sees_the_images_and_keeps_templates_but_changes_no_image() {
     );
     assert_eq!(code(client.staged_images().await), ErrorCode::Forbidden);
     assert_eq!(
-        code(client.point_alias(&main_alias(), ImageId::new()).await),
+        code(client.point_alias(&main_alias(), &image_id(99)).await),
         ErrorCode::Forbidden
     );
     let default = TemplateName::default_template();

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use boxface_catalog::{ImageDigest, ImageWorker, ImportSource, StagedImage};
+use boxface_catalog::{ImageWorker, ImportSource, StagedImage};
 use boxface_core::{Environment, EnvironmentId, ImageId, Step, Worker, WorkerError, async_trait};
 use tokio::sync::Semaphore;
 
@@ -11,8 +11,8 @@ use tokio::sync::Semaphore;
 /// adds one and `stop_vm` removes it. It can fail a step, be unavailable for a number of calls,
 /// hold a step until it is released, and lose a VM.
 ///
-/// As an `ImageWorker`, it keeps the images a test stages, each with the digest the test gives
-/// it, and moves them in as they are imported.
+/// As an `ImageWorker`, it keeps the images a test stages, each with the id the test gives it,
+/// as if its files hashed to it, and copies them in as they are imported.
 #[derive(Clone, Debug, Default)]
 pub struct FakeWorker {
     state: Arc<Mutex<State>>,
@@ -25,8 +25,8 @@ struct State {
     failing: HashMap<Step, String>,
     unavailable: u32,
     held: HashMap<Step, Arc<Semaphore>>,
-    staged: BTreeMap<ImportSource, ImageDigest>,
-    images: BTreeMap<ImageId, ImageDigest>,
+    staged: BTreeMap<ImportSource, ImageId>,
+    images: BTreeSet<ImageId>,
 }
 
 impl FakeWorker {
@@ -35,13 +35,13 @@ impl FakeWorker {
         Self::default()
     }
 
-    /// Stages an image at `source` whose files hash to `digest`.
-    pub fn stage(&self, source: ImportSource, digest: ImageDigest) {
-        self.state().staged.insert(source, digest);
+    /// Stages an image at `source` whose files hash to `image`.
+    pub fn stage(&self, source: ImportSource, image: ImageId) {
+        self.state().staged.insert(source, image);
     }
 
-    /// The images moved in, by id.
-    pub fn images(&self) -> BTreeMap<ImageId, ImageDigest> {
+    /// The images copied in.
+    pub fn images(&self) -> BTreeSet<ImageId> {
         self.state().images.clone()
     }
 
@@ -151,27 +151,19 @@ impl ImageWorker for FakeWorker {
             .collect())
     }
 
-    async fn import_image(
-        &self,
-        source: &ImportSource,
-        image: ImageId,
-    ) -> Result<ImageDigest, WorkerError> {
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, WorkerError> {
         let mut state = self.state();
-        match state.staged.remove(source) {
-            Some(digest) => {
-                state.images.insert(image, digest.clone());
-                Ok(digest)
-            }
-            None => state
-                .images
-                .get(&image)
-                .cloned()
-                .ok_or_else(|| WorkerError::Failed(format!("nothing is staged at {source}"))),
-        }
+        let image = state
+            .staged
+            .get(source)
+            .cloned()
+            .ok_or_else(|| WorkerError::Failed(format!("nothing is staged at {source}")))?;
+        state.images.insert(image.clone());
+        Ok(image)
     }
 
-    async fn remove_image(&self, image: ImageId) -> Result<(), WorkerError> {
-        self.state().images.remove(&image);
+    async fn remove_image(&self, image: &ImageId) -> Result<(), WorkerError> {
+        self.state().images.remove(image);
         Ok(())
     }
 }

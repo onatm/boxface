@@ -2,14 +2,13 @@
 -- Times are microseconds since the Unix epoch.
 
 CREATE TABLE images (
+    -- Its digest.
     id TEXT PRIMARY KEY,
-    digest TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    -- Kept after removal, as environments made from the image record its id.
+    -- Kept after removal, as environments made from the image record its id; cleared if the
+    -- same files are imported again.
     removed_at INTEGER
 ) STRICT;
-
-CREATE UNIQUE INDEX images_digest ON images (digest) WHERE removed_at IS NULL;
 
 CREATE TABLE image_aliases (
     name TEXT PRIMARY KEY,

@@ -197,16 +197,22 @@ impl ApiClient {
     }
 
     /// Removes an image no alias points to and no environment uses. For the host's admin.
-    pub async fn remove_image(&self, id: ImageId) -> Result<(), ClientError> {
+    pub async fn remove_image(&self, id: &ImageId) -> Result<(), ClientError> {
         send(self.request(Method::DELETE, &format!("/v1/images/{id}"))?).await?;
         Ok(())
     }
 
     /// Points `alias` to an image, made or moved. For the host's admin.
-    pub async fn point_alias(&self, alias: &ImageAlias, image: ImageId) -> Result<(), ClientError> {
+    pub async fn point_alias(
+        &self,
+        alias: &ImageAlias,
+        image: &ImageId,
+    ) -> Result<(), ClientError> {
         let request = self
             .request(Method::PUT, &format!("/v1/image-aliases/{alias}"))?
-            .json(&PointAlias { image });
+            .json(&PointAlias {
+                image: image.clone(),
+            });
         send(request).await?;
         Ok(())
     }

@@ -3,12 +3,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests may fail by panicking.
 
 use boxface_catalog::{
-    Added, Admin, Catalog, CatalogError, Choice, Field, ImageAlias, ImageDigest, ImageRef,
-    ImportSource, NamedTemplate, Template, TemplateName,
+    Added, Admin, Catalog, CatalogError, Choice, Field, ImageAlias, ImageRef, ImportSource,
+    NamedTemplate, Template, TemplateName,
 };
 use boxface_core::{DiskGib, ImageId, MemoryMib, OwnerId, Principal, Vcpus};
 use boxface_store::SqliteStore;
-use boxface_testing::FakeWorker;
+use boxface_testing::{FakeWorker, image_id};
 
 struct Host {
     catalog: Catalog,
@@ -30,23 +30,19 @@ async fn host() -> Host {
     }
 }
 
-fn digest(n: u8) -> ImageDigest {
-    ImageDigest::try_from(format!("sha256:{}", format!("{n:02x}").repeat(32))).unwrap()
-}
-
 fn main_alias() -> ImageAlias {
     ImageAlias::try_from("main").unwrap()
 }
 
 impl Host {
-    async fn import(&self, source: &str, digest: ImageDigest) -> Added {
+    async fn import(&self, source: &str, image: ImageId) -> Added {
         let source = ImportSource::try_from(source).unwrap();
-        self.worker.stage(source.clone(), digest);
+        self.worker.stage(source.clone(), image);
         self.catalog.import(&self.admin, &source).await.unwrap()
     }
 
     async fn image(&self, n: u8) -> ImageId {
-        match self.import(&format!("image-{n}"), digest(n)).await {
+        match self.import(&format!("image-{n}"), image_id(n)).await {
             Added::New(image) => image.id,
             other => panic!("expected a new image, got {other:?}"),
         }
@@ -87,7 +83,7 @@ async fn each_field_comes_from_the_request_then_the_template_then_the_default() 
     let host = host().await;
     let image = host.image(1).await;
     host.catalog
-        .point_alias(&host.admin, &main_alias(), image)
+        .point_alias(&host.admin, &main_alias(), &image)
         .await
         .unwrap();
     host.save(
@@ -175,7 +171,7 @@ async fn an_alias_is_looked_up_at_each_create() {
     ));
     for image in [old, new] {
         host.catalog
-            .point_alias(&host.admin, &main_alias(), image)
+            .point_alias(&host.admin, &main_alias(), &image)
             .await
             .unwrap();
         let params = host
@@ -191,9 +187,12 @@ async fn an_alias_is_looked_up_at_each_create() {
 async fn a_removed_image_cant_be_chosen_by_id() {
     let host = host().await;
     let image = host.image(1).await;
-    host.catalog.remove_image(&host.admin, image).await.unwrap();
+    host.catalog
+        .remove_image(&host.admin, &image)
+        .await
+        .unwrap();
     let given = Template {
-        image: Some(ImageRef::Id(image)),
+        image: Some(ImageRef::Id(image.clone())),
         ..sized(2, 2048, 20)
     };
     let error = host
@@ -201,23 +200,24 @@ async fn a_removed_image_cant_be_chosen_by_id() {
         .resolve(&host.alice, choice(None, given))
         .await
         .unwrap_err();
-    assert!(matches!(error, CatalogError::NoSuchImage(ImageRef::Id(id)) if id == image));
+    assert!(matches!(error, CatalogError::NoSuchImage(ImageRef::Id(ref id)) if *id == image));
     assert!(host.worker.images().is_empty());
 }
 
 #[tokio::test]
-async fn importing_a_digest_the_host_has_keeps_one_copy() {
+async fn importing_files_the_host_has_is_the_same_image() {
     let host = host().await;
     let first = host.image(1).await;
-    let Added::Existing(existing) = host.import("again", digest(1)).await else {
+    let Added::Existing(existing) = host.import("again", image_id(1)).await else {
         panic!("expected the existing image");
     };
     assert_eq!(existing.id, first);
     assert_eq!(
-        host.worker.images().into_keys().collect::<Vec<_>>(),
+        host.worker.images().into_iter().collect::<Vec<_>>(),
         vec![first]
     );
-    assert!(host.catalog.staged(&host.admin).await.unwrap().is_empty());
+    // What was staged is left, as `docker load` leaves its file.
+    assert_eq!(host.catalog.staged(&host.admin).await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -225,12 +225,12 @@ async fn an_image_an_alias_points_to_is_kept_and_named() {
     let host = host().await;
     let image = host.image(1).await;
     host.catalog
-        .point_alias(&host.admin, &main_alias(), image)
+        .point_alias(&host.admin, &main_alias(), &image)
         .await
         .unwrap();
     let error = host
         .catalog
-        .remove_image(&host.admin, image)
+        .remove_image(&host.admin, &image)
         .await
         .unwrap_err();
     assert_eq!(

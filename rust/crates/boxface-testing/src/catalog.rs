@@ -3,16 +3,16 @@
 use std::future::Future;
 
 use boxface_catalog::{
-    Added, CatalogStore, ImageAlias, ImageDigest, ImageRef, NamedTemplate, Pointed, Removal,
-    Template, TemplateName,
+    Added, CatalogStore, ImageAlias, ImageRef, NamedTemplate, Pointed, Removal, Template,
+    TemplateName,
 };
 use boxface_core::{
     CreateParams, DiskDisposal, EnvironmentId, EnvironmentName, ImageId, LifecycleStore,
     OperationKind, Vcpus,
 };
 
-use crate::Report;
 use crate::store::{Outcome, ensure, eq, failed, new, now, owner, resources, run, submission};
+use crate::{Report, image_id};
 
 /// Runs every check against a catalog store, each on a fresh one from `fresh`. The store is a
 /// `LifecycleStore` too, since an image an environment uses is kept.
@@ -42,8 +42,8 @@ macro_rules! checks {
 
 checks!(
     an_added_image_is_as_it_is_kept,
-    an_image_is_added_once_per_digest,
-    a_removed_image_is_gone_and_its_digest_can_be_added_again,
+    an_image_is_added_once,
+    a_removed_image_is_gone_until_it_is_added_again,
     an_alias_points_to_one_image_and_moves,
     an_alias_needs_an_image_that_is_there,
     an_image_an_alias_points_to_is_kept,
@@ -69,11 +69,6 @@ impl CatalogChecks {
     }
 }
 
-fn digest(n: u8) -> ImageDigest {
-    ImageDigest::try_from(format!("sha256:{}", format!("{n:02x}").repeat(32)))
-        .unwrap_or_else(|_| unreachable!("a valid digest"))
-}
-
 fn alias(name: &str) -> ImageAlias {
     ImageAlias::try_from(name).unwrap_or_else(|_| unreachable!("a valid alias"))
 }
@@ -82,12 +77,8 @@ fn template_name(name: &str) -> TemplateName {
     TemplateName::try_from(name).unwrap_or_else(|_| unreachable!("a valid name"))
 }
 
-async fn added(store: &impl CatalogStore, digest: &ImageDigest) -> Result<ImageId, String> {
-    match store
-        .add_image(ImageId::new(), digest, now())
-        .await
-        .map_err(failed)?
-    {
+async fn added(store: &impl CatalogStore, n: u8) -> Result<ImageId, String> {
+    match store.add_image(&image_id(n), now()).await.map_err(failed)? {
         Added::New(image) => Ok(image.id),
         other => Err(format!("expected a new image, got {other:?}")),
     }
@@ -97,36 +88,27 @@ async fn an_added_image_is_as_it_is_kept(store: impl CatalogStore + LifecycleSto
     // A time finer than a microsecond, which a store may not keep.
     let at = boxface_core::Timestamp::from_nanosecond(1_765_000_000_123_456_789)
         .unwrap_or_else(|_| unreachable!("a valid time"));
-    let added = store
-        .add_image(ImageId::new(), &digest(1), at)
-        .await
-        .map_err(failed)?;
+    let added = store.add_image(&image_id(1), at).await.map_err(failed)?;
     let Added::New(image) = added else {
         return Err(format!("expected a new image, got {added:?}"));
     };
     eq(
         "the image read back",
-        store.image(image.id).await.map_err(failed)?,
+        store.image(&image.id).await.map_err(failed)?,
         Some(image.clone()),
     )?;
-    let again = store
-        .add_image(ImageId::new(), &digest(1), now())
-        .await
-        .map_err(failed)?;
+    let again = store.add_image(&image_id(1), now()).await.map_err(failed)?;
     eq("the image added again", again, Added::Existing(image))
 }
 
-async fn an_image_is_added_once_per_digest(store: impl CatalogStore + LifecycleStore) -> Outcome {
-    let first = added(&store, &digest(1)).await?;
-    let again = store
-        .add_image(ImageId::new(), &digest(1), now())
-        .await
-        .map_err(failed)?;
+async fn an_image_is_added_once(store: impl CatalogStore + LifecycleStore) -> Outcome {
+    let first = added(&store, 1).await?;
+    let again = store.add_image(&image_id(1), now()).await.map_err(failed)?;
     let Added::Existing(existing) = again else {
         return Err(format!("expected the existing image, got {again:?}"));
     };
-    eq("the existing image", existing.id, first)?;
-    let other = added(&store, &digest(2)).await?;
+    eq("the existing image", existing.id, first.clone())?;
+    let other = added(&store, 2).await?;
     let images: Vec<ImageId> = store
         .images()
         .await
@@ -137,43 +119,39 @@ async fn an_image_is_added_once_per_digest(store: impl CatalogStore + LifecycleS
     eq("the images, oldest first", images, vec![first, other])
 }
 
-async fn a_removed_image_is_gone_and_its_digest_can_be_added_again(
+async fn a_removed_image_is_gone_until_it_is_added_again(
     store: impl CatalogStore + LifecycleStore,
 ) -> Outcome {
-    let first = added(&store, &digest(1)).await?;
+    let first = added(&store, 1).await?;
     eq(
         "removing it",
-        store.remove_image(first, now()).await.map_err(failed)?,
+        store.remove_image(&first, now()).await.map_err(failed)?,
         Removal::Removed,
     )?;
     eq(
         "removing it again",
-        store.remove_image(first, now()).await.map_err(failed)?,
+        store.remove_image(&first, now()).await.map_err(failed)?,
         Removal::Removed,
     )?;
-    ensure(store.image(first).await.map_err(failed)?.is_none(), || {
+    ensure(store.image(&first).await.map_err(failed)?.is_none(), || {
         "the removed image is still found".into()
     })?;
     eq("the images", store.images().await.map_err(failed)?, vec![])?;
-    let second = added(&store, &digest(1)).await?;
-    ensure(second != first, || {
-        "the digest came back with the old id".into()
-    })
+    // The same files again: the same image, back.
+    let back = added(&store, 1).await?;
+    eq("the image added again", back, first)
 }
 
 async fn an_alias_points_to_one_image_and_moves(
     store: impl CatalogStore + LifecycleStore,
 ) -> Outcome {
-    let (old, new) = (
-        added(&store, &digest(1)).await?,
-        added(&store, &digest(2)).await?,
-    );
+    let (old, new) = (added(&store, 1).await?, added(&store, 2).await?);
     let main = alias("main");
-    for image in [old, new] {
+    for image in [old.clone(), new.clone()] {
         eq(
             "pointing main",
             store
-                .point_alias(&main, image, now())
+                .point_alias(&main, &image, now())
                 .await
                 .map_err(failed)?,
             Pointed::Pointed,
@@ -184,13 +162,13 @@ async fn an_alias_points_to_one_image_and_moves(
             Some(image),
         )?;
     }
-    let found = store.image(new).await.map_err(failed)?;
+    let found = store.image(&new).await.map_err(failed)?;
     eq(
         "the new image's aliases",
         found.map(|image| image.aliases),
         Some(vec![main.clone()]),
     )?;
-    let found = store.image(old).await.map_err(failed)?;
+    let found = store.image(&old).await.map_err(failed)?;
     eq(
         "the old image's aliases",
         found.map(|image| image.aliases),
@@ -215,17 +193,17 @@ async fn an_alias_needs_an_image_that_is_there(
     eq(
         "pointing main to no image",
         store
-            .point_alias(&main, ImageId::new(), now())
+            .point_alias(&main, &image_id(99), now())
             .await
             .map_err(failed)?,
         Pointed::NoSuchImage,
     )?;
-    let removed = added(&store, &digest(1)).await?;
-    store.remove_image(removed, now()).await.map_err(failed)?;
+    let removed = added(&store, 1).await?;
+    store.remove_image(&removed, now()).await.map_err(failed)?;
     eq(
         "pointing main to a removed image",
         store
-            .point_alias(&main, removed, now())
+            .point_alias(&main, &removed, now())
             .await
             .map_err(failed)?,
         Pointed::NoSuchImage,
@@ -234,20 +212,20 @@ async fn an_alias_needs_an_image_that_is_there(
 }
 
 async fn an_image_an_alias_points_to_is_kept(store: impl CatalogStore + LifecycleStore) -> Outcome {
-    let image = added(&store, &digest(1)).await?;
+    let image = added(&store, 1).await?;
     store
-        .point_alias(&alias("main"), image, now())
+        .point_alias(&alias("main"), &image, now())
         .await
         .map_err(failed)?;
     eq(
         "removing it",
-        store.remove_image(image, now()).await.map_err(failed)?,
+        store.remove_image(&image, now()).await.map_err(failed)?,
         Removal::InUse {
             aliases: vec![alias("main")],
             environments: vec![],
         },
     )?;
-    ensure(store.image(image).await.map_err(failed)?.is_some(), || {
+    ensure(store.image(&image).await.map_err(failed)?.is_some(), || {
         "the image was removed".into()
     })
 }
@@ -256,7 +234,7 @@ async fn an_image_an_environment_uses_is_kept_until_it_is_deleted(
     store: impl CatalogStore + LifecycleStore,
 ) -> Outcome {
     let alice = owner("alice");
-    let image = added(&store, &digest(1)).await?;
+    let image = added(&store, 1).await?;
     let name = EnvironmentName::try_from("work").unwrap_or_else(|_| unreachable!("a valid name"));
     let created = new(
         &store,
@@ -265,7 +243,7 @@ async fn an_image_an_environment_uses_is_kept_until_it_is_deleted(
             EnvironmentId::new(),
             OperationKind::Create(CreateParams {
                 name: name.clone(),
-                image,
+                image: image.clone(),
                 profile: None,
                 resources: resources(2, 2048, 20),
             }),
@@ -275,7 +253,7 @@ async fn an_image_an_environment_uses_is_kept_until_it_is_deleted(
     run(&store, &created, Ok(())).await?;
     eq(
         "removing it",
-        store.remove_image(image, now()).await.map_err(failed)?,
+        store.remove_image(&image, now()).await.map_err(failed)?,
         Removal::InUse {
             aliases: vec![],
             environments: vec![name],
@@ -295,7 +273,7 @@ async fn an_image_an_environment_uses_is_kept_until_it_is_deleted(
     run(&store, &delete, Ok(())).await?;
     eq(
         "removing it once the environment is deleted",
-        store.remove_image(image, now()).await.map_err(failed)?,
+        store.remove_image(&image, now()).await.map_err(failed)?,
         Removal::Removed,
     )
 }
@@ -306,7 +284,7 @@ async fn removing_an_image_never_added_finds_nothing(
     eq(
         "removing it",
         store
-            .remove_image(ImageId::new(), now())
+            .remove_image(&image_id(99), now())
             .await
             .map_err(failed)?,
         Removal::NotFound,
@@ -343,7 +321,7 @@ async fn templates_are_saved_replaced_and_removed(
         Some(small.clone()),
     )?;
     let bigger = Template {
-        image: Some(ImageRef::Id(ImageId::new())),
+        image: Some(ImageRef::Id(image_id(99))),
         vcpus: None,
         ..resources_template()
     };

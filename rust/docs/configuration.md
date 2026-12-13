@@ -136,8 +136,8 @@ log_lines = 200
 | `socket.path`, `socket.group` | the worker's socket, and the group that owns it; only that group's members and root can open it |
 | `socket.users` | the users who may call, by name; each connection's credentials are checked, and nobody else is served, root included |
 | `paths.state` | the worker's state: each environment's directory (network slot, Firecracker's config and sockets) and the data disks |
-| `paths.images`, `paths.firecracker` | images to boot, each a directory named by its id with `vmlinux` and `rootfs.ext4`; and the Firecracker binary |
-| `paths.imports` | where an admin stages an image to import: a directory per image, with `vmlinux` and `rootfs.ext4`. The worker copies an import into `paths.images` and removes the staged directory |
+| `paths.images`, `paths.firecracker` | images to boot, each a directory named by its digest's 64 hex digits, with `vmlinux` and `rootfs.ext4`; and the Firecracker binary |
+| `paths.imports` | where an admin stages an image to import: a directory per image, with `vmlinux` and `rootfs.ext4`. The worker copies an import into `paths.images` and leaves the staged directory, for whoever staged it to remove |
 | `imports.min_free_gib` | the free space an import must leave on the images directory's filesystem |
 | `vms.user` | the unprivileged user each VM runs as |
 | `vms.memory_overhead_mib` | memory each VM's unit may use beyond the guest's own |

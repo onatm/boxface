@@ -4,10 +4,10 @@ use std::future::Future;
 
 use boxface_core::{
     AuditAction, Cleanup, CreateParams, DesiredState, DiskDisposal, DiskGib, EnvironmentId,
-    EnvironmentName, Failure, IdempotencyKey, ImageId, LifecycleStore, Limits, MemoryMib,
-    ObservedState, Operation, OperationError, OperationKind, OperationState, OwnerId, Refusal,
-    RequestHash, Resource, Resources, Retention, Step, StopCause, StoreError, Submission,
-    SubmitError, Submitted, Timestamp, Vcpus,
+    EnvironmentName, Failure, IdempotencyKey, LifecycleStore, Limits, MemoryMib, ObservedState,
+    Operation, OperationError, OperationKind, OperationState, OwnerId, Refusal, RequestHash,
+    Resource, Resources, Retention, Step, StopCause, StoreError, Submission, SubmitError,
+    Submitted, Timestamp, Vcpus,
 };
 
 /// Runs every check against a store, each on a fresh one from `fresh`.
@@ -160,7 +160,7 @@ fn create(owner: &OwnerId, name: &str) -> Submission {
         EnvironmentId::new(),
         OperationKind::Create(CreateParams {
             name,
-            image: ImageId::new(),
+            image: crate::image_id(0),
             profile: None,
             resources: resources(2, 2048, 20),
         }),

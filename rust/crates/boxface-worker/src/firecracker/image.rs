@@ -1,18 +1,22 @@
 //! Images: imported from the imports directory into the images directory, and removed.
 //!
+//! An image's directory is named by its digest, which is its id, so an import that finds its
+//! directory there is done already.
+//!
 //! The worker runs as root and an admin stages images as another user, so an import never
 //! trusts the staged files' paths or owners. Each file is opened without following a link,
 //! must be a regular file with one link, and is hashed as it is copied into a directory root
 //! makes; that directory is renamed into place once complete. Whoever staged the files can't
-//! change the image afterwards, and a link can't point the worker at another file.
+//! change the image afterwards, and a link can't point the worker at another file. The staged
+//! directory is left as it was, for whoever staged it to remove.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use boxface_catalog::{ImageDigest, ImportSource, StagedImage};
+use boxface_catalog::{ImportSource, StagedImage};
 use boxface_core::ImageId;
 use nix::fcntl::{OFlag, openat};
 use nix::sys::stat::Mode;
@@ -33,19 +37,18 @@ impl Firecracker {
     pub(super) async fn import_image(
         &self,
         source: &ImportSource,
-        image: ImageId,
-    ) -> Result<ImageDigest, BackendError> {
+    ) -> Result<ImageId, BackendError> {
         let (imports, images, min_free_gib) = (
             self.config.imports.clone(),
             self.config.images.clone(),
             self.config.import_min_free_gib,
         );
         let source = source.clone();
-        blocking(move || import(&imports.join(source.as_str()), &images, image, min_free_gib)).await
+        blocking(move || import(&imports.join(source.as_str()), &images, min_free_gib)).await
     }
 
-    pub(super) async fn remove_image(&self, image: ImageId) -> Result<(), BackendError> {
-        let dir = self.config.images.join(image.to_string());
+    pub(super) async fn remove_image(&self, image: &ImageId) -> Result<(), BackendError> {
+        let dir = self.config.images.join(image.hex());
         blocking(move || match fs::remove_dir_all(&dir) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(&dir, e)),
             _ => Ok(()),
@@ -116,22 +119,14 @@ fn open_staged(source: &Path) -> Result<Vec<(File, u64)>, BackendError> {
         .collect()
 }
 
-fn import(
-    source: &Path,
-    images: &Path,
-    image: ImageId,
-    min_free_gib: u64,
-) -> Result<ImageDigest, BackendError> {
-    let dest = images.join(image.to_string());
-    if dest.exists() && !source.exists() {
-        // Imported already: a call sent again.
-        return digest_of(&dest);
-    }
+fn import(source: &Path, images: &Path, min_free_gib: u64) -> Result<ImageId, BackendError> {
     let files = open_staged(source)?;
     let bytes: u64 = files.iter().map(|(_, size)| size).sum();
     require_free(images, bytes, min_free_gib)?;
 
-    let partial = images.join(format!(".{image}.partial"));
+    // Hashed as it is copied, so the copy is the files that were hashed. A partial directory
+    // left by a crash is replaced.
+    let partial = images.join(format!(".import-{}", std::process::id()));
     if partial.exists() {
         fs::remove_dir_all(&partial).map_err(|e| failed(&partial, e))?;
     }
@@ -151,21 +146,15 @@ fn import(
         copy_hashing(&mut file, &mut copy, &mut hasher).map_err(|e| failed(&path, e))?;
         copy.sync_all().map_err(|e| failed(&path, e))?;
     }
-    fs::rename(&partial, &dest).map_err(|e| failed(&dest, e))?;
-    fs::remove_dir_all(source).map_err(|e| failed(source, e))?;
-    hex_digest(hasher)
-}
-
-/// The digest of an image already in the images directory.
-fn digest_of(dir: &Path) -> Result<ImageDigest, BackendError> {
-    let mut hasher = Sha256::new();
-    for name in FILES {
-        let path: PathBuf = dir.join(name);
-        let mut file = File::open(&path).map_err(|e| failed(&path, e))?;
-        hasher.update(format!("{name}\n").as_bytes());
-        copy_hashing(&mut file, &mut io::sink(), &mut hasher).map_err(|e| failed(&path, e))?;
+    let id = image_id(hasher)?;
+    let dest = images.join(id.hex());
+    if dest.exists() {
+        // The host has these files: the copy isn't needed.
+        fs::remove_dir_all(&partial).map_err(|e| failed(&partial, e))?;
+    } else {
+        fs::rename(&partial, &dest).map_err(|e| failed(&dest, e))?;
     }
-    hex_digest(hasher)
+    Ok(id)
 }
 
 fn copy_hashing(from: &mut impl Read, to: &mut impl Write, hasher: &mut Sha256) -> io::Result<()> {
@@ -181,13 +170,13 @@ fn copy_hashing(from: &mut impl Read, to: &mut impl Write, hasher: &mut Sha256) 
     }
 }
 
-fn hex_digest(hasher: Sha256) -> Result<ImageDigest, BackendError> {
+fn image_id(hasher: Sha256) -> Result<ImageId, BackendError> {
     let hex: String = hasher
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    ImageDigest::try_from(format!("sha256:{hex}")).map_err(|e| BackendError::new(e.to_string()))
+    ImageId::try_from(format!("sha256:{hex}")).map_err(|e| BackendError::new(e.to_string()))
 }
 
 /// Fails unless copying `bytes` into `images` would leave `min_free_gib` free there.
@@ -212,7 +201,7 @@ mod tests {
 
     use super::*;
 
-    fn stage(imports: &Path, name: &str) -> PathBuf {
+    fn stage(imports: &Path, name: &str) -> std::path::PathBuf {
         let source = imports.join(name);
         fs::create_dir(&source).unwrap();
         fs::write(source.join("vmlinux"), b"kernel").unwrap();
@@ -221,25 +210,27 @@ mod tests {
     }
 
     #[test]
-    fn an_import_copies_hashes_and_takes_the_staged_files_away() {
+    fn an_import_copies_the_files_under_their_digest_and_leaves_them_staged() {
         let (imports, images) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let source = stage(imports.path(), "base");
-        let image = ImageId::new();
-        let digest = import(&source, images.path(), image, 0).unwrap();
+        let id = import(&source, images.path(), 0).unwrap();
         // Go's digest: each file's name and a newline, then its contents.
         let mut hasher = Sha256::new();
         hasher.update(b"vmlinux\nkernelrootfs.ext4\nroot");
-        assert_eq!(digest, hex_digest(hasher).unwrap());
-        let dest = images.path().join(image.to_string());
+        assert_eq!(id, image_id(hasher).unwrap());
+        let dest = images.path().join(id.hex());
         assert_eq!(fs::read(dest.join("rootfs.ext4")).unwrap(), b"root");
         let mode = fs::metadata(dest.join("vmlinux"))
             .unwrap()
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o644);
-        assert!(!source.exists());
-        // Sent again, it is done already.
-        assert_eq!(import(&source, images.path(), image, 0).unwrap(), digest);
+        assert!(source.join("rootfs.ext4").exists());
+        // The same files again, staged elsewhere, are the same image, copied once.
+        let again = stage(imports.path(), "again");
+        assert_eq!(import(&again, images.path(), 0).unwrap(), id);
+        assert_eq!(import(&source, images.path(), 0).unwrap(), id);
+        assert_eq!(fs::read_dir(images.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -262,7 +253,7 @@ mod tests {
         std::os::unix::fs::symlink(stage(elsewhere.path(), "real"), &linked_dir).unwrap();
 
         for source in [symlinked, hard, linked_dir] {
-            let error = import(&source, images.path(), ImageId::new(), 0).unwrap_err();
+            let error = import(&source, images.path(), 0).unwrap_err();
             assert!(source.exists(), "{error}");
         }
         assert_eq!(fs::read_dir(images.path()).unwrap().count(), 0);

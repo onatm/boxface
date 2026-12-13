@@ -4,18 +4,18 @@ An environment is made from an image, given resources, and created by name. `box
 
 ## Images
 
-An `Image` is a kernel and a root filesystem in the worker's images directory, in a directory named by its `ImageId`. It has an `ImageDigest`: `sha256:` and the hash of each file's name, a newline, and its contents, in order (`vmlinux`, then `rootfs.ext4`), as Go's Boxface hashes them.
+An `Image` is a kernel and a root filesystem in the worker's images directory. Its `ImageId` is its digest: `sha256:` and the hash of each file's name, a newline, and its contents, in order (`vmlinux`, then `rootfs.ext4`), as Go's Boxface hashes them. Its directory is named by the hex digits. As Docker's image ids and Incus's fingerprints are, an id is what the image holds: two images with the same files are one, and every host gives them the same id.
 
 Images are the host's, so changing them takes an `Admin`: a principal the app trusts with the host, as `boxface-api` makes one for a caller whose authority is `Admin`. Anyone may list them.
 
-- **Import.** An admin stages a directory with `vmlinux` and `rootfs.ext4` in the worker's imports directory, named by an `ImportSource` (a lowercase letter or digit, then up to 63 lowercase letters, digits, dots, underscores and hyphens), and imports it. The worker copies it in, hashing as it goes, and removes the staged directory. If the host has an image with that digest already, that image is returned, as `Added::Existing`, and the copy is removed.
-- **Remove.** An image is kept while an alias points to it or an environment that isn't deleted uses it; the error names them. Removing one removed before succeeds again and removes its files, so a retry after the worker failed finishes the job. A removed image's record stays, since deleted environments name it; importing the same files later gives a new id.
+- **Import.** An admin stages a directory with `vmlinux` and `rootfs.ext4` in the worker's imports directory, named by an `ImportSource` (a lowercase letter or digit, then up to 63 lowercase letters, digits, dots, underscores and hyphens), and imports it. The worker copies it in, hashing as it goes, and renames the copy to its digest, unless the host has it; then the image is returned as `Added::Existing`. The staged directory is left, as `docker load` and `incus image import` leave their input, for whoever staged it to remove. An import that failed after the worker copied the files in is finished by importing them again.
+- **Remove.** An image is kept while an alias points to it or an environment that isn't deleted uses it; the error names them. Removing one removed before succeeds again and removes its files, so a retry after the worker failed finishes the job. A removed image's record stays, since deleted environments name it; importing the same files later brings it back, with the same id.
 
 The worker runs as root and an admin stages images as another user, so the worker never trusts the staged files' paths or owners: each file is opened without following a link, must be a regular file with one link, and is copied into a directory root makes. Whoever staged the files can't change the image afterwards, and a link can't point the worker at another file.
 
 ## Aliases
 
-An `ImageAlias`, such as `main`, names an image: a lowercase letter, then up to 62 lowercase letters, digits and hyphens, and never a UUID. An admin points one at an image, which makes it or moves it; environments made through it before keep the image they were made with. An `ImageRef` names an image either way: as text, a UUID is an id and anything else an alias.
+An `ImageAlias`, such as `main`, names an image: a lowercase letter, then up to 62 lowercase letters, digits and hyphens. An admin points one at an image, which makes it or moves it; environments made through it before keep the image they were made with, as a Docker container keeps its image's id when a tag moves. An `ImageRef` names an image either way: as text, `sha256:` and a digest is an id, and anything else an alias, which has no `:`.
 
 ## Templates
 
@@ -47,5 +47,5 @@ let boxface = Boxface::builder(store, worker, NoSharing).build();
 ## Not yet
 
 - Profiles, and a template's profile, come with profile builds.
-- Imports and removals are logged with the admin who made them, not audited. A crash after the worker copied an image in and before the store recorded it leaves its directory, which the log names.
+- Imports and removals are logged with the admin who made them, not audited.
 - An image removed while a create that resolved to it is being submitted is still made into that environment, whose start then fails.

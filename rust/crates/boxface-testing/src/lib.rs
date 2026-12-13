@@ -24,6 +24,13 @@ mod store;
 mod worker;
 
 pub use catalog::CatalogChecks;
+
+/// The `n`th of 256 image ids, for a test that needs images that differ: `sha256:` and `n` in
+/// hex, 32 times.
+pub fn image_id(n: u8) -> boxface_core::ImageId {
+    boxface_core::ImageId::try_from(format!("sha256:{}", format!("{n:02x}").repeat(32)))
+        .unwrap_or_else(|_| unreachable!("64 lowercase hex digits"))
+}
 pub use store::{Report, StoreChecks};
 pub use worker::FakeWorker;
 

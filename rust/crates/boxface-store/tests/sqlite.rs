@@ -38,7 +38,7 @@ async fn a_file_keeps_what_was_running_across_a_restart() {
     let name = boxface_core::EnvironmentName::try_from("dev").unwrap();
     let kind = boxface_core::OperationKind::Create(boxface_core::CreateParams {
         name,
-        image: boxface_core::ImageId::new(),
+        image: boxface_testing::image_id(0),
         profile: None,
         resources: boxface_core::Resources {
             vcpus: 1.try_into().unwrap(),

@@ -7,15 +7,13 @@ use boxface_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{ImageAlias, ImageDigest, ImageRef, TemplateName};
+use crate::{ImageAlias, ImageRef, TemplateName};
 
 /// An image the host has: a kernel and a root filesystem in the worker's images directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
-    /// Its id, which environments record.
+    /// Its id, which is its digest, and which environments record.
     pub id: ImageId,
-    /// What it holds.
-    pub digest: ImageDigest,
     /// When it was imported.
     pub created_at: Timestamp,
     /// The aliases that point to it, in order.
@@ -25,9 +23,9 @@ pub struct Image {
 /// What adding an image did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Added {
-    /// It is new.
+    /// It is new, or back after it was removed.
     New(Image),
-    /// The host has an image with that digest already: this one.
+    /// The host has it already.
     Existing(Image),
 }
 
@@ -107,25 +105,20 @@ pub trait CatalogStore: Send + Sync {
     async fn images(&self) -> Result<Vec<Image>, StoreError>;
 
     /// The image with this id, if it isn't removed.
-    async fn image(&self, id: ImageId) -> Result<Option<Image>, StoreError>;
+    async fn image(&self, id: &ImageId) -> Result<Option<Image>, StoreError>;
 
-    /// Adds an image with `id` and `digest`, unless an image not removed has that digest.
-    async fn add_image(
-        &self,
-        id: ImageId,
-        digest: &ImageDigest,
-        at: Timestamp,
-    ) -> Result<Added, StoreError>;
+    /// Adds an image, unless the host has it. One removed before comes back, imported `at`.
+    async fn add_image(&self, id: &ImageId, at: Timestamp) -> Result<Added, StoreError>;
 
     /// Removes an image, unless an alias points to it or an environment that isn't deleted uses
     /// it. Removing one removed before is [`Removal::Removed`] again.
-    async fn remove_image(&self, id: ImageId, at: Timestamp) -> Result<Removal, StoreError>;
+    async fn remove_image(&self, id: &ImageId, at: Timestamp) -> Result<Removal, StoreError>;
 
     /// Points `alias` to the image, made or moved.
     async fn point_alias(
         &self,
         alias: &ImageAlias,
-        image: ImageId,
+        image: &ImageId,
         at: Timestamp,
     ) -> Result<Pointed, StoreError>;
 

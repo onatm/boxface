@@ -21,14 +21,14 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 | Route | What it does |
 | --- | --- |
-| `POST /v1/environments` | creates an environment: `{"name", "template"?, "image"?, "profile"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`. What it leaves out comes from the template it names, then the caller's `default`; a field still missing is `400`, naming every one. `image` is an id or an alias, looked up now. `202` with the operation, and its URL in `Location` |
+| `POST /v1/environments` | creates an environment: `{"name", "template"?, "image"?, "profile"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`. What it leaves out comes from the template it names, then the caller's `default`; a field still missing is `400`, naming every one. `image` is an id (`sha256:...`) or an alias, looked up now. `202` with the operation, and its URL in `Location` |
 | `GET /v1/environments`, `GET /v1/environments/{id}` | the caller's environments that aren't deleted; one, deleted or not, with the caller's `role` |
 | `POST /v1/environments/{id}/start`, `.../stop` | `202` with the operation |
 | `DELETE /v1/environments/{id}?disk=retain\|purge` | `202` with the operation. What happens to the disk is always stated: there is no default |
 | `GET /v1/operations/{id}` | an operation: its kind, `state` (`queued`, `running`, `succeeded`, or `failed` with its `error`), and its times |
 | `GET /v1/operations/{id}/events` | server-sent events: `step` for each step done, with its number as the event's id, then `finished` with the operation. With `Last-Event-ID: n`, only the steps after the `n`th |
-| `GET /v1/images` | the host's images, oldest first, each with its `digest` and `aliases` |
-| `POST /v1/images` | imports the image staged in the worker's imports directory: `{"source"}`. `201` with a new image; `200` with the one the host had with the same digest. Admin |
+| `GET /v1/images` | the host's images, oldest first, each with its `id`, which is its digest (`sha256:` and 64 hex digits), and its `aliases` |
+| `POST /v1/images` | imports the image staged in the worker's imports directory: `{"source"}`. `201` with a new image, or one removed before and back; `200` if the host has it. The staged directory is left. Admin |
 | `GET /v1/images/staged` | the images staged to import, with their size in `bytes`. Admin |
 | `DELETE /v1/images/{id}` | removes an image no alias points to and no environment that isn't deleted uses; `409 image_in_use` names them. Removing it again succeeds. Admin |
 | `PUT /v1/image-aliases/{name}`, `DELETE ...` | points an alias to `{"image"}`, made or moved, or removes it. Admin |

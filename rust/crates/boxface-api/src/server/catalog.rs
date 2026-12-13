@@ -100,7 +100,7 @@ async fn remove_image(
     let id: ImageId = raw
         .parse()
         .map_err(|_| invalid(format!("{raw:?} isn't an image id")))?;
-    catalog.remove_image(&admin, id).await.map_err(failed)?;
+    catalog.remove_image(&admin, &id).await.map_err(failed)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -114,7 +114,7 @@ async fn point_alias(
     let alias: ImageAlias = in_path(raw)?;
     let Json(body) = body.map_err(|e| invalid(e.body_text()))?;
     catalog
-        .point_alias(&admin, &alias, body.image)
+        .point_alias(&admin, &alias, &body.image)
         .await
         // The image is named in the body.
         .map_err(|e| catalog_failure(e, Named::InBody))?;

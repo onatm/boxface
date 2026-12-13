@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use boxface_catalog::{ImageDigest, ImageWorker, ImportSource, StagedImage};
+use boxface_catalog::{ImageWorker, ImportSource, StagedImage};
 use boxface_core::{
     DiskGib, DiskId, Environment, EnvironmentId, ImageId, OwnerId, ProfileRevisionId, Step, Worker,
     WorkerError,
@@ -342,27 +342,22 @@ impl ImageWorker for WorkerClient {
             .collect()
     }
 
-    async fn import_image(
-        &self,
-        source: &ImportSource,
-        image: ImageId,
-    ) -> Result<ImageDigest, WorkerError> {
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, WorkerError> {
         let request = v1::ImportImageRequest {
             source: source.as_str().to_owned(),
-            image: image.to_string(),
         };
-        let digest = self
+        let image = self
             .inner
             .clone()
             .import_image(request)
             .await
             .map_err(error)?
             .into_inner()
-            .digest;
-        ImageDigest::try_from(digest.as_str()).map_err(|_| answer(format!("digest {digest:?}")))
+            .image;
+        parse(&image)
     }
 
-    async fn remove_image(&self, image: ImageId) -> Result<(), WorkerError> {
+    async fn remove_image(&self, image: &ImageId) -> Result<(), WorkerError> {
         let request = v1::ImageRequest {
             image: image.to_string(),
         };

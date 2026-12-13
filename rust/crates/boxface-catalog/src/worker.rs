@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use boxface_core::{ImageId, WorkerError};
 
-use crate::{ImageDigest, ImportSource};
+use crate::ImportSource;
 
 /// An image staged in the worker's imports directory, ready to import.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,15 +23,11 @@ pub trait ImageWorker: Send + Sync {
     /// `rootfs.ext4`, both regular files.
     async fn staged_images(&self) -> Result<Vec<StagedImage>, WorkerError>;
 
-    /// Hashes the image staged at `source`, moves it into the images directory as `image`, and
-    /// returns its digest. Done already, with the same digest, if `image` is there and `source`
-    /// isn't.
-    async fn import_image(
-        &self,
-        source: &ImportSource,
-        image: ImageId,
-    ) -> Result<ImageDigest, WorkerError>;
+    /// Copies the image staged at `source` into the images directory, hashing it, and returns
+    /// its id, its digest. Done already if the images directory has it. The staged directory
+    /// is left as it was.
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, WorkerError>;
 
     /// Removes an image from the images directory. Done already if it is gone.
-    async fn remove_image(&self, image: ImageId) -> Result<(), WorkerError>;
+    async fn remove_image(&self, image: &ImageId) -> Result<(), WorkerError>;
 }

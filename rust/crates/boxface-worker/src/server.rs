@@ -354,14 +354,9 @@ impl<B: Backend> worker_server::Worker for Service<B> {
         let request = request.into_inner();
         let source = ImportSource::try_from(request.source)
             .map_err(|e| Status::invalid_argument(format!("source: {e}")))?;
-        let image = id::<ImageId>("image", &request.image)?;
-        let digest = self
-            .backend
-            .import_image(&source, image)
-            .await
-            .map_err(internal)?;
+        let image = self.backend.import_image(&source).await.map_err(internal)?;
         Ok(Response::new(v1::ImportImageResponse {
-            digest: digest.into(),
+            image: image.into(),
         }))
     }
 
@@ -370,7 +365,7 @@ impl<B: Backend> worker_server::Worker for Service<B> {
         request: Request<v1::ImageRequest>,
     ) -> Result<Response<v1::Done>, Status> {
         let image = id::<ImageId>("image", &request.into_inner().image)?;
-        done(self.backend.remove_image(image).await)
+        done(self.backend.remove_image(&image).await)
     }
 
     async fn storage(

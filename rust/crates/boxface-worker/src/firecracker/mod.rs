@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use boxface_catalog::{ImageDigest, ImportSource, StagedImage};
+use boxface_catalog::{ImportSource, StagedImage};
 use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, OwnerId, ProfileRevisionId};
 use tokio::task::JoinHandle;
 
@@ -27,8 +27,8 @@ use command::{Link, Unit};
 pub struct FirecrackerConfig {
     /// Where the worker keeps each environment's state and the data disks.
     pub state: PathBuf,
-    /// Where images are: each in a directory named by its id, with `vmlinux` and
-    /// `rootfs.ext4`.
+    /// Where images are: each in a directory named by its digest's hex digits, with `vmlinux`
+    /// and `rootfs.ext4`.
     pub images: PathBuf,
     /// Where an admin stages an image to import: a directory per image, with `vmlinux` and
     /// `rootfs.ext4`. On the images directory's filesystem or another.
@@ -278,15 +278,11 @@ impl Backend for Firecracker {
         self.staged_images().await
     }
 
-    async fn import_image(
-        &self,
-        source: &ImportSource,
-        image: ImageId,
-    ) -> Result<ImageDigest, BackendError> {
-        self.import_image(source, image).await
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, BackendError> {
+        self.import_image(source).await
     }
 
-    async fn remove_image(&self, image: ImageId) -> Result<(), BackendError> {
+    async fn remove_image(&self, image: &ImageId) -> Result<(), BackendError> {
         self.remove_image(image).await
     }
 

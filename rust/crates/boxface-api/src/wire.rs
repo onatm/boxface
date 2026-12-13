@@ -5,8 +5,7 @@
 //! without changing what clients see.
 
 use boxface_catalog::{
-    Image, ImageAlias, ImageDigest, ImageRef, ImportSource, NamedTemplate, StagedImage, Template,
-    TemplateName,
+    Image, ImageAlias, ImageRef, ImportSource, NamedTemplate, StagedImage, Template, TemplateName,
 };
 use boxface_core::{
     DataDisk, DesiredState, DiskDisposal, DiskGib, DiskId, Environment, EnvironmentId,
@@ -48,10 +47,8 @@ pub struct CreateEnvironment {
 /// An image the host has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageView {
-    /// Its id.
+    /// Its id, which is its digest.
     pub id: ImageId,
-    /// What it holds.
-    pub digest: ImageDigest,
     /// When it was imported.
     pub created_at: Timestamp,
     /// The aliases that point to it.
@@ -62,7 +59,6 @@ impl From<Image> for ImageView {
     fn from(image: Image) -> Self {
         Self {
             id: image.id,
-            digest: image.digest,
             created_at: image.created_at,
             aliases: image.aliases,
         }
@@ -96,7 +92,7 @@ impl From<StagedImage> for StagedImageView {
 }
 
 /// `PUT /v1/image-aliases/{name}`: the image the alias points to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PointAlias {
     /// The image.

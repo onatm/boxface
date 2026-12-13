@@ -188,40 +188,30 @@ impl Catalog {
         Ok(self.worker.staged_images().await?)
     }
 
-    /// Imports the image staged at `source`. The staged directory is moved into the images
-    /// directory either way: if the host has an image with its digest already, that one is
-    /// returned, as [`Added::Existing`], and the copy is removed.
+    /// Imports the image staged at `source`, which is left in the imports directory, as
+    /// `docker load` leaves its file. Importing files the host has is [`Added::Existing`]; if
+    /// the store failed after the worker copied them in, importing them again records them.
     pub async fn import(
         &self,
         admin: &Admin,
         source: &ImportSource,
     ) -> Result<Added, CatalogError> {
-        let id = ImageId::new();
-        let digest = self.worker.import_image(source, id).await?;
-        let added = match self.store.add_image(id, &digest, Timestamp::now()).await {
-            Ok(added) => added,
-            Err(error) => {
-                tracing::error!(image = %id, %error, "an imported image wasn't recorded; its directory is left");
-                return Err(error.into());
-            }
-        };
-        if let Added::Existing(_) = &added {
-            self.worker.remove_image(id).await?;
-        }
-        tracing::info!(admin = %admin.principal.owner, %source, %digest, "image imported");
+        let id = self.worker.import_image(source).await?;
+        let added = self.store.add_image(&id, Timestamp::now()).await?;
+        tracing::info!(admin = %admin.principal.owner, %source, image = %id, "image imported");
         Ok(added)
     }
 
     /// Removes an image, unless an alias points to it or an environment that isn't deleted
     /// uses it. Removing it again, after the worker failed to, removes its files.
-    pub async fn remove_image(&self, admin: &Admin, id: ImageId) -> Result<(), CatalogError> {
+    pub async fn remove_image(&self, admin: &Admin, id: &ImageId) -> Result<(), CatalogError> {
         match self.store.remove_image(id, Timestamp::now()).await? {
             Removal::Removed => {
                 self.worker.remove_image(id).await?;
                 tracing::info!(admin = %admin.principal.owner, image = %id, "image removed");
                 Ok(())
             }
-            Removal::NotFound => Err(CatalogError::NoSuchImage(ImageRef::Id(id))),
+            Removal::NotFound => Err(CatalogError::NoSuchImage(ImageRef::Id(id.clone()))),
             Removal::InUse {
                 aliases,
                 environments,
@@ -238,7 +228,7 @@ impl Catalog {
         &self,
         admin: &Admin,
         alias: &ImageAlias,
-        image: ImageId,
+        image: &ImageId,
     ) -> Result<(), CatalogError> {
         match self
             .store
@@ -249,7 +239,7 @@ impl Catalog {
                 tracing::info!(admin = %admin.principal.owner, %alias, %image, "alias pointed");
                 Ok(())
             }
-            Pointed::NoSuchImage => Err(CatalogError::NoSuchImage(ImageRef::Id(image))),
+            Pointed::NoSuchImage => Err(CatalogError::NoSuchImage(ImageRef::Id(image.clone()))),
         }
     }
 
@@ -377,7 +367,7 @@ impl Catalog {
     /// The id of the image `image` names now.
     async fn image_id(&self, image: &ImageRef) -> Result<ImageId, CatalogError> {
         let found = match image {
-            ImageRef::Id(id) => self.store.image(*id).await?.map(|image| image.id),
+            ImageRef::Id(id) => self.store.image(id).await?.map(|image| image.id),
             ImageRef::Alias(alias) => self.store.alias(alias).await?,
         };
         found.ok_or_else(|| CatalogError::NoSuchImage(image.clone()))

@@ -5,7 +5,7 @@
 //! ```text
 //! BOXFACE_KVM_SOCKET=/run/boxface-rust/worker.sock \
 //! BOXFACE_KVM_STATE=/var/lib/boxface-rust/worker \
-//! BOXFACE_KVM_IMAGE=<image id> BOXFACE_KVM_GUEST_PORT=1026 \
+//! BOXFACE_KVM_IMAGE=<image id, sha256:...> BOXFACE_KVM_GUEST_PORT=1026 \
 //! BOXFACE_KVM_FLAKE=<a directory with flake.nix and flake.lock> \
 //! BOXFACE_KVM_PROFILE_IMAGE=<an image built from images/base, which mounts a profile> \
 //! BOXFACE_KVM_WORKER_UNIT=<the worker's systemd unit, which the tests restart> \
