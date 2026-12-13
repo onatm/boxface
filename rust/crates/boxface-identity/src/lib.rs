@@ -1,5 +1,5 @@
 //! Identities for Boxface's API, built on standards. Each implements
-//! [`boxface_api::Identity`], and identities compose with [`boxface_api::Identity::or`].
+//! [`boxface_api::Identity`], and each listener has one.
 //!
 //! - [`Local`]: no users. Every caller on the host is the one principal.
 //!
@@ -15,7 +15,9 @@ use http::request::Parts;
 /// TCP from a loopback address, is recognised; any other isn't, so a listener on another
 /// address answers `401` even if the server is started with one.
 ///
-/// Who may open a Unix socket is the socket's permissions, which the app sets.
+/// Who may open a Unix socket is the socket's permissions, which the app sets. A proxy on the
+/// host, such as `tailscale serve`, connects as a local caller too, so its socket has an
+/// identity of its own, not `Local`.
 #[derive(Clone, Debug)]
 pub struct Local {
     owner: OwnerId,

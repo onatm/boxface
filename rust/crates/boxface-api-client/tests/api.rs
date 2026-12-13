@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use boxface_api::wire::{CreateEnvironment, ErrorCode, OperationEvent, StepDone};
-use boxface_api::{Api, Caller, Identity, IdentityError, Listener, Tls, serve};
+use boxface_api::{Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
 use boxface_api_client::{ApiClient, ClientError, Endpoint};
 use boxface_core::{
     Boxface, DesiredState, DiskDisposal, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId,
@@ -35,7 +35,7 @@ impl Served {
     }
 }
 
-async fn app(identity: impl Identity + 'static, limits: Limits) -> (axum::Router, FakeWorker) {
+async fn app(limits: Limits) -> (axum::Router, FakeWorker) {
     let worker = FakeWorker::new();
     let boxface = Boxface::builder(
         SqliteStore::memory().await.unwrap(),
@@ -44,10 +44,9 @@ async fn app(identity: impl Identity + 'static, limits: Limits) -> (axum::Router
     )
     .limits(limits)
     .build();
-    let api = Api::new(identity);
     let app = axum::Router::new()
-        .merge(api.environments(boxface))
-        .merge(api.host(limits));
+        .merge(boxface_api::environments(boxface))
+        .merge(boxface_api::host(limits));
     (app, worker)
 }
 
@@ -55,11 +54,11 @@ async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Ser
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("api.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let (app, worker) = app(identity, limits).await;
+    let (app, worker) = app(limits).await;
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(serve(
         app,
-        vec![Listener::Unix(listener)],
+        vec![Listener::new(Transport::Unix(listener), identity)],
         Duration::from_secs(5),
         async {
             let _ = stopped.await;
@@ -330,14 +329,13 @@ async fn the_api_is_served_over_tls_to_a_client_that_trusts_the_certificate() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (app, _worker) = app(
-        Local::new(OwnerId::try_from("me").unwrap()),
-        Limits::default(),
-    )
-    .await;
+    let (app, _worker) = app(Limits::default()).await;
     let server = tokio::spawn(serve(
         app,
-        vec![Listener::Tls(listener, tls)],
+        vec![Listener::new(
+            Transport::Tls(listener, tls),
+            Local::new(OwnerId::try_from("me").unwrap()),
+        )],
         Duration::from_secs(5),
         std::future::pending(),
     ));
@@ -365,4 +363,50 @@ async fn the_api_is_served_over_tls_to_a_client_that_trusts_the_certificate() {
         Err(ClientError::Transport(_))
     ));
     server.abort();
+}
+
+#[tokio::test]
+async fn each_listener_judges_its_requests_by_its_own_identity() {
+    // One server, two sockets: the host's with `Local`, the other recognising no one.
+    let dir = tempfile::tempdir().unwrap();
+    let (host, closed) = (dir.path().join("host.sock"), dir.path().join("closed.sock"));
+    let (app, _worker) = app(Limits::default()).await;
+    let listeners = vec![
+        Listener::new(
+            Transport::Unix(tokio::net::UnixListener::bind(&host).unwrap()),
+            Local::new(OwnerId::try_from("me").unwrap()),
+        ),
+        Listener::new(
+            Transport::Unix(tokio::net::UnixListener::bind(&closed).unwrap()),
+            Nobody,
+        ),
+    ];
+    let server = tokio::spawn(serve(
+        app,
+        listeners,
+        Duration::from_secs(5),
+        std::future::pending(),
+    ));
+    let client = |socket| {
+        ApiClient::builder(Endpoint::Unix(socket), Duration::from_secs(5))
+            .build()
+            .unwrap()
+    };
+    client(host).environments().await.unwrap();
+    assert_eq!(
+        code(client(closed).environments().await),
+        ErrorCode::Unauthorized
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn routes_served_without_a_listener_identity_are_unauthorized() {
+    use tower::ServiceExt;
+    let (app, _worker) = app(Limits::default()).await;
+    let request = axum::http::Request::get("/v1/environments")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 401);
 }

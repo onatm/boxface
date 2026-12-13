@@ -19,12 +19,31 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use crate::Peer;
+use super::ListenerIdentity;
+use crate::{Identity, Peer};
 
-/// Where the API listens. Making the socket, and setting who may open it, are the caller's.
+/// Where the API listens, and the identity that says who calls through it: each listener has
+/// one, so a request is judged only by the identity of the listener it came on.
+#[derive(Debug)]
+pub struct Listener {
+    transport: Transport,
+    identity: ListenerIdentity,
+}
+
+impl Listener {
+    /// Requests on `transport` are judged by `identity`.
+    pub fn new(transport: Transport, identity: impl Identity + 'static) -> Self {
+        Self {
+            transport,
+            identity: ListenerIdentity(Arc::new(identity)),
+        }
+    }
+}
+
+/// How the API is reached. Making a socket, and setting who may open it, are the caller's.
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum Listener {
+pub enum Transport {
     /// A Unix socket: each request carries the caller's user id ([`Peer::Unix`]).
     Unix(UnixListener),
     /// Plain HTTP over TCP: for loopback, or behind a proxy that serves TLS.
@@ -33,7 +52,7 @@ pub enum Listener {
     Tls(TcpListener, Tls),
 }
 
-/// A certificate and its key, for [`Listener::Tls`].
+/// A certificate and its key, for [`Transport::Tls`].
 #[derive(Clone)]
 pub struct Tls {
     acceptor: TlsAcceptor,
@@ -95,7 +114,9 @@ pub enum TlsError {
 #[error("accepting a connection: {0}")]
 pub struct ServeError(#[from] io::Error);
 
-/// Serves `app` on every listener until `shutdown` completes.
+/// Serves `app` on every listener until `shutdown` completes. Each request carries the
+/// [`Peer`] it came from and its listener's [`ListenerIdentity`], which the routes ask who
+/// called.
 ///
 /// `header_timeout` is how long a client may take to send a request's headers, a TLS handshake
 /// included, before its connection is closed.
@@ -130,12 +151,16 @@ async fn accept(
     app: Router,
     header_timeout: Duration,
 ) -> Result<(), ServeError> {
+    let Listener {
+        transport,
+        identity,
+    } = listener;
     let mut connections = JoinSet::new();
     loop {
         // Reap finished connections, so the set holds only live ones.
         while connections.try_join_next().is_some() {}
-        match &listener {
-            Listener::Unix(listener) => {
+        match &transport {
+            Transport::Unix(listener) => {
                 let Some((stream, _)) = accepted(listener.accept().await)? else {
                     continue;
                 };
@@ -145,25 +170,38 @@ async fn accept(
                 let peer = Peer::Unix {
                     uid: credentials.uid(),
                 };
-                connections.spawn(connection(stream, peer, app.clone(), header_timeout));
+                connections.spawn(connection(
+                    stream,
+                    peer,
+                    identity.clone(),
+                    app.clone(),
+                    header_timeout,
+                ));
             }
-            Listener::Tcp(listener) => {
+            Transport::Tcp(listener) => {
                 let Some((stream, address)) = accepted(listener.accept().await)? else {
                     continue;
                 };
                 let peer = Peer::Tcp { address };
-                connections.spawn(connection(stream, peer, app.clone(), header_timeout));
+                connections.spawn(connection(
+                    stream,
+                    peer,
+                    identity.clone(),
+                    app.clone(),
+                    header_timeout,
+                ));
             }
-            Listener::Tls(listener, tls) => {
+            Transport::Tls(listener, tls) => {
                 let Some((stream, address)) = accepted(listener.accept().await)? else {
                     continue;
                 };
                 let peer = Peer::Tcp { address };
-                let (acceptor, app) = (tls.acceptor.clone(), app.clone());
+                let (acceptor, app, identity) =
+                    (tls.acceptor.clone(), app.clone(), identity.clone());
                 connections.spawn(async move {
                     let handshake = tokio::time::timeout(header_timeout, acceptor.accept(stream));
                     if let Ok(Ok(stream)) = handshake.await {
-                        connection(stream, peer, app, header_timeout).await;
+                        connection(stream, peer, identity, app, header_timeout).await;
                     }
                 });
             }
@@ -188,13 +226,19 @@ fn accepted<T>(accepted: io::Result<T>) -> Result<Option<T>, ServeError> {
     }
 }
 
-/// Serves one connection, with `peer` in each request's extensions.
-async fn connection<S>(stream: S, peer: Peer, app: Router, header_timeout: Duration)
-where
+/// Serves one connection, with `peer` and `identity` in each request's extensions.
+async fn connection<S>(
+    stream: S,
+    peer: Peer,
+    identity: ListenerIdentity,
+    app: Router,
+    header_timeout: Duration,
+) where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     let service = app.map_request(move |mut request: axum::http::Request<Incoming>| {
         request.extensions_mut().insert(peer);
+        request.extensions_mut().insert(identity.clone());
         request
     });
     let mut builder = auto::Builder::new(TokioExecutor::new());

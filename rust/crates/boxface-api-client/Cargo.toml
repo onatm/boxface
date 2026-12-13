@@ -27,6 +27,7 @@ boxface-store = { workspace = true, features = ["sqlite"] }
 boxface-testing.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
+tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 reqwest = { workspace = true, features = ["json"] }
 serde_json.workspace = true

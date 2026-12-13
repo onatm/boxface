@@ -1,18 +1,19 @@
 # The API
 
-`boxface-api` serves Boxface over HTTP: JSON under `/v1`, with server-sent events for following an operation. The routes are routers an app composes, the listeners are Unix sockets and TCP with or without TLS, and an `Identity` says who sends each request. `boxface-api-client` calls it, typed.
+`boxface-api` serves Boxface over HTTP: JSON under `/v1`, with server-sent events for following an operation. The routes are routers an app composes, the listeners are Unix sockets and TCP with or without TLS, and each listener has an `Identity` that says who sends its requests. `boxface-api-client` calls it, typed.
 
 ## Composing it
 
 ```rust
-let api = Api::new(Local::new(owner));
 let app = axum::Router::new()
-    .merge(api.environments(boxface.clone()))
-    .merge(api.host(limits));
+    .merge(boxface_api::environments(boxface.clone()))
+    .merge(boxface_api::host(limits));
+let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
 serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 ```
 
-- **`Api::new`** takes the identity every router asks. Each router is a piece of the API, and an app nests the ones it has, next to its own routes: a product with a catalog of its own leaves Boxface's out.
+- **The routers** are pieces of the API, and an app nests the ones it has, next to its own routes: a product with a catalog of its own leaves Boxface's out.
+- **`Listener::new`** pairs a transport with the identity that judges its requests. An app that serves the routers its own way puts a `ListenerIdentity` in each request; a request without one is `401`.
 - **`serve`** takes the app, the listeners, how long a client may take to send a request's headers (a TLS handshake included), and a future that ends it. Shutting down doesn't wait for requests in flight, since a stream of events would hold it up for as long as an operation runs: they are dropped, and a client sends them again.
 
 ## Routes
@@ -28,7 +29,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
-- Every route but `/health` asks the identity first; a request it doesn't recognise is `401`.
+- Every route but `/health` asks the listener's identity first; a request it doesn't recognise is `401`.
 - A mutation takes an `Idempotency-Key` header: sending the same request with the same key gets the same operation back, and another request with it is `409 idempotency_conflict`.
 - A body with a field the route doesn't know is `400`.
 
@@ -49,17 +50,19 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 
 ## Identities
 
-An `Identity` gets each request's headers and its `Peer`, which the listener puts there: `Unix { uid }` with the caller's user id from the socket's credentials, or `Tcp { address }`. A client can't set it. `caller` returns the `Caller`, or `None` for a request it doesn't recognise. Identities compose: `a.or(b)` tries `a`, then `b`.
+An `Identity` gets each request's headers and its `Peer`, which the listener puts there: `Unix { uid }` with the caller's user id from the socket's credentials, or `Tcp { address }`. A client can't set it. `caller` returns the `Caller`, or `None` for a request it doesn't recognise, which is `401`.
 
-- **`boxface_identity::Local`:** no users. Every request over a Unix socket, or over TCP from a loopback address, is the one owner's; any other is `401`, so a listener on another address answers nothing even if one is started. Who may open a Unix socket is its permissions, which the app sets.
+Each listener has exactly one identity, so a request is judged only by the identity of the listener it came on, as PostgreSQL's `pg_hba.conf` picks one rule by how a connection arrives. That matters for a proxy on the host: `tailscale serve` connects as a local process, so the socket it connects to gets the identity that trusts its headers, and no other, while the host's own socket gets `Local`. Nothing decides between identities, so their order can't let a request in.
+
+- **`boxface_identity::Local`:** no users. Every request over a Unix socket, or over TCP from a loopback address, is the one owner's; any other is `401`, so a listener on another address answers nothing even if one is started. Who may open a Unix socket is its permissions, which the app sets. It doesn't go on a proxy's socket.
 
 ## Listeners
 
 | Listener | For |
 | --- | --- |
-| `Listener::Unix` | the host: `boxfacectl` on the host, or `tailscale serve` |
-| `Listener::Tcp` | loopback, or behind a proxy that serves TLS |
-| `Listener::Tls` | TLS over TCP, with `Tls::from_files(certificate, key)`: a PEM chain and key, offering HTTP/2 and HTTP/1.1 |
+| `Transport::Unix` | the host: `boxfacectl` on the host; or, on a socket of its own, `tailscale serve` |
+| `Transport::Tcp` | loopback, or behind a proxy that serves TLS |
+| `Transport::Tls` | TLS over TCP, with `Tls::from_files(certificate, key)`: a PEM chain and key, offering HTTP/2 and HTTP/1.1 |
 
 Making a Unix socket, its mode and its group, is the app's.
 

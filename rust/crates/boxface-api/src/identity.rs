@@ -32,38 +32,14 @@ pub struct Caller {
 
 /// Says who sent a request. Boxface signs no one in: an identity checks what the request
 /// carries, or how it came ([`Peer`]), and nothing else.
+///
+/// Each listener has one identity (`Listener::new`), so an identity judges only the requests
+/// of its own listener: one that trusts a proxy's headers goes on the socket the proxy connects
+/// to, and nowhere else.
 #[async_trait]
 pub trait Identity: Send + Sync {
-    /// Who sent `request`, or `None` if this identity doesn't recognise it.
+    /// Who sent `request`, or `None` if this identity doesn't recognise it, which is `401`.
     async fn caller(&self, request: &Parts) -> Result<Option<Caller>, IdentityError>;
-
-    /// This identity, then `other` for a request this one doesn't recognise.
-    fn or<B: Identity>(self, other: B) -> Or<Self, B>
-    where
-        Self: Sized,
-    {
-        Or {
-            first: self,
-            second: other,
-        }
-    }
-}
-
-/// Two identities, tried in order: from [`Identity::or`].
-#[derive(Clone, Debug)]
-pub struct Or<A, B> {
-    first: A,
-    second: B,
-}
-
-#[async_trait]
-impl<A: Identity, B: Identity> Identity for Or<A, B> {
-    async fn caller(&self, request: &Parts) -> Result<Option<Caller>, IdentityError> {
-        match self.first.caller(request).await? {
-            Some(caller) => Ok(Some(caller)),
-            None => self.second.caller(request).await,
-        }
-    }
 }
 
 /// An identity that couldn't answer, as opposed to one that didn't recognise the request.
