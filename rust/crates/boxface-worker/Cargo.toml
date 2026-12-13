@@ -15,19 +15,27 @@ workspace = true
 async-trait.workspace = true
 boxface-core.workspace = true
 hyper-util = { workspace = true, features = ["tokio"] }
+nix = { workspace = true, features = ["fs", "user"] }
 prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = { workspace = true, features = ["net"] }
 tonic.workspace = true
 tonic-prost.workspace = true
 tower = { workspace = true, features = ["util"] }
+toml.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [build-dependencies]
 protox.workspace = true
 tonic-prost-build.workspace = true
 
 [dev-dependencies]
+boxface-client.workspace = true
+boxface-proto.workspace = true
+boxface-store = { workspace = true, features = ["sqlite"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }

@@ -92,10 +92,13 @@ Per-owner limits come with many users in Phase 4.
 
 ## Worker: `/etc/boxface/worker.toml`
 
+`boxface-worker` reads this file, as built in 3b: every key is required, and an unknown key is an error.
+
 ```toml
 [socket]
 path = "/run/boxface/worker.sock"
-group = "boxface"                      # the server's group; the socket is mode 0660
+group = "boxface"                      # owns the socket, whose mode is 0660
+users = ["boxface"]                    # who may call, checked by each connection's credentials
 
 [paths]
 state = "/var/lib/boxface/worker"
@@ -105,29 +108,43 @@ firecracker = "/usr/local/bin/firecracker"
 [vms]
 user = "boxface-vm"
 memory_overhead_mib = 256              # added to each VM's memory for its systemd unit's MemoryMax
+ready_timeout = "2m"
+stop_timeout = "30s"
+check_every = "250ms"
+
+[disks]
+min_free_gib = 2
 
 [network]
 pool = "172.20.0.0/16"
 tap_prefix = "bfx"
+nft_table = "boxface"
 
 [guest]
 ready_port = 1024
-broker_port = 1025
+# broker_port = 1025                   # Phase 5
 
-[builds]
-image = "/var/lib/boxface/images/builder"
+# [builds]                             # 3b, with profile builds
+# image = "/var/lib/boxface/images/builder"
 ```
 
 | Key | Meaning |
 | --- | --- |
-| `socket.path`, `socket.group` | the worker's socket, and the group that may connect to it; peers are also checked by their credentials |
-| `paths.state` | per-environment state: disks, sockets, network slots |
-| `paths.images`, `paths.firecracker` | images to boot, and the Firecracker binary |
+| `socket.path`, `socket.group` | the worker's socket, and the group that owns it; only that group's members and root can open it |
+| `socket.users` | the users who may call, by name; each connection's credentials are checked, and nobody else is served, root included |
+| `paths.state` | the worker's state: each environment's directory (network slot, Firecracker's config and sockets) and the data disks |
+| `paths.images`, `paths.firecracker` | images to boot, each a directory named by its id with `vmlinux` and `rootfs.ext4`; and the Firecracker binary |
 | `vms.user` | the unprivileged user each VM runs as |
 | `vms.memory_overhead_mib` | memory each VM's unit may use beyond the guest's own |
-| `network.pool`, `network.tap_prefix` | the address range each environment gets a `/30` from, and the prefix of tap device names |
-| `guest.ready_port`, `guest.broker_port` | the vsock ports the worker listens on for each VM, which must match the guest agent's ([guest protocol](guest-protocol.md)) |
-| `builds.image` | the builder image for profile builds |
+| `vms.ready_timeout` | how long a guest may take to say it is ready |
+| `vms.stop_timeout` | how long a guest may take to shut down, and then Firecracker to stop, before each is stopped by force |
+| `vms.check_every` | how often the worker looks at a VM that is starting or stopping |
+| `disks.min_free_gib` | the free space a new data disk must leave on the state directory's filesystem |
+| `network.pool`, `network.tap_prefix` | the address range each environment gets a `/30` from (the last is kept for builds), and the one to three characters tap device names start with |
+| `network.nft_table` | the nftables table the worker replaces at start with its ruleset; nothing else may use it |
+| `guest.ready_port` | the vsock port the guest says it is ready on, which must match the image's ready unit |
+
+Durations are written as a number and a unit: `ms`, `s`, `m` or `h`.
 
 ## Guest agent: `/etc/boxface/guest.toml`, in the image
 
