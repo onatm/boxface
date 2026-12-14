@@ -25,12 +25,13 @@ Each crate is added in the phase that builds it.
 | [`boxface`](crates/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
 | [`boxfacectl`](crates/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built: Go's commands but `login`, and `setup` |
 | [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
+| [`boxface-acceptance`](crates/boxface-acceptance) | The acceptance suite: an installed host, [checked end to end](docs/install.md#checking-it) as root | built |
 | [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store, catalog and secret checks (`StoreChecks`, `CatalogChecks`, `SecretChecks`), a fake worker (`FakeWorker`) | built in part |
 
 ## Documentation
 
 - [Philosophy](docs/philosophy.md): what Boxface is, what it leaves to apps, and how to tell where a change belongs
-- [Installing](docs/install.md): a host with KVM, the images, `install.sh`, and the first environment
+- [Installing](docs/install.md): a host with KVM, the images, `install.sh`, the first environment, and checking it all
 - [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
 - [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, commands, background processes, files and ports
 - [Environments and operations](docs/lifecycle.md): environments, their states, operations and their steps, idempotency and access

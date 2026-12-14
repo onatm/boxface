@@ -104,7 +104,7 @@ pub struct TapPrefix(String);
 
 impl TapPrefix {
     /// The tap device of `environment`: the prefix, then as much of its id as fits.
-    pub(crate) fn device(&self, environment: EnvironmentId) -> String {
+    pub fn device(&self, environment: EnvironmentId) -> String {
         let mut name = self.0.clone();
         name.extend(
             environment
