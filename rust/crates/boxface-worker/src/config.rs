@@ -58,6 +58,10 @@ pub enum ConfigError {
 }
 
 impl Config {
+    /// The file `boxface-worker init` writes: every key, each with what it means, and the
+    /// paths `docs/configuration.md` and the install use.
+    pub const TEMPLATE: &'static str = include_str!("../worker.toml");
+
     /// Reads a configuration file.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
@@ -320,56 +324,28 @@ mod tests {
 
     use super::*;
 
-    const COMPLETE: &str = r#"
-[socket]
-path = "/run/boxface/worker.sock"
-group = "boxface"
-users = ["boxface"]
-
-[paths]
-state = "/var/lib/boxface/worker"
-images = "/var/lib/boxface/images"
-imports = "/var/lib/boxface/imports"
-firecracker = "/usr/local/bin/firecracker"
-
-[vms]
-user = "boxface-vm"
-memory_overhead_mib = 256
-ready_timeout = "2m"
-stop_timeout = "30s"
-check_every = "250ms"
-
-[disks]
-min_free_gib = 2
-
-[imports]
-min_free_gib = 10
-
-[network]
-pool = "172.20.0.0/16"
-tap_prefix = "bfx"
-nft_table = "boxface"
-
-[guest]
-ready_port = 1024
-agent_port = 1026
-group = "boxface"
-
-[builds]
-image = "/var/lib/boxface/images/builder"
-cache_gib = 40
-output_gib = 16
-min_free_gib = 10
-log_lines = 200
-"#;
+    const COMPLETE: &str = Config::TEMPLATE;
 
     #[test]
-    fn a_complete_file() {
+    fn the_file_init_writes_is_complete() {
         let config: Config = COMPLETE.parse().unwrap();
         assert_eq!(config.socket.users, ["boxface"]);
+        assert_eq!(
+            config.socket.path,
+            Path::new("/run/boxface-worker/worker.sock")
+        );
         assert_eq!(config.firecracker.ready_timeout, Duration::from_secs(120));
         assert_eq!(config.firecracker.check_every, Duration::from_millis(250));
         assert_eq!(config.firecracker.pool.to_string(), "172.20.0.0/16");
+    }
+
+    #[test]
+    fn the_docs_show_the_file_init_writes() {
+        let docs = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/configuration.md"),
+        )
+        .unwrap();
+        assert!(docs.contains(Config::TEMPLATE));
     }
 
     #[test]
