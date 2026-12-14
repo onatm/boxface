@@ -205,24 +205,22 @@ async fn reconcile(boxface: Boxface, every: Duration) {
 }
 
 /// Every `every`: the builder follows the build running, and starts the next when it ends.
+/// The builder logs what it does; a drive the worker refuses is logged once per reason.
 async fn build(builder: Builder, every: Duration) {
     let mut ticks = ticks(every);
     loop {
         ticks.tick().await;
         loop {
             match builder.step().await {
-                Ok(BuildStep::Idle | BuildStep::Running(_)) => break,
-                Ok(BuildStep::Started(drive)) => {
-                    tracing::info!(%drive, "a profile build started");
-                    break;
-                }
-                // Something changed, and another may be waiting.
-                Ok(BuildStep::Finished(drive)) => {
-                    tracing::info!(%drive, "a profile build finished");
-                }
-                Ok(BuildStep::Requeued(drive)) => {
-                    tracing::warn!(%drive, "the worker knew nothing of a build; it waits again");
-                }
+                // A build ended, or was lost: the next may start now.
+                Ok(BuildStep::Finished(_) | BuildStep::Requeued(_)) => {}
+                Ok(
+                    BuildStep::Idle
+                    | BuildStep::Running(_)
+                    | BuildStep::Started(_)
+                    | BuildStep::Waiting(..)
+                    | BuildStep::StillWaiting(_),
+                ) => break,
                 Err(error) => {
                     tracing::warn!(%error, "a build step failed");
                     break;

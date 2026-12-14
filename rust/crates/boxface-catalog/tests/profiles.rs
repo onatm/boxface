@@ -10,7 +10,9 @@ use boxface_catalog::{
     NamedTemplate, NixAttribute, Packages, ProfileChoice, ProfileName, ProfileSpec, Repository,
     Saved, Storage, Template, TemplateName, Unfree,
 };
-use boxface_core::{DiskGib, ImageId, MemoryMib, OwnerId, Principal, ProfileDriveId, Vcpus};
+use boxface_core::{
+    DiskGib, ImageId, MemoryMib, OwnerId, Principal, ProfileDriveId, Vcpus, WorkerError,
+};
 use boxface_store::SqliteStore;
 use boxface_testing::{FakeWorker, flake_lock, image_id};
 
@@ -396,15 +398,54 @@ async fn a_build_the_worker_forgot_is_started_again() {
 }
 
 #[tokio::test]
-async fn a_build_that_cant_start_stays_pending() {
+async fn a_build_the_worker_refuses_waits_with_why_until_it_starts() {
     let host = host().await;
     host.save(&spec(&["ripgrep"])).await;
-    // Another build, which the catalog doesn't know of, holds the worker.
-    host.worker
-        .finish_build(&ProfileDriveId::from_sha256([1; 32]), BuildState::Running);
+    let space = "not enough free space for a profile build";
+    host.worker.refuse_builds(space);
+    let Ok(BuildStep::Waiting(drive, reason)) = host.builder.step().await else {
+        panic!("expected the drive to wait");
+    };
+    assert_eq!(reason, space);
+    let (profile, _) = host.catalog.profile(&host.alice, &dev()).await.unwrap();
+    assert_eq!(
+        profile.latest.drive.state,
+        DriveState::Waiting(space.into())
+    );
+    let updated_at = profile.latest.drive.updated_at;
+
+    // The same reason again: nothing is recorded, or logged, again.
+    assert_eq!(
+        host.builder.step().await.unwrap(),
+        BuildStep::StillWaiting(drive.clone())
+    );
+    let (profile, _) = host.catalog.profile(&host.alice, &dev()).await.unwrap();
+    assert_eq!(profile.latest.drive.updated_at, updated_at);
+
+    // Another reason is recorded.
+    host.worker.refuse_builds("another build is running");
+    assert!(matches!(
+        host.builder.step().await.unwrap(),
+        BuildStep::Waiting(_, reason) if reason == "another build is running"
+    ));
+
+    host.worker.accept_builds();
+    assert_eq!(
+        host.builder.step().await.unwrap(),
+        BuildStep::Started(drive)
+    );
+    let (profile, _) = host.catalog.profile(&host.alice, &dev()).await.unwrap();
+    assert_eq!(profile.latest.drive.state, DriveState::Building);
+}
+
+#[tokio::test]
+async fn a_build_step_the_worker_doesnt_answer_leaves_the_drive_as_it_was() {
+    let host = host().await;
+    host.save(&spec(&["ripgrep"])).await;
+    host.worker.unavailable(1);
     assert!(matches!(
         host.builder.step().await,
-        Err(CatalogError::Worker(_))
+        Err(CatalogError::Worker(WorkerError::Unavailable(_)))
     ));
     let (profile, _) = host.catalog.profile(&host.alice, &dev()).await.unwrap();
     assert_eq!(profile.latest.drive.state, DriveState::Pending);

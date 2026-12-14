@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use boxface_core::{ProfileDriveId, Timestamp};
+use boxface_core::{ProfileDriveId, Timestamp, WorkerError};
 
 use crate::{
     BuildLimits, BuildSpec, BuildState, CatalogError, CatalogStore, CatalogWorker, DriveState,
@@ -42,6 +42,11 @@ pub enum BuildStep {
     Requeued(ProfileDriveId),
     /// The drive's build started.
     Started(ProfileDriveId),
+    /// The worker refused to start the drive's build, for a reason other than last time's:
+    /// it waits, with why.
+    Waiting(ProfileDriveId, String),
+    /// The worker refused to start the drive's build for the same reason as last time.
+    StillWaiting(ProfileDriveId),
 }
 
 impl Builder {
@@ -58,7 +63,9 @@ impl Builder {
     }
 
     /// Follows the build that is running, or starts the pending drive that has waited
-    /// longest. A drive whose build couldn't start stays pending, and the error is returned.
+    /// longest. A drive whose build the worker refused to start waits, with why
+    /// ([`DriveState::Waiting`]), and is tried again at the next step; if the worker didn't
+    /// answer, it stays as it was, and the error is returned.
     pub async fn step(&self) -> Result<BuildStep, CatalogError> {
         if let Some(drive) = self.store.building().await?.into_iter().next() {
             let state = match self.worker.build_status(&drive).await? {
@@ -66,6 +73,7 @@ impl Builder {
                 BuildState::Ready(report) => DriveState::Ready(report),
                 BuildState::Failed(failure) => DriveState::Failed(failure),
                 BuildState::Unknown => {
+                    tracing::warn!(%drive, "the worker knew nothing of a build; it waits again");
                     self.store
                         .set_drive_state(&drive, &DriveState::Pending, Timestamp::now())
                         .await?;
@@ -86,7 +94,25 @@ impl Builder {
             inputs: pending.inputs,
             limits: self.limits,
         };
-        self.worker.start_build(&build).await?;
+        let reason = match self.worker.start_build(&build).await {
+            Ok(()) => None,
+            Err(WorkerError::Failed(reason)) => Some(reason),
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(reason) = reason {
+            if pending.refused.as_ref() == Some(&reason) {
+                return Ok(BuildStep::StillWaiting(build.drive));
+            }
+            self.store
+                .set_drive_state(
+                    &build.drive,
+                    &DriveState::Waiting(reason.clone()),
+                    Timestamp::now(),
+                )
+                .await?;
+            tracing::warn!(drive = %build.drive, %reason, "the worker refused to start a build; it waits");
+            return Ok(BuildStep::Waiting(build.drive, reason));
+        }
         self.store
             .set_drive_state(&build.drive, &DriveState::Building, Timestamp::now())
             .await?;

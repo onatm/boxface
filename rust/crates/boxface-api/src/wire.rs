@@ -236,7 +236,12 @@ impl From<Revision> for RevisionView {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum BuildView {
     /// Waiting for the builder.
-    Pending,
+    Pending {
+        /// Why the worker refused to start its build, if it did, such as too little free
+        /// space: it is tried again at each of the builder's steps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waiting: Option<String>,
+    },
     /// Being built.
     Building,
     /// Built.
@@ -264,7 +269,10 @@ pub enum BuildView {
 impl From<DriveState> for BuildView {
     fn from(state: DriveState) -> Self {
         match state {
-            DriveState::Pending => Self::Pending,
+            DriveState::Pending => Self::Pending { waiting: None },
+            DriveState::Waiting(reason) => Self::Pending {
+                waiting: Some(reason),
+            },
             DriveState::Building => Self::Building,
             DriveState::Ready(report) => Self::Ready {
                 closure_mib: report.closure_mib,

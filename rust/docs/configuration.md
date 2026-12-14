@@ -97,7 +97,7 @@ key_file = "/var/lib/boxface/secrets.key"
 
 The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles every `reconcile_every`, steps the builder every `check_every` and prunes every `prune_every`, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
 
-Talking to guests, and its keys, come with exec and terminals in 3d. Per-owner limits come with many users in Phase 4.
+Talking to guests, and its keys, come with exec and terminals in 3d. Per-owner limits come with many users in Phase 4. An idle timeout comes with the first TLS listener open beyond the host: the header timeout stops a client that never finishes a request, and an idle limit must spare event streams, which stay open while an operation runs, so it means closing idle HTTP/1 connections and pinging HTTP/2 ones.
 
 ### Running it
 

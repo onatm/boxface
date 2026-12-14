@@ -27,6 +27,7 @@ struct State {
     calls: Vec<(Step, EnvironmentId)>,
     running: BTreeSet<EnvironmentId>,
     failing: HashMap<Step, String>,
+    refusing_builds: Option<String>,
     unavailable: u32,
     held: HashMap<Step, Arc<Semaphore>>,
     staged: BTreeMap<ImportSource, ImageId>,
@@ -78,6 +79,16 @@ impl FakeWorker {
         self.state().drives.clone()
     }
 
+    /// Refuses to start builds, saying `reason`, until [`accept_builds`](Self::accept_builds).
+    pub fn refuse_builds(&self, reason: &str) {
+        self.state().refusing_builds = Some(reason.to_owned());
+    }
+
+    /// Starts builds again.
+    pub fn accept_builds(&self) {
+        self.state().refusing_builds = None;
+    }
+
     /// The owners whose build caches were removed, in order.
     pub fn caches_removed(&self) -> Vec<OwnerId> {
         self.state().caches_removed.clone()
@@ -102,7 +113,7 @@ impl FakeWorker {
         self.state().failing.remove(&step);
     }
 
-    /// Answers the next `calls` runs as unavailable.
+    /// Answers the next `calls` runs, or builds started, as unavailable.
     pub fn unavailable(&self, calls: u32) {
         self.state().unavailable = calls;
     }
@@ -212,11 +223,18 @@ impl CatalogWorker for FakeWorker {
 
     async fn start_build(&self, build: &BuildSpec) -> Result<(), WorkerError> {
         let mut state = self.state();
+        if state.unavailable > 0 {
+            state.unavailable -= 1;
+            return Err(WorkerError::Unavailable("the fake is unavailable".into()));
+        }
         let drive = &build.drive;
         if state.drives.contains(drive)
             || matches!(state.builds.get(drive), Some(BuildState::Running))
         {
             return Ok(());
+        }
+        if let Some(reason) = &state.refusing_builds {
+            return Err(WorkerError::Failed(reason.clone()));
         }
         if state
             .builds

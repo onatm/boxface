@@ -39,8 +39,8 @@ A profile is kept while a template names it; removing it removes its revisions, 
 
 `Catalog::builder(limits)` makes a `Builder`, which builds drives one at a time in a builder VM with the `BuildLimits` the app states: vCPUs, memory, and how long a build may run. It has no timer: the app calls `step` and `prune` as often as it chooses, from one task.
 
-- `step` follows the build that is running, recording it as ready or failed when it ends, or starts the drive that has waited longest. A build the worker no longer knows of, as after it restarted, is pending again. A build that can't start stays pending, and the error is returned.
-- `prune(grace)` removes the worker's drives that nothing keeps. Kept are each profile's latest ready drive, the drives of environments that aren't deleted, pending and building ones, and any changed within `grace`, so a drive just saved again isn't removed under it. Go's Boxface has a grace of 15 minutes, built in; here the app states it.
+- `step` follows the build that is running, recording it as ready or failed when it ends, or starts the drive that has waited longest. A build the worker no longer knows of, as after it restarted, is pending again. A build the worker refuses to start, such as for too little free space, waits with the worker's reason (`DriveState::Waiting`) and is tried again at each step; the reason is recorded, and logged, only when it changes (`BuildStep::Waiting`, then `BuildStep::StillWaiting`), as Kubernetes keeps an unschedulable pod pending with its reason. Waiting isn't failing: nothing is wrong with the spec, and the build starts once the worker can take it. If the worker doesn't answer, the drive stays as it was and the error is returned.
+- `prune(grace)` removes the worker's drives that nothing keeps. Kept are each profile's latest ready drive, the drives of environments that aren't deleted, pending, waiting and building ones, and any changed within `grace`, so a drive just saved again isn't removed under it. Go's Boxface has a grace of 15 minutes, built in; here the app states it.
 
 ## Templates
 

@@ -202,6 +202,10 @@ pub struct Drive {
 pub enum DriveState {
     /// Waiting for the builder.
     Pending,
+    /// Waiting for the builder, which the worker refused to start the build for: why, such
+    /// as too little free space. The builder tries again at each step, and records the
+    /// reason again only when it changes.
+    Waiting(String),
     /// Being built.
     Building,
     /// Built, on the worker.
@@ -220,6 +224,8 @@ pub struct PendingBuild {
     pub drive: ProfileDriveId,
     /// What it is built from.
     pub inputs: BuildInputs,
+    /// Why the worker refused to start its build last time, if it did.
+    pub refused: Option<String>,
 }
 
 /// What saving a profile did.

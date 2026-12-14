@@ -73,6 +73,15 @@ impl Admin {
     }
 }
 
+/// Whether an owner has a `default` template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultTemplate {
+    /// They saved one.
+    Saved,
+    /// They have none.
+    Unsaved,
+}
+
 /// What a create asks for, before the catalog fills in the rest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -144,10 +153,20 @@ pub enum CatalogError {
     },
     /// The request, the template it names and the owner's `default` leave these out.
     #[error(
-        "{} must be given: in the request, in the template it names, or in the default template",
-        names(.0)
+        "{} must be given: in the request, in the template it names, or in the default \
+         template{}",
+        names(.fields),
+        match .default {
+            DefaultTemplate::Saved => "",
+            DefaultTemplate::Unsaved => ", which isn't saved",
+        }
     )]
-    Missing(Vec<Field>),
+    Missing {
+        /// The fields left out.
+        fields: Vec<Field>,
+        /// Whether the owner has a `default` template, which a client can offer to save.
+        default: DefaultTemplate,
+    },
     /// A prune's grace reaches before the earliest time there is.
     #[error("a grace of {0:?} reaches before the earliest time")]
     GraceTooLong(std::time::Duration),
@@ -439,11 +458,14 @@ impl Catalog {
                 .ok_or_else(|| CatalogError::NoSuchTemplate(name.clone()))?,
             None => Template::default(),
         };
-        let default = self
+        let (default, saved) = match self
             .store
             .template(owner, &TemplateName::default_template())
             .await?
-            .unwrap_or_default();
+        {
+            Some(default) => (default, DefaultTemplate::Saved),
+            None => (Template::default(), DefaultTemplate::Unsaved),
+        };
         let template = choice.given.or(named).or(default);
 
         let mut missing = Vec::new();
@@ -465,7 +487,10 @@ impl Catalog {
             template.memory_mib,
             template.disk_gib,
         ) else {
-            return Err(CatalogError::Missing(missing));
+            return Err(CatalogError::Missing {
+                fields: missing,
+                default: saved,
+            });
         };
         let profile = match template.profile {
             Some(ProfileChoice::Named(name)) => Some(self.ready_drive(principal, name).await?),

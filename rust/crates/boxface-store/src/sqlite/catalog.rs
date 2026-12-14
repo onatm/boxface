@@ -464,7 +464,8 @@ impl CatalogStore for SqliteStore {
         // Drives no revision builds now, and that have no file on the worker, are forgotten;
         // a building or ready one stays until a prune removes it.
         sqlx::query(
-            "DELETE FROM profile_drives WHERE state IN ('pending', 'failed', 'pruned') \
+            "DELETE FROM profile_drives \
+             WHERE state IN ('pending', 'waiting', 'failed', 'pruned') \
              AND id NOT IN (SELECT drive FROM profile_revisions)",
         )
         .execute(&mut *tx)
@@ -489,8 +490,8 @@ impl CatalogStore for SqliteStore {
     async fn next_pending(&self) -> Result<Option<PendingBuild>, StoreError> {
         sqlx::query(
             "SELECT d.id, d.owner, d.flake_nix, d.flake_lock, d.user_nix, \
-             d.dotfiles_repository, d.dotfiles_reference FROM profile_drives d \
-             WHERE d.state = 'pending' \
+             d.dotfiles_repository, d.dotfiles_reference, d.state, d.report \
+             FROM profile_drives d WHERE d.state IN ('pending', 'waiting') \
              AND EXISTS (SELECT 1 FROM profile_revisions r WHERE r.drive = d.id) \
              ORDER BY d.updated_at, d.id LIMIT 1",
         )
@@ -530,7 +531,7 @@ impl CatalogStore for SqliteStore {
              UNION SELECT profile FROM environments \
              WHERE profile IS NOT NULL AND observed_state <> 'deleted' \
              UNION SELECT id FROM profile_drives \
-             WHERE state IN ('pending', 'building') OR updated_at > ?",
+             WHERE state IN ('pending', 'waiting', 'building') OR updated_at > ?",
         )
         .bind(since.as_microsecond())
         .fetch_all(&self.pool)
@@ -691,6 +692,7 @@ fn drive_state(row: &SqliteRow) -> Result<DriveState, StoreError> {
     let state: String = get(row, "state")?;
     Ok(match state.as_str() {
         "pending" => DriveState::Pending,
+        "waiting" => DriveState::Waiting(from_json(row, "report")?),
         "building" => DriveState::Building,
         "ready" => DriveState::Ready(from_json(row, "report")?),
         "failed" => DriveState::Failed(from_json(row, "report")?),
@@ -703,6 +705,7 @@ fn drive_state(row: &SqliteRow) -> Result<DriveState, StoreError> {
 fn state_columns(state: &DriveState) -> Result<(&'static str, Option<String>), StoreError> {
     Ok(match state {
         DriveState::Pending => ("pending", None),
+        DriveState::Waiting(reason) => ("waiting", Some(json(reason)?)),
         DriveState::Building => ("building", None),
         DriveState::Ready(report) => ("ready", Some(json(report)?)),
         DriveState::Failed(failure) => ("failed", Some(json(failure)?)),
@@ -735,6 +738,10 @@ fn pending(row: &SqliteRow) -> Result<PendingBuild, StoreError> {
                 user: get(row, "user_nix")?,
             },
             dotfiles,
+        },
+        refused: match drive_state(row)? {
+            DriveState::Waiting(reason) => Some(reason),
+            _ => None,
         },
     })
 }

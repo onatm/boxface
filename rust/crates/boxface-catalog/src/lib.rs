@@ -35,7 +35,7 @@ mod worker;
 
 pub use build::{BuildFailure, BuildLimits, BuildReport, BuildSpec, BuildState, Storage};
 pub use builder::{BuildStep, Builder};
-pub use catalog::{Admin, Catalog, CatalogError, Choice, Field};
+pub use catalog::{Admin, Catalog, CatalogError, Choice, DefaultTemplate, Field};
 pub use name::{ImageAlias, ImageRef, ImportSource, ProfileName, TemplateName};
 pub use profile::{
     BuildInputs, Dotfiles, Flake, FlakeLock, GitRef, Home, Module, NixAttribute, Packages,

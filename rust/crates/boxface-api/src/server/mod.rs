@@ -11,7 +11,7 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use boxface_catalog::{Catalog, CatalogError};
+use boxface_catalog::{Catalog, CatalogError, DefaultTemplate};
 use boxface_core::{Error, Limits, Refusal, WorkerError};
 
 use crate::Identity;
@@ -156,7 +156,16 @@ fn catalog_failure(error: CatalogError, named: Named) -> Failure {
         CatalogError::ImageInUse { .. } => ErrorCode::ImageInUse,
         CatalogError::ProfileInUse { .. } => ErrorCode::ProfileInUse,
         CatalogError::ProfileNotReady(_) => ErrorCode::ProfileNotReady,
-        CatalogError::Missing(_) => ErrorCode::InvalidRequest,
+        CatalogError::Missing {
+            default: DefaultTemplate::Unsaved,
+            ..
+        } => {
+            return Failure(ApiError::new(
+                ErrorCode::InvalidRequest,
+                format!("{error}; save one with PUT /v1/templates/default"),
+            ));
+        }
+        CatalogError::Missing { .. } => ErrorCode::InvalidRequest,
         CatalogError::Worker(WorkerError::Unavailable(_)) => ErrorCode::WorkerUnavailable,
         CatalogError::Worker(_) => ErrorCode::WorkerFailed,
         _ => {

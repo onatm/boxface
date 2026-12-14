@@ -22,7 +22,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 | Route | What it does |
 | --- | --- |
-| `POST /v1/environments` | creates an environment: `{"name", "template"?, "image"?, "profile"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`. What it leaves out comes from the template it names, then the caller's `default`; a field still missing is `400`, naming every one, and a profile left out everywhere is none. `image` is an id (`sha256:...`) or an alias, and `profile` a profile's name, or `null` for none, whose latest ready drive it gets: both looked up now, and `409 profile_not_ready` if the profile has no ready drive. `202` with the operation, and its URL in `Location` |
+| `POST /v1/environments` | creates an environment: `{"name", "template"?, "image"?, "profile"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`. What it leaves out comes from the template it names, then the caller's `default`; a field still missing is `400`, naming every one, and saying how to save a `default` if the caller has none; a profile left out everywhere is none. `image` is an id (`sha256:...`) or an alias, and `profile` a profile's name, or `null` for none, whose latest ready drive it gets: both looked up now, and `409 profile_not_ready` if the profile has no ready drive. `202` with the operation, and its URL in `Location` |
 | `GET /v1/environments`, `GET /v1/environments/{id}` | the caller's environments that aren't deleted; one, deleted or not, with the caller's `role` |
 | `POST /v1/environments/{id}/start`, `.../stop` | `202` with the operation |
 | `DELETE /v1/environments/{id}?disk=retain\|purge` | `202` with the operation. What happens to the disk is always stated: there is no default |
@@ -36,7 +36,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `GET /v1/templates`, `GET /v1/templates/{name}` | the caller's templates, by name; one |
 | `PUT /v1/templates/{name}`, `DELETE ...` | saves one of the caller's templates, `{"image"?, "vcpus"?, "memory_mib"?, "disk_gib"?, "profile"?}`, made or replaced; or removes it. Its image and profile must be there now; `"profile": null` is none |
 | `GET /v1/profiles` | the caller's profiles, by name, each with its latest revision |
-| `GET /v1/profiles/{name}` | one, with its revisions, newest first: each with its `spec`, its `drive`, and its `build`: `{"state": "pending"}`, `"building"`, `"ready"` (with `closure_mib`, `dotfiles_commit` and `log_tail`), `"failed"` (with `error` and `log_tail`) or `"pruned"` |
+| `GET /v1/profiles/{name}` | one, with its revisions, newest first: each with its `spec`, its `drive`, and its `build`: `{"state": "pending"}`, with `waiting` saying why if the worker refused to start its build, such as for too little free space; `"building"`, `"ready"` (with `closure_mib`, `dotfiles_commit` and `log_tail`), `"failed"` (with `error` and `log_tail`) or `"pruned"` |
 | `PUT /v1/profiles/{name}` | saves a spec to one of the caller's profiles, made if it is new: `{"home": {"packages": [...]} or {"module": "..."}, "unfree": "refused" or "allowed", "dotfiles"?: {"repository", "reference"?}}`. `201` with a new revision; `200` if the latest builds the same drive already, which is built again if it failed or was pruned |
 | `DELETE /v1/profiles/{name}` | removes one of the caller's profiles and its revisions; `409 profile_in_use` names the templates that name it |
 | `GET /v1/storage` | how the worker's storage is used, in bytes: `total`, `free`, `images`, `profile_drives`, `build_caches`, `data_disks`. Admin |
