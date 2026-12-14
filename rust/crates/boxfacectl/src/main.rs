@@ -5,6 +5,7 @@
 mod config;
 mod connect;
 mod detach;
+mod ssh;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -26,10 +27,10 @@ use serde::Serialize;
 use crate::config::{Config, Server};
 use crate::connect::{Ended, Forward};
 
-type Failure = Box<dyn std::error::Error>;
+pub(crate) type Failure = Box<dyn std::error::Error>;
 
 /// What a command ended with, past what it printed.
-enum Outcome {
+pub(crate) enum Outcome {
     Done,
     /// Ctrl-C stopped it following an operation, which goes on.
     Interrupted,
@@ -109,6 +110,21 @@ enum Command {
         /// PORT:GUESTPORT; repeatable.
         #[arg(long = "forward")]
         forwards: Vec<Forward>,
+    },
+    /// Relay SSH to an environment's sshd, on stdin and stdout, starting it if stopped: the
+    /// ProxyCommand `ssh-config` writes.
+    SshProxy {
+        /// The environment's name or id.
+        environment: String,
+    },
+    /// Print a Host block for each environment, or those named, for ~/.ssh/config to Include.
+    /// `ssh NAME.boxface` then reaches it through the API.
+    SshConfig {
+        /// The user to sign in as, the image's.
+        #[arg(long)]
+        user: String,
+        /// Environments' names; else every one.
+        environments: Vec<String>,
     },
     /// The environments.
     List,
@@ -333,6 +349,10 @@ async fn run(cli: Cli) -> Result<Outcome, Failure> {
         } => {
             let terminal = terminal.unwrap_or_else(|| config.connect.terminal.clone());
             connect(&client, &config, &environment, &terminal, &forwards).await
+        }
+        Command::SshProxy { environment } => ssh::proxy(&client, &environment).await,
+        Command::SshConfig { user, environments } => {
+            ssh::config(&client, &path, &user, &environments).await
         }
         Command::List => {
             let environments = client.environments().await?;
@@ -834,13 +854,12 @@ fn ask_amounts() -> Result<Option<(u32, u32, u32)>, Failure> {
     Ok(Some((vcpus, memory, disk)))
 }
 
-async fn connect(
+/// An environment, started first when it isn't running; `None` when Ctrl-C stopped following
+/// the start, which goes on. What it says goes to stderr.
+pub(crate) async fn running(
     client: &ApiClient,
-    config: &Config,
     name: &str,
-    terminal: &str,
-    forwards: &[Forward],
-) -> Result<Outcome, Failure> {
+) -> Result<Option<EnvironmentView>, Failure> {
     let environment = resolve(client, name).await?;
     match environment.observed {
         ObservedState::Running => {}
@@ -849,10 +868,23 @@ async fn connect(
             eprintln!("{} is {}; starting it", environment.name, observed(other));
             let accepted = client.start(environment.id, Some(&key()?)).await?;
             if let Outcome::Interrupted = follow_to_end(client, accepted.id).await? {
-                return Ok(Outcome::Interrupted);
+                return Ok(None);
             }
         }
     }
+    Ok(Some(environment))
+}
+
+async fn connect(
+    client: &ApiClient,
+    config: &Config,
+    name: &str,
+    terminal: &str,
+    forwards: &[Forward],
+) -> Result<Outcome, Failure> {
+    let Some(environment) = running(client, name).await? else {
+        return Ok(Outcome::Interrupted);
+    };
     let mut forwarding =
         connect::forward(client, environment.id, forwards, &config.connect.forwards).await?;
     let ended = connect::attach(client, environment.id, terminal, &config.terminal).await;

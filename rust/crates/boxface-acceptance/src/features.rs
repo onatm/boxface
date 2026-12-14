@@ -10,7 +10,7 @@ use boxface_client::{Background, Signal};
 use boxface_core::EnvironmentId;
 use boxface_proto::{Argv, GuestPath, ProcessName};
 use boxface_secrets::Variable;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
 use crate::Fallible;
 use crate::guest::sh;
@@ -24,7 +24,7 @@ const PORT: u16 = 7000;
 /// How long a secret may take to reach programs: the server gives them out on a timer.
 const SECRET_WAIT: Duration = Duration::from_secs(120);
 
-/// Runs G1 to G4 on the first guest.
+/// Runs G1 to G5 on the first guest.
 pub async fn run(s: &mut Suite, guests: &Guests) -> Fallible<()> {
     let id = guests.first;
     s.report.section("G1: the guest agent, through the API");
@@ -36,6 +36,7 @@ pub async fn run(s: &mut Suite, guests: &Guests) -> Fallible<()> {
     ));
     terminal(s, id).await?;
     port(s, id).await?;
+    sshd(s, id).await?;
     secrets(s, id).await
 }
 
@@ -139,6 +140,26 @@ async fn port(s: &mut Suite, id: EnvironmentId) -> Fallible<()> {
         matches!(read, Ok(Ok(_))) && String::from_utf8_lossy(&answer).contains("acceptance-port"),
     );
     guest.stop(&name, Signal::Terminate).await?;
+    Ok(())
+}
+
+/// What `boxfacectl ssh-proxy` relays to: the image's sshd, through a port stream.
+async fn sshd(s: &mut Suite, id: EnvironmentId) -> Fallible<()> {
+    s.report.section("G5: sshd, through the API");
+    let stream = s.client.port(id, 22).await?;
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let relay = tokio::spawn(stream.relay(theirs));
+    let mut banner = String::new();
+    let read = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::io::BufReader::new(ours).read_line(&mut banner),
+    )
+    .await;
+    relay.abort();
+    s.report.check(
+        "it answers with its banner",
+        matches!(read, Ok(Ok(_))) && banner.starts_with("SSH-2.0-"),
+    );
     Ok(())
 }
 

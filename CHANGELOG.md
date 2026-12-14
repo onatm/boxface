@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **SSH through the API.** `boxfacectl ssh-proxy NAME` relays an environment's sshd on stdin and stdout, starting it if stopped, and `boxfacectl ssh-config --user USER` prints `Host` blocks that use it as their `ProxyCommand`, for `~/.ssh/config` to `Include`. `ssh`, `scp`, `rsync` and editors' remote modes reach environments with no port open on the host. See `rust/docs/boxfacectl.md`.
 - **The acceptance suite.** `boxface-acceptance` checks an installed host end to end, as root on it: Go's lifecycle, network, audit and recovery checks, and what the Rust version added, terminals, port forwards, secrets, image imports and profiles. See `rust/docs/install.md`.
 - **Installing.** `rust/deploy/install.sh` installs or upgrades Boxface on any host with KVM: the `boxface` and `boxface-vm` users, the state directories, the binaries, `boxface.service` and `boxface-worker.service`. It writes both configuration files once, never changing them after, and stops when Firecracker is missing or `network.pool` overlaps one of the host's routes. `boxface-worker` takes `serve <config>` or `init <config>`, which writes a complete `worker.toml`; the files both `init`s write put the worker's socket in `/run/boxface-worker` and the server's database and key in `/var/lib/boxface/server`; `images/profile-images.sh` builds a base image with the Rust guest agent (`BOXFACE_GUEST`). See `rust/docs/install.md`.
 - **The secrets page.** `boxface_api::secrets_page` serves `/secrets`, where a secret's value is entered in a browser: plain HTML with no JavaScript, making, replacing, scoping and removing secrets, a value never shown back. A form sent from another site is refused by `Sec-Fetch-Site` or `Origin`, and every answer forbids framing, caching and loading from elsewhere. The server merges it, so every listener serves it with its own identity. `boxfacectl secret list|scope|remove`.
@@ -43,6 +44,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **Values through the API.** `PUT /v1/secrets/{variable}`, `wire::SaveSecret`, `ApiClient::save_secret` and `SavedSecret`: a value is entered on the secrets page.
 ### Fixed
 
+- **Port streams held back what didn't end a line.** `PortStream::relay` now flushes what it writes to the local side, so a buffered writer such as stdout passes on binary data at once.
 - **A worker restart in the middle of a step.** A worker call cut off when the worker stopped mid-way, such as a delete's `StopVm` during a restart, put the environment in `error` with its VM still running. `WorkerClient` now reports it as `WorkerError::Unavailable`, so the step waits for the worker and runs again, like one the worker refused.
 - **Stopping a VM.** The worker reads Firecracker's answer to its shutdown request: a refusal, a broken answer or none at all is logged with why, where before a refusal looked like success.
 
