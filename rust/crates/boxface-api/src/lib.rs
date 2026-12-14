@@ -1,8 +1,9 @@
 //! Boxface's HTTP API.
 //!
 //! The routes are routers an app composes: `environments` over a
-//! [`Boxface`](boxface_core::Boxface) and a [`Catalog`](boxface_catalog::Catalog), `catalog`,
-//! `secrets` over [`Secrets`](boxface_secrets::Secrets), and `host`. An app nests the ones it has, next to its
+//! [`Boxface`](boxface_core::Boxface) and a [`Catalog`](boxface_catalog::Catalog), `guests`
+//! over a `Guests` that reaches each environment's guest agent, `catalog`, `secrets` over
+//! [`Secrets`](boxface_secrets::Secrets), and `host`. An app nests the ones it has, next to its
 //! own, and serves them with `serve` on `Listener`s: Unix sockets and TCP, with TLS from
 //! certificate files. Each listener has one [`Identity`], which every route but `GET /health`
 //! asks who called; a request it doesn't recognise is `401`.
@@ -19,6 +20,6 @@ mod server;
 pub use identity::{Authority, Caller, Identity, IdentityError, Peer};
 #[cfg(feature = "server")]
 pub use server::{
-    Listener, ListenerIdentity, ServeError, Tls, TlsError, Transport, catalog, environments, host,
-    secrets, serve,
+    GuestError, Guests, Listener, ListenerIdentity, ServeError, Tls, TlsError, Transport, catalog,
+    environments, guests, host, secrets, serve,
 };

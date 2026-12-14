@@ -20,15 +20,19 @@ use std::time::Duration;
 
 use boxface_api::wire::{
     ApiError, BindSecret, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
-    IDEMPOTENCY_KEY, ImageView, ImportImage, OperationEvent, OperationView, PointAlias,
-    ProfileHistory, ProfileView, SaveSecret, SecretView, StagedImageView, StepDone, StorageView,
-    TemplateView,
+    IDEMPOTENCY_KEY, ImageView, ImportImage, ListeningPortView, OperationEvent, OperationView,
+    PointAlias, ProfileHistory, ProfileView, SaveSecret, SecretView, StagedImageView, StepDone,
+    StorageView, TemplateView, TerminalOpen, TerminalSize, TerminalView,
 };
 use boxface_catalog::{ImageAlias, ImportSource, ProfileName, ProfileSpec, Template, TemplateName};
 use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
 use boxface_secrets::{Bindings, SecretName, SecretValue};
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
+
+mod guests;
+
+pub use guests::{PortStream, Terminal, TerminalEvent, TerminalInput, TerminalOutput};
 
 /// Where the API is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +48,8 @@ pub enum Endpoint {
 #[derive(Debug)]
 pub struct ApiClientBuilder {
     endpoint: Endpoint,
-    http: reqwest::ClientBuilder,
+    connect_timeout: Duration,
+    roots: Vec<reqwest::Certificate>,
 }
 
 impl ApiClientBuilder {
@@ -52,31 +57,54 @@ impl ApiClientBuilder {
     /// certificate of its own making.
     pub fn root_certificate(mut self, pem: &[u8]) -> Result<Self, ClientError> {
         let certificate = reqwest::Certificate::from_pem(pem).map_err(ClientError::Transport)?;
-        self.http = self.http.add_root_certificate(certificate);
+        self.roots.push(certificate);
         Ok(self)
     }
 
     /// The client.
     pub fn build(self) -> Result<ApiClient, ClientError> {
-        let (http, base) = match self.endpoint {
+        let base = match &self.endpoint {
             // The host is ignored on a Unix socket; it only makes the URLs whole.
-            Endpoint::Unix(path) => (
-                self.http.unix_socket(path),
-                Url::parse("http://boxface/").map_err(|e| ClientError::Decode(e.to_string()))?,
-            ),
-            Endpoint::Url(url) => (self.http, url),
+            Endpoint::Unix(_) => {
+                Url::parse("http://boxface/").map_err(|e| ClientError::Decode(e.to_string()))?
+            }
+            Endpoint::Url(url) => url.clone(),
+        };
+        let http = |http1_only: Http1| {
+            let mut http = reqwest::Client::builder().connect_timeout(self.connect_timeout);
+            for root in &self.roots {
+                http = http.add_root_certificate(root.clone());
+            }
+            if let Endpoint::Unix(path) = &self.endpoint {
+                http = http.unix_socket(path.clone());
+            }
+            if let Http1::Only = http1_only {
+                http = http.http1_only();
+            }
+            http.build().map_err(ClientError::Transport)
         };
         Ok(ApiClient {
-            http: http.build().map_err(ClientError::Transport)?,
+            http: http(Http1::OrHttp2)?,
+            upgrades: http(Http1::Only)?,
             base,
         })
     }
+}
+
+/// Which HTTP versions a client of the builder's speaks.
+enum Http1 {
+    /// HTTP/1.1 only, which a WebSocket's upgrade needs.
+    Only,
+    /// HTTP/2 too, when the server offers it.
+    OrHttp2,
 }
 
 /// A client of Boxface's API. Cloning it shares its connections.
 #[derive(Clone, Debug)]
 pub struct ApiClient {
     http: reqwest::Client,
+    /// For WebSockets, which upgrade an HTTP/1.1 request.
+    upgrades: reqwest::Client,
     base: Url,
 }
 
@@ -86,7 +114,8 @@ impl ApiClient {
     pub fn builder(endpoint: Endpoint, connect_timeout: Duration) -> ApiClientBuilder {
         ApiClientBuilder {
             endpoint,
-            http: reqwest::Client::builder().connect_timeout(connect_timeout),
+            connect_timeout,
+            roots: Vec::new(),
         }
     }
 
@@ -378,6 +407,82 @@ impl ApiClient {
         })
     }
 
+    /// `GET /v1/environments/{id}/terminals`: the terminals open in a running environment.
+    pub async fn terminals(
+        &self,
+        environment: EnvironmentId,
+    ) -> Result<Vec<TerminalView>, ClientError> {
+        json(self.request(
+            Method::GET,
+            &format!("/v1/environments/{environment}/terminals"),
+        )?)
+        .await
+    }
+
+    /// Attaches to the terminal `name` in a running environment, with this client's window,
+    /// opening it with `open` when it isn't open. Without `open`, a terminal that isn't open
+    /// is [`ClientError::Closed`] with [`close::NOT_FOUND`](boxface_api::wire::close::NOT_FOUND).
+    pub async fn attach(
+        &self,
+        environment: EnvironmentId,
+        name: &str,
+        size: TerminalSize,
+        open: Option<TerminalOpen>,
+    ) -> Result<Terminal, ClientError> {
+        let socket = guests::upgrade(
+            self.upgrade(&format!("/v1/environments/{environment}/terminals/{name}"))?,
+        )
+        .await?;
+        Terminal::attach(socket, size, open).await
+    }
+
+    /// `DELETE /v1/environments/{id}/terminals/{name}`: kills a terminal's program; its
+    /// clients see it exit.
+    pub async fn close_terminal(
+        &self,
+        environment: EnvironmentId,
+        name: &str,
+    ) -> Result<(), ClientError> {
+        let path = format!("/v1/environments/{environment}/terminals/{name}");
+        send(self.request(Method::DELETE, &path)?).await?;
+        Ok(())
+    }
+
+    /// `GET /v1/environments/{id}/ports`: the TCP ports something listens on in a running
+    /// environment's guest.
+    pub async fn listening(
+        &self,
+        environment: EnvironmentId,
+    ) -> Result<Vec<ListeningPortView>, ClientError> {
+        json(self.request(
+            Method::GET,
+            &format!("/v1/environments/{environment}/ports"),
+        )?)
+        .await
+    }
+
+    /// A connection to `port` on a running environment's `127.0.0.1`, which
+    /// [`PortStream::relay`] relays a local connection to. `404` when nothing listens there.
+    pub async fn port(
+        &self,
+        environment: EnvironmentId,
+        port: u16,
+    ) -> Result<PortStream, ClientError> {
+        let path = format!("/v1/environments/{environment}/ports/{port}");
+        Ok(PortStream::new(
+            guests::upgrade(self.upgrade(&path)?).await?,
+        ))
+    }
+
+    /// A request to upgrade to a WebSocket, on the HTTP/1.1 client.
+    fn upgrade(&self, path: &str) -> Result<RequestBuilder, ClientError> {
+        let url = self
+            .base
+            .join(path.trim_start_matches('/'))
+            .map_err(|e| ClientError::Decode(e.to_string()))?;
+        Ok(self.upgrades.get(url))
+    }
+
     /// Waits for an operation to end, and returns it.
     pub async fn wait(&self, id: OperationId) -> Result<OperationView, ClientError> {
         let mut events = self.events(id, 0).await?;
@@ -404,8 +509,16 @@ async fn send(request: RequestBuilder) -> Result<Response, ClientError> {
     if response.status().is_success() {
         return Ok(response);
     }
+    Err(failure(response).await)
+}
+
+/// An answer that isn't what was asked for, as its [`ApiError`].
+pub(crate) async fn failure(response: Response) -> ClientError {
     let status = response.status();
-    let bytes = response.bytes().await.map_err(ClientError::Transport)?;
+    let bytes = match response.bytes().await {
+        Ok(bytes) => bytes,
+        Err(e) => return ClientError::Transport(e),
+    };
     let error = serde_json::from_slice::<ErrorBody>(&bytes)
         .map(|body| body.error)
         .unwrap_or_else(|_| ApiError {
@@ -417,7 +530,7 @@ async fn send(request: RequestBuilder) -> Result<Response, ClientError> {
             message: format!("{status}: {}", String::from_utf8_lossy(&bytes)),
             retryable: false,
         });
-    Err(ClientError::Api(error))
+    ClientError::Api(error)
 }
 
 async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, ClientError> {
@@ -538,6 +651,15 @@ pub enum ClientError {
     /// The request didn't reach the API, or its answer didn't come back.
     #[error("reaching the API: {0}")]
     Transport(reqwest::Error),
+    /// A WebSocket broke, or the server closed it for a reason, with one of
+    /// [`close`](boxface_api::wire::close)'s codes.
+    #[error("the WebSocket closed: {code} {reason}")]
+    Closed {
+        /// Its close code; `1006` when it broke without one.
+        code: u16,
+        /// Why.
+        reason: String,
+    },
     /// The answer wasn't what this client understands.
     #[error("reading the API's answer: {0}")]
     Decode(String),

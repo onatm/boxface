@@ -8,6 +8,7 @@
 //! - `boxface key <path>` makes a secrets key, mode 0600, refusing to replace one.
 
 mod config;
+mod guests;
 mod init;
 
 use std::io::IsTerminal;
@@ -103,6 +104,7 @@ async fn serve(path: &Path) -> Result<(), Failure> {
     let catalog = Catalog::new(store.clone(), worker.clone(), lock);
     let builder = catalog.builder(config.builds.limits);
     let secrets = Secrets::new(store.clone(), KeyFile::open(&config.secrets_key)?);
+    let guests = std::sync::Arc::new(guests::WorkerGuests::new(worker.clone(), config.guest));
     let boxface = Boxface::builder(store, worker, NoSharing)
         .limits(config.limits)
         .retry_every(config.lifecycle.retry_every)
@@ -110,6 +112,7 @@ async fn serve(path: &Path) -> Result<(), Failure> {
 
     let app = axum::Router::new()
         .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
+        .merge(boxface_api::guests(boxface.clone(), guests))
         .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::secrets(secrets))
         .merge(boxface_api::host(config.limits));

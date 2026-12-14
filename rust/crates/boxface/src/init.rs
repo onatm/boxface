@@ -14,6 +14,13 @@ sqlite = { path = "/var/lib/boxface/boxface.db" }
 socket = "/run/boxface/worker.sock"
 connect_timeout = "5s"
 
+[guest]
+# Reaching each running environment's guest agent, for terminals and ports: how long
+# connecting may take, and how often an idle connection is pinged. The worker says where each
+# is; this server's user must be in the worker's `guest.group`.
+connect_timeout = "5s"
+keepalive = "30s"
+
 # Each listener has one transport (unix; tcp, on loopback only; or tls, with a certificate
 # and key) and one identity (local, every caller on this host; or tailscale).
 [[listeners]]

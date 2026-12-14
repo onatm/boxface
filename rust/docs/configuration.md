@@ -28,6 +28,13 @@ sqlite = { path = "/var/lib/boxface/boxface.db" }
 socket = "/run/boxface/worker.sock"
 connect_timeout = "5s"
 
+[guest]
+# Reaching each running environment's guest agent, for terminals and ports: how long
+# connecting may take, and how often an idle connection is pinged. The worker says where each
+# is; this server's user must be in the worker's `guest.group`.
+connect_timeout = "5s"
+keepalive = "30s"
+
 # Each listener has one transport (unix; tcp, on loopback only; or tls, with a certificate
 # and key) and one identity (local, every caller on this host; or tailscale).
 [[listeners]]
@@ -79,6 +86,7 @@ key_file = "/var/lib/boxface/secrets.key"
 | --- | --- |
 | `database.sqlite.path` | the SQLite file; made on the first start. Postgres comes in Phase 3h |
 | `worker.socket`, `worker.connect_timeout` | the worker's Unix socket, and how long connecting to it may take |
+| `guest.connect_timeout`, `guest.keepalive` | how long connecting to an environment's guest agent may take, and how often an idle connection to it is pinged. The worker says where each is; the server's user must be in the worker's `guest.group` |
 | `listeners` | where the API listens: one or more, each with one transport and one identity |
 | `listeners[].unix` | a Unix socket: `path`, a socket there from before replaced; `mode`, in octal, never letting others open it; and the `group` that owns it |
 | `listeners[].tcp` | plain HTTP on `address`, which must be loopback |
@@ -97,7 +105,7 @@ key_file = "/var/lib/boxface/secrets.key"
 
 The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles every `reconcile_every`, steps the builder every `check_every` and prunes every `prune_every`, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
 
-Talking to guests, and its keys, come with exec and terminals in 3d. Per-owner limits come with many users in Phase 4. An idle timeout comes with the first TLS listener open beyond the host: the header timeout stops a client that never finishes a request, and an idle limit must spare event streams, which stay open while an operation runs, so it means closing idle HTTP/1 connections and pinging HTTP/2 ones.
+Commands and files in a guest through the API come with the guest agent's tunnel, later in 3d. Per-owner limits come with many users in Phase 4. An idle timeout comes with the first TLS listener open beyond the host: the header timeout stops a client that never finishes a request, and an idle limit must spare event streams, which stay open while an operation runs, so it means closing idle HTTP/1 connections and pinging HTTP/2 ones.
 
 ### Running it
 
