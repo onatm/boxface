@@ -123,6 +123,7 @@ async fn unbootable(s: &mut Suite, r1: EnvironmentId) -> Fallible<()> {
         Imported::New(view) | Imported::Existing(view) => view.id,
     };
     s.report.check("it imports", true);
+    std::fs::remove_dir_all(&staged)?;
     let spec = s.spec("r4", ImageRef::Id(imported.clone()), 512)?;
     let created = s.create(&spec, &s.key("r4")?).await?;
     let r4 = created.environment;

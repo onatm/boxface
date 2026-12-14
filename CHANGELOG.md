@@ -46,6 +46,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **R4 left its staged image.** `boxface-acceptance` removes the directory it stages for the import that doesn't boot, which the import copies and leaves.
 - **Port streams held back what didn't end a line.** `PortStream::relay` now flushes what it writes to the local side, so a buffered writer such as stdout passes on binary data at once.
 - **A worker restart in the middle of a step.** A worker call cut off when the worker stopped mid-way, such as a delete's `StopVm` during a restart, put the environment in `error` with its VM still running. `WorkerClient` now reports it as `WorkerError::Unavailable`, so the step waits for the worker and runs again, like one the worker refused.
 - **Stopping a VM.** The worker reads Firecracker's answer to its shutdown request: a refusal, a broken answer or none at all is logged with why, where before a refusal looked like success.
