@@ -43,6 +43,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 - **Values through the API.** `PUT /v1/secrets/{variable}`, `wire::SaveSecret`, `ApiClient::save_secret` and `SavedSecret`: a value is entered on the secrets page.
 - **The Go version.** `boxface-api`, `boxface-worker` and `boxfacectl` in Go, their install in `deploy/`, the shell acceptance scripts in `test/`, the Go tasks, and the Go CI and release workflows. The Rust version replaces them. CI runs the Rust checks on every pull request, and its `check` job, which needs the others, is the one `main` requires.
+- **Research and Go's design docs.** `docs/` and `experiments/` leave the repository, for `../boxface-research`; the history keeps them, and what still holds is in `rust/docs`.
 - **Go's guest pieces.** Images lose `boxface-run` and its shell hook, and the keys drive (`boxface-keys`, `/run/boxface/authorized_keys`): sshd reads keys from `~/.ssh/authorized_keys` only. The worker gives a VM no keys drive, so the profile drive is `vdc`, mounted by its label. Images built before this need rebuilding.
 
 ### Fixed

@@ -6,14 +6,7 @@ Boxface is written in Rust, in the Cargo workspace in `rust/`; see [`rust/README
 
 ## Project Documentation
 
-Consult docs only when relevant to the task:
-
-- [Architecture](./docs/ARCHITECTURE.md) - system design, boundaries, data flow, metadata model
-- [Roadmap](./docs/ROADMAP.md) - outcomes, horizons, and what is deliberately not prioritized
-- [Design Docs](./docs/designs/) - canonical component design docs
-- [Feature Docs](./docs/features/) - feature behavior and product decisions
-- Research Docs (`docs/research/`) - spike and measurement results, named `YYYY-MM-<topic>.md`; create the directory with the first result
-- Rust docs (`rust/docs/`) - the Rust version's [philosophy](./rust/docs/philosophy.md), [guest protocol](./rust/docs/guest-protocol.md) and [configuration](./rust/docs/configuration.md)
+Consult docs only when relevant to the task. They are in `rust/docs/`, listed in [`rust/README.md`](./rust/README.md#documentation); start with the [philosophy](./rust/docs/philosophy.md). Research results and the Go version's design docs are kept outside the repository, in `../boxface-research`.
 
 ## Operating Principles
 
@@ -52,7 +45,7 @@ Consult docs only when relevant to the task:
 - Use Context7 for official documentation and Exa for discovery/recency.
 - `librarian`: external library research; keep guidance tech-agnostic unless the user specifies a stack.
 - `architect`: planning and architecture guidance; may delegate deep external research to `librarian`.
-- `scribbler`: maintain docs (design docs, feature docs, READMEs, and architecture).
+- `scribbler`: maintain docs (`rust/docs/` and the READMEs).
 - `ui-ux-reviewer`: review UI/UX for usability, accessibility, and consistency.
 
 ## Development Workflow
@@ -79,9 +72,8 @@ Consult docs only when relevant to the task:
 
 After implementing any feature or component:
 - [ ] Run relevant tests/lint/build commands
-- [ ] Record feasibility and measurement results in `docs/research/`
+- [ ] Record feasibility and measurement results in `../boxface-research/docs/research/`, named `YYYY-MM-<topic>.md`
 - [ ] Update docs when contracts, state, workflow, or behavior changes
-- [ ] Move a validated proposal in [Architecture](./docs/ARCHITECTURE.md#decision-status) from proposed to decided
 
 ### Code Style and Component Boundaries
 
