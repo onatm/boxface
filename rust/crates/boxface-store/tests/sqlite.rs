@@ -4,7 +4,7 @@
 
 use boxface_core::{LifecycleStore, Step, Timestamp};
 use boxface_store::SqliteStore;
-use boxface_testing::{CatalogChecks, StoreChecks};
+use boxface_testing::{CatalogChecks, SecretChecks, StoreChecks};
 
 #[tokio::test]
 async fn an_in_memory_store_passes_the_store_checks() {
@@ -18,6 +18,13 @@ async fn an_in_memory_store_passes_the_catalog_checks() {
     let report = CatalogChecks::run(|| async { SqliteStore::memory().await.unwrap() }).await;
     report.assert_passed();
     assert_eq!(report.passed().len(), 17);
+}
+
+#[tokio::test]
+async fn an_in_memory_store_passes_the_secret_checks() {
+    let report = SecretChecks::run(|| async { SqliteStore::memory().await.unwrap() }).await;
+    report.assert_passed();
+    assert_eq!(report.passed().len(), 5);
 }
 
 #[tokio::test]

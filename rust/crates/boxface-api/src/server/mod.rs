@@ -2,6 +2,7 @@
 
 mod catalog;
 mod environments;
+mod secrets;
 mod serve;
 
 use std::sync::Arc;
@@ -31,16 +32,28 @@ pub fn environments(boxface: boxface_core::Boxface, catalog: Catalog) -> Router 
     guarded(environments::router(boxface, catalog))
 }
 
-/// The catalog: images and aliases, which anyone may list and only an admin may change, and
-/// the caller's own templates.
+/// The catalog: images and aliases, which anyone may list and only an admin may change; the
+/// caller's own templates and profiles; and the host's storage.
 ///
 /// - `GET /v1/images`; `POST /v1/images`, `GET /v1/images/staged`, `DELETE /v1/images/{id}`;
 /// - `PUT /v1/image-aliases/{name}`, `DELETE /v1/image-aliases/{name}`;
-/// - `GET /v1/templates`, and `GET`, `PUT` and `DELETE /v1/templates/{name}`.
+/// - `GET /v1/templates`, and `GET`, `PUT` and `DELETE /v1/templates/{name}`;
+/// - `GET /v1/profiles`, and `GET`, `PUT` and `DELETE /v1/profiles/{name}`;
+/// - `GET /v1/storage`, for an admin, and `DELETE /v1/storage/build-cache`, the caller's own.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called.
 pub fn catalog(catalog: Catalog) -> Router {
     guarded(catalog::router(catalog))
+}
+
+/// The caller's own secrets, whose values are written and never read back:
+///
+/// - `GET /v1/secrets`, and `GET`, `PUT` and `DELETE /v1/secrets/{name}`;
+/// - `PUT /v1/secrets/{name}/bindings`.
+///
+/// Every route asks the request's [`ListenerIdentity`] who called.
+pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
+    guarded(secrets::router(secrets))
 }
 
 /// The host: `GET /v1/capabilities` (the version and `limits`), which asks the request's

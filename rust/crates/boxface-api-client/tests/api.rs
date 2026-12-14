@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use boxface_api::wire::{BuildView, CreateEnvironment, ErrorCode, OperationEvent, StepDone};
 use boxface_api::{Authority, Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
-use boxface_api_client::{ApiClient, ClientError, Endpoint, Imported, SavedProfile};
+use boxface_api_client::{ApiClient, ClientError, Endpoint, Imported, SavedProfile, SavedSecret};
 use boxface_catalog::{
     Added, Admin, BuildLimits, BuildReport, BuildState, BuildStep, Builder, Catalog, Home,
     ImageAlias, ImageRef, ImportSource, Packages, ProfileChoice, ProfileName, ProfileSpec, Storage,
@@ -19,6 +19,7 @@ use boxface_core::{
     async_trait,
 };
 use boxface_identity::Local;
+use boxface_secrets::{Bindings, KeyFile, SecretName, SecretValue, Secrets};
 use boxface_store::SqliteStore;
 use boxface_testing::{FakeWorker, flake_lock, image_id};
 use tokio::sync::oneshot;
@@ -62,12 +63,16 @@ async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder) {
         .point_alias(&admin, &main_alias(), &image.id)
         .await
         .unwrap();
+    let keys = tempfile::tempdir().unwrap();
+    let keeper = KeyFile::create(&keys.path().join("secrets.key")).unwrap();
+    let secrets = Secrets::new(store.clone(), keeper);
     let boxface = Boxface::builder(store, worker.clone(), NoSharing)
         .limits(limits)
         .build();
     let app = axum::Router::new()
         .merge(boxface_api::environments(boxface, catalog.clone()))
         .merge(boxface_api::catalog(catalog))
+        .merge(boxface_api::secrets(secrets))
         .merge(boxface_api::host(limits));
     (app, worker, builder)
 }
@@ -790,4 +795,51 @@ async fn the_admin_sees_the_hosts_storage() {
     let storage = served.client.storage().await.unwrap();
     assert_eq!(storage.free, 60 << 30);
     assert_eq!(storage.build_caches, 3 << 30);
+}
+
+#[tokio::test]
+async fn a_secret_is_written_through_the_api_and_never_read_back() {
+    let served = local().await;
+    let client = &served.client;
+    let github = SecretName::try_from("github").unwrap();
+    let value = SecretValue::try_from("ghp_never-shown").unwrap();
+    let gh: Bindings =
+        serde_json::from_str(r#"[{"consumer": "gh", "variable": "GH_TOKEN"}]"#).unwrap();
+    let SavedSecret::New(saved) = client.save_secret(&github, &value, &gh).await.unwrap() else {
+        panic!("expected a new secret");
+    };
+    assert_eq!(saved.bindings, gh);
+    assert!(matches!(
+        client.save_secret(&github, &value, &gh).await.unwrap(),
+        SavedSecret::Replaced(_)
+    ));
+    assert_eq!(
+        code(
+            client
+                .save_secret(&"work".try_into().unwrap(), &value, &gh)
+                .await
+        ),
+        ErrorCode::BindingTaken
+    );
+
+    let session: Bindings =
+        serde_json::from_str(r#"[{"consumer": "session", "variable": "GITHUB_TOKEN"}]"#).unwrap();
+    let bound = client.bind_secret(&github, &session).await.unwrap();
+    assert_eq!(bound.bindings, session);
+    let listed = client.secrets().await.unwrap();
+    assert_eq!(listed, vec![bound.clone()]);
+    assert_eq!(client.secret(&github).await.unwrap(), bound);
+    let shown = serde_json::to_string(&listed).unwrap();
+    assert!(
+        !shown.contains("ghp_never-shown") && !shown.contains("value"),
+        "{shown}"
+    );
+
+    client.remove_secret(&github).await.unwrap();
+    assert_eq!(code(client.secret(&github).await), ErrorCode::NotFound);
+    assert_eq!(
+        code(client.remove_secret(&github).await),
+        ErrorCode::NotFound
+    );
+    served.stop().await.unwrap();
 }

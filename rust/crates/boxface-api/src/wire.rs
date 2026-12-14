@@ -14,7 +14,8 @@ use boxface_core::{
     OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention, Role, Step,
     Timestamp, Vcpus,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use boxface_secrets::{Bindings, Secret, SecretName, SecretValue};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A field that is there, even as `null`: `Some`, so `null` and leaving the field out differ.
 fn given<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -543,6 +544,56 @@ impl ApiError {
     }
 }
 
+/// A secret as it is shown: its name and bindings, never its value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretView {
+    /// Its name.
+    pub name: SecretName,
+    /// What it is given to, as which variable.
+    pub bindings: Bindings,
+    /// When it was made.
+    pub created_at: Timestamp,
+    /// When its value or bindings last changed.
+    pub updated_at: Timestamp,
+}
+
+impl From<Secret> for SecretView {
+    fn from(secret: Secret) -> Self {
+        Self {
+            name: secret.name,
+            bindings: secret.bindings,
+            created_at: secret.created_at,
+            updated_at: secret.updated_at,
+        }
+    }
+}
+
+/// `PUT /v1/secrets/{name}`: a secret's value and bindings, all of them. `bindings` may be
+/// empty, for a secret given to nothing yet.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveSecret {
+    /// The value, which is never shown again.
+    #[serde(serialize_with = "expose")]
+    pub value: SecretValue,
+    /// What it is given to.
+    pub bindings: Bindings,
+}
+
+/// A value as it is sent, by the client that sends it.
+fn expose<S: Serializer>(value: &SecretValue, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(value.expose())
+}
+
+/// `PUT /v1/secrets/{name}/bindings`: a secret's bindings, replacing them all; its value is
+/// kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BindSecret {
+    /// What it is given to.
+    pub bindings: Bindings,
+}
+
 /// What kind of error, each with its HTTP status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -570,6 +621,8 @@ pub enum ErrorCode {
     ProfileInUse,
     /// `409`: the profile has no revision whose drive is ready yet.
     ProfileNotReady,
+    /// `409`: another of the caller's secrets has one of the bindings.
+    BindingTaken,
     /// `502`: the worker failed.
     WorkerFailed,
     /// `503`: the worker didn't answer.
@@ -593,7 +646,8 @@ impl ErrorCode {
             | Self::CapacityExceeded
             | Self::ImageInUse
             | Self::ProfileInUse
-            | Self::ProfileNotReady => StatusCode::CONFLICT,
+            | Self::ProfileNotReady
+            | Self::BindingTaken => StatusCode::CONFLICT,
             Self::WorkerFailed => StatusCode::BAD_GATEWAY,
             Self::WorkerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -620,6 +674,7 @@ impl std::fmt::Display for ErrorCode {
             Self::ImageInUse => "image_in_use",
             Self::ProfileInUse => "profile_in_use",
             Self::ProfileNotReady => "profile_not_ready",
+            Self::BindingTaken => "binding_taken",
             Self::WorkerFailed => "worker_failed",
             Self::WorkerUnavailable => "worker_unavailable",
             Self::Internal => "internal",

@@ -17,6 +17,7 @@ boxface-core.workspace = true
 boxface-client.workspace = true
 boxface-guest.workspace = true
 boxface-proto.workspace = true
+boxface-secrets.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync"] }

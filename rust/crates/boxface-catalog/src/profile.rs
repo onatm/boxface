@@ -1,13 +1,10 @@
 //! A profile's spec, the flake made from it, and what a build of its drive is made from.
 
-use std::fmt;
-use std::str::FromStr;
-
 use boxface_core::{InvalidValue, OwnerId, ProfileDriveId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::name::text_value;
+use boxface_core::text_value;
 
 /// The packages every profile has, which Boxface's guest uses: `git` and `tmux`. A spec that
 /// lists them lists nothing more.
