@@ -121,6 +121,26 @@ A terminal is a program on a PTY that outlives its clients: a shell someone come
 
 `List` replies with each terminal open: its name, pid, argv, start time in nanoseconds since the Unix epoch, how many clients are attached, and its window. `Close` kills a terminal's process group (`NOT_FOUND` when it isn't open); its clients get `exited`.
 
+### `Credentials`
+
+The host delivers the credentials the guest's programs get, and the guest agent keeps them in memory only. Added in revision 3.
+
+`Deliver` replaces what was delivered before with a `Delivery`: the `session` variables, which every program the guest agent starts gets, and `commands`, each a command's name and the variables it gets besides. A command is named by its program's file name, such as `gh`: a lowercase letter or digit, then up to 63 lowercase letters, digits, `.`, `_`, `+` and `-`. A delivery naming a command twice, or an invalid name or variable, is `INVALID_ARGUMENT` and changes nothing. An empty delivery clears what was held.
+
+A program the guest agent starts, by `Exec`, `Spawn`, `Start` or a terminal, gets over the guest agent's own environment, in this order:
+1. with shims, `PATH` with the shims' directory first;
+2. the session's variables;
+3. the variables of the command its `argv[0]`'s file name names;
+4. the variables its call gives, which win.
+
+The program is found on `PATH` past the shims, since it has its command's variables already.
+
+**Shims** carry a command's variables to what those programs start, such as `gh` typed in a terminal's shell. The guest agent keeps a directory, `0700`: `bin/` holds a shim for each command delivered, replaced at every delivery, and `credentials.sock` answers a shim's lookup. A shim runs `boxface-guest run <dir> <command> <args>…`, which asks the socket for the command's variables and replaces itself with the real command, the first on `PATH` past `bin/`, with them. A lookup is a `Lookup` with the command's name, answered with its `CommandCredentials`, with no variables when it has none; each message is a 4-byte big-endian length, then the message. A shim that can't ask doesn't run the command, and exits with 127 saying why.
+
+So a change reaches the next program started, and the next command a shell runs, without opening the shell again. A shell's own session variables are what they were when it was opened.
+
+Variables are readable by every process the guest user runs, and by the programs that get them. They are never written to the guest's disk: the shims' directory is on a tmpfs, and a shim holds no value.
+
 ## Not in v1 yet
 
-- Credentials per command for interactive shells, which today go through the broker on port 1025, in Phase 5.
+- Credentials swapped into a program's requests on the host, so the guest never holds them, after the switch.

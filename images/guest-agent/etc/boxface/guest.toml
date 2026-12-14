@@ -1,2 +1,5 @@
 # The vsock port the guest agent serves gRPC on. The server's guest.agent_port must match.
 port = 1026
+# The shims of the commands credentials are delivered for, and the socket they ask: the unit's
+# RuntimeDirectory, a tmpfs, so nothing delivered reaches a disk.
+shims = "/run/boxface-guest"

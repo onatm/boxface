@@ -34,12 +34,17 @@ impl Background {
     }
 
     /// Starts a background process, its output going to `log`, created or truncated.
-    pub(crate) fn start(&self, request: v1::StartRequest, home: &Path) -> Result<u32, Status> {
+    pub(crate) fn start(
+        &self,
+        request: v1::StartRequest,
+        home: &Path,
+        credentials: &crate::credentials::Credentials,
+    ) -> Result<u32, Status> {
         let name = ProcessName::try_from(request.name)?;
         let argv = Argv::try_from(request.argv)?;
         let log_path = GuestPath::try_from(request.log)?;
         let cwd = cwd(request.cwd, home)?;
-        let env = env(request.env)?;
+        let launch = credentials.launch(argv.program(), env(request.env)?);
 
         let mut entries = self.entries();
         if entries.get(&name).is_some_and(|e| e.info.exited.is_none()) {
@@ -48,10 +53,11 @@ impl Background {
         let log =
             std::fs::File::create(log_path.as_path()).map_err(|e| status::io(&log_path, &e))?;
         let stderr = log.try_clone().map_err(|e| status::io(&log_path, &e))?;
-        let mut child = tokio::process::Command::new(argv.program())
+        let mut child = tokio::process::Command::new(&launch.program)
+            .arg0(argv.program())
             .args(argv.args())
             .current_dir(cwd)
-            .envs(env.iter().map(|v| (v.name(), v.value())))
+            .envs(launch.env)
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(log)

@@ -16,7 +16,9 @@ let listener = tokio::net::UnixListener::bind("/tmp/guest.sock")?;
 Guest::new()?.serve(UnixListenerStream::new(listener)).await?;
 ```
 
-In a VM, `boxface_guest::vsock::incoming(port)` yields the host's connections and closes any other. That, and telling systemd it serves, is all the binary does.
+`Guest::shims(Shims::new(dir, program))` keeps shims for the commands credentials are delivered for, in `dir`, running `program`, the guest agent's own binary; without them, credentials reach the programs the guest agent starts, but not what those start.
+
+In a VM, `boxface_guest::vsock::incoming(port)` yields the host's connections and closes any other. That, telling systemd it serves, and keeping shims in the `shims` directory `guest.toml` names, is all the binary does. `boxface-guest run <dir> <command> <args>…` is what a shim runs.
 
 The guest agent runs as the guest user, not as root. Its systemd unit names the user with `User=`, so everything a command runs or touches is that user's, and the guest agent can't do anything the user can't.
 
@@ -137,6 +139,20 @@ tokio::io::copy_bidirectional(&mut browser, &mut guest_side).await?;
 
 `Guest::listening` lists the ports something listens on, with the program for the guest user's own processes. It reads `/proc`, so it needs a Linux guest; elsewhere it is `Unimplemented`.
 
+## Credentials
+
+`Guest::deliver(&delivery)` gives the guest agent the credentials its programs get, replacing what it held; `Delivery::default()` clears them.
+
+```rust
+let delivery = Delivery {
+    session: vec![Variable::try_from(("EDITOR_TOKEN".to_owned(), token))?],
+    commands: [(CommandName::try_from("gh")?, vec![Variable::try_from(("GH_TOKEN".to_owned(), gh))?])].into(),
+};
+guest.deliver(&delivery).await?;
+```
+
+Every program started afterwards gets the session's variables, and those of its command when its `argv[0]`'s file name is one, under what its call gives. With shims, a terminal's shell finds a shim for each command first on `PATH`, so `gh` typed there gets `gh`'s variables, the latest delivered. The [guest protocol](guest-protocol.md#credentials) says how.
+
 ## Errors
 
 Every call returns `Result<_, boxface_client::Error>`. `Error::kind()` says what to act on: `NotFound`, `AlreadyExists`, `PermissionDenied`, `InvalidArgument`, `FailedPrecondition`, `ResourceExhausted`, `Unimplemented` (the image's guest agent is older than the host), `Unavailable` (the guest can't be reached), `Ended`, `Protocol` or `Internal`. `Error::message()` is for logs.
@@ -166,7 +182,7 @@ harness.guest().write(&file, b"hello").await?;
 BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/image.sh
 ```
 
-The build installs `images/guest-agent/`: the systemd unit `boxface-guest.service`, which runs it as `dev` with the environment from `/etc/environment`; `/etc/boxface/guest.toml`; and a drop-in that makes `boxface-ready.service` wait for it. The [image contract](../../docs/designs/guest.md#image-contract) checks these whenever the binary is in the image. Stopping the unit stops every command and background process the guest agent started.
+The build installs `images/guest-agent/`: the systemd unit `boxface-guest.service`, which runs it as `dev` with the environment from `/etc/environment`; `/etc/boxface/guest.toml`; `/etc/profile.d/zz-boxface-shims.sh`, which puts the shims, in the unit's `RuntimeDirectory`, first on a login shell's `PATH`, after the other profile scripts have put theirs; and a drop-in that makes `boxface-ready.service` wait for it. The [image contract](../../docs/designs/guest.md#image-contract) checks these whenever the binary is in the image. Stopping the unit stops every command and background process the guest agent started.
 
 The guest agent is optional while the Go version is the one in use; it becomes part of every image when the Rust server replaces it.
 

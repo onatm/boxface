@@ -25,6 +25,8 @@ pub(crate) struct Process {
     pub(crate) home: PathBuf,
     /// The background processes.
     pub(crate) background: crate::background::Background,
+    /// What every program gets besides its call's variables.
+    pub(crate) credentials: crate::credentials::Credentials,
 }
 
 type Outputs<O> = ReceiverStream<Result<O, Status>>;
@@ -44,7 +46,7 @@ impl process_server::Process for Process {
             _ => return Err(status::first("start")),
         };
         let (tx, rx) = mpsc::channel(16);
-        let running = exec(start, &self.home)?;
+        let running = exec(start, &self.home, &self.credentials)?;
         // The channel is empty: `started` always fits.
         let started = exec_output::Output::Started(v1::Started { pid: running.pid });
         let _ = tx.try_send(Ok(v1::ExecOutput {
@@ -64,7 +66,7 @@ impl process_server::Process for Process {
             _ => return Err(status::first("start")),
         };
         let (tx, rx) = mpsc::channel(16);
-        let running = spawn(start, &self.home, &tx)?;
+        let running = spawn(start, &self.home, &self.credentials, &tx)?;
         tokio::spawn(drive(running, inputs, tx));
         Ok(Response::new(ReceiverStream::new(rx)))
     }
@@ -73,7 +75,9 @@ impl process_server::Process for Process {
         &self,
         request: Request<v1::StartRequest>,
     ) -> Result<Response<v1::StartResponse>, Status> {
-        let pid = self.background.start(request.into_inner(), &self.home)?;
+        let pid = self
+            .background
+            .start(request.into_inner(), &self.home, &self.credentials)?;
         Ok(Response::new(v1::StartResponse { pid }))
     }
 
@@ -237,10 +241,14 @@ struct Running {
 }
 
 /// Starts a command for `Exec`: its output goes to files.
-fn exec(start: v1::ExecStart, home: &std::path::Path) -> Result<Running, Status> {
+fn exec(
+    start: v1::ExecStart,
+    home: &std::path::Path,
+    credentials: &crate::credentials::Credentials,
+) -> Result<Running, Status> {
     let argv = Argv::try_from(start.argv)?;
     let cwd = cwd(start.cwd, home)?;
-    let env = env(start.env)?;
+    let launch = credentials.launch(argv.program(), env(start.env)?);
     let stdout_path = GuestPath::try_from(start.stdout)?;
     let stdout = create(&stdout_path)?;
 
@@ -248,10 +256,11 @@ fn exec(start: v1::ExecStart, home: &std::path::Path) -> Result<Running, Status>
         let (pty, pts) = pty_process::open().map_err(|e| Status::internal(format!("pty: {e}")))?;
         pty.resize(pty_size(size)?)
             .map_err(|e| Status::internal(format!("pty: {e}")))?;
-        let child = pty_process::Command::new(argv.program())
+        let child = pty_process::Command::new(&launch.program)
+            .arg0(argv.program())
             .args(argv.args())
             .current_dir(cwd)
-            .envs(env.iter().map(|v| (v.name(), v.value())))
+            .envs(launch.env)
             .spawn(pts)
             .map_err(|e| pty_spawn(argv.program(), e))?;
         let (output, input) = pty.into_split();
@@ -267,10 +276,11 @@ fn exec(start: v1::ExecStart, home: &std::path::Path) -> Result<Running, Status>
     } else {
         create(&stderr_path)?
     };
-    let child = tokio::process::Command::new(argv.program())
+    let child = tokio::process::Command::new(&launch.program)
+        .arg0(argv.program())
         .args(argv.args())
         .current_dir(cwd)
-        .envs(env.iter().map(|v| (v.name(), v.value())))
+        .envs(launch.env)
         .process_group(0)
         .stdin(if start.stdin {
             Stdio::piped()
@@ -292,13 +302,16 @@ fn exec(start: v1::ExecStart, home: &std::path::Path) -> Result<Running, Status>
 fn spawn(
     start: v1::SpawnStart,
     home: &std::path::Path,
+    credentials: &crate::credentials::Credentials,
     tx: &mpsc::Sender<Result<v1::SpawnOutput, Status>>,
 ) -> Result<Running, Status> {
     let argv = Argv::try_from(start.argv)?;
-    let child = tokio::process::Command::new(argv.program())
+    let launch = credentials.launch(argv.program(), env(start.env)?);
+    let child = tokio::process::Command::new(&launch.program)
+        .arg0(argv.program())
         .args(argv.args())
         .current_dir(cwd(start.cwd, home)?)
-        .envs(env(start.env)?.iter().map(|v| (v.name(), v.value())))
+        .envs(launch.env)
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

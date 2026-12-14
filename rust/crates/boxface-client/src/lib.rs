@@ -48,10 +48,11 @@ mod terminals;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use boxface_proto::v1::{
-    self, agent_client::AgentClient, files_client::FilesClient, ports_client::PortsClient,
-    process_client::ProcessClient, read_response, terminals_client::TerminalsClient, write_input,
+    self, agent_client::AgentClient, credentials_client::CredentialsClient,
+    files_client::FilesClient, ports_client::PortsClient, process_client::ProcessClient,
+    read_response, terminals_client::TerminalsClient, write_input,
 };
-use boxface_proto::{GuestPath, MAX_CHUNK, MAX_MESSAGE, Port, ProcessName, TerminalName};
+use boxface_proto::{Delivery, GuestPath, MAX_CHUNK, MAX_MESSAGE, Port, ProcessName, TerminalName};
 use tonic::transport::Channel;
 
 pub use background::{Background, ProcessInfo};
@@ -70,6 +71,7 @@ pub struct Guest {
     files: FilesClient<Channel>,
     ports: PortsClient<Channel>,
     terminals: TerminalsClient<Channel>,
+    credentials: CredentialsClient<Channel>,
 }
 
 /// What [`Guest::info`] reports.
@@ -142,6 +144,9 @@ impl Guest {
                 .max_decoding_message_size(MAX_MESSAGE)
                 .max_encoding_message_size(MAX_MESSAGE),
             ports: PortsClient::new(channel.clone())
+                .max_decoding_message_size(MAX_MESSAGE)
+                .max_encoding_message_size(MAX_MESSAGE),
+            credentials: CredentialsClient::new(channel.clone())
                 .max_decoding_message_size(MAX_MESSAGE)
                 .max_encoding_message_size(MAX_MESSAGE),
             terminals: TerminalsClient::new(channel)
@@ -231,6 +236,16 @@ impl Guest {
             name: name.as_str().to_owned(),
         };
         self.terminals.clone().close(request).await?;
+        Ok(())
+    }
+
+    /// Gives the guest agent the credentials its programs get, replacing what it held: the
+    /// session's variables for every program it starts, and each command's for the programs
+    /// with that file name and, through shims, the commands a terminal's shell runs. The
+    /// guest agent keeps them in memory only; [`Delivery::default`] clears them.
+    pub async fn deliver(&self, delivery: &Delivery) -> Result<(), Error> {
+        let request = v1::Delivery::from(delivery.clone());
+        self.credentials.clone().deliver(request).await?;
         Ok(())
     }
 

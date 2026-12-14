@@ -197,12 +197,14 @@ Durations are written as a number and a unit: `ms`, `s`, `m` or `h`.
 
 ```toml
 port = 1026
+shims = "/run/boxface-guest"
 ```
 
 | Key | Meaning |
 | --- | --- |
 | `port` | the vsock port the guest agent serves gRPC on |
+| `shims` | the directory for the shims of the commands credentials are delivered for, and the socket they ask ([credentials](guest-protocol.md#credentials)); on a tmpfs, so nothing delivered reaches a disk: the image's is its unit's `RuntimeDirectory`. The guest agent makes it `0700` and empties it at start |
 
 The rest is the image's systemd unit, `images/guest-agent/etc/systemd/system/boxface-guest.service`: the user it runs as (`User=`), the environment its commands get, and the ready signal, which `boxface-ready.service` sends once the guest agent tells systemd it serves.
 
-The image build installs this file, and the image contract checks that it sets `port`.
+The image build installs this file, and the image contract checks that it sets `port`, and `shims` to the unit's `RuntimeDirectory`, which a login shell's `/etc/profile.d/zz-boxface-shims.sh` puts first on `PATH`.

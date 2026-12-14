@@ -32,13 +32,16 @@ const CLIENT_QUEUE: usize = MAX_SCROLLBACK / MAX_CHUNK + 64;
 pub(crate) struct Terminals {
     /// Where a program runs when its attach names no directory.
     pub(crate) home: PathBuf,
+    /// What every program gets besides its call's variables.
+    credentials: crate::credentials::Credentials,
     open: Arc<Mutex<BTreeMap<TerminalName, Arc<Terminal>>>>,
 }
 
 impl Terminals {
-    pub(crate) fn new(home: PathBuf) -> Self {
+    pub(crate) fn new(home: PathBuf, credentials: crate::credentials::Credentials) -> Self {
         Self {
             home,
+            credentials,
             open: Arc::default(),
         }
     }
@@ -204,19 +207,21 @@ fn open(
     program: v1::TerminalProgram,
     size: v1::TtySize,
     home: &std::path::Path,
+    credentials: &crate::credentials::Credentials,
 ) -> Result<Arc<Terminal>, Status> {
     let argv = Argv::try_from(program.argv)?;
     let cwd = cwd(program.cwd, home)?;
-    let env = env(program.env)?;
+    let launch = credentials.launch(argv.program(), env(program.env)?);
     let keep = Scrollback::try_from(program.scrollback)?.get();
 
     let (pty, pts) = pty_process::open().map_err(|e| Status::internal(format!("pty: {e}")))?;
     pty.resize(pty_size(size)?)
         .map_err(|e| Status::internal(format!("pty: {e}")))?;
-    let mut child = pty_process::Command::new(argv.program())
+    let mut child = pty_process::Command::new(&launch.program)
+        .arg0(argv.program())
         .args(argv.args())
         .current_dir(cwd)
-        .envs(env.iter().map(|v| (v.name(), v.value())))
+        .envs(launch.env)
         .spawn(pts)
         .map_err(|e| pty_spawn(argv.program(), e))?;
     let pid = child
@@ -297,7 +302,14 @@ impl terminals_server::Terminals for Terminals {
             match (open_terminals.get(&name), attach.open) {
                 (Some(terminal), _) => (terminal.clone(), v1::Attachment::Joined),
                 (None, Some(program)) => {
-                    let terminal = open(&self.open, name.clone(), program, size, &self.home)?;
+                    let terminal = open(
+                        &self.open,
+                        name.clone(),
+                        program,
+                        size,
+                        &self.home,
+                        &self.credentials,
+                    )?;
                     open_terminals.insert(name.clone(), terminal.clone());
                     (terminal, v1::Attachment::Opened)
                 }
