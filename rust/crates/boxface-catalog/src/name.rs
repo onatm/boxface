@@ -1,5 +1,5 @@
-//! The values the catalog checks where they enter: aliases, staged sources, digests, template
-//! names, and an image named either way.
+//! The values the catalog checks where they enter: aliases, staged sources, template and
+//! profile names, and an image named either way.
 
 use std::fmt;
 use std::str::FromStr;
@@ -59,6 +59,8 @@ macro_rules! text_value {
         }
     };
 }
+
+pub(crate) use text_value;
 
 text_value!(
     /// A name an image is known by, such as `main`, which can be pointed at another image without
@@ -130,6 +132,26 @@ impl TryFrom<String> for TemplateName {
         if !lowercase_name(&value) {
             return Err(InvalidValue::new(
                 "template name",
+                "must be a lowercase letter, then up to 62 lowercase letters, digits and hyphens",
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
+text_value!(
+    /// A profile's name, unique among its owner's profiles: a lowercase letter, then up to 62
+    /// lowercase letters, digits and hyphens.
+    ProfileName
+);
+
+impl TryFrom<String> for ProfileName {
+    type Error = InvalidValue;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if !lowercase_name(&value) {
+            return Err(InvalidValue::new(
+                "profile name",
                 "must be a lowercase letter, then up to 62 lowercase letters, digits and hyphens",
             ));
         }

@@ -21,9 +21,9 @@ use std::time::Duration;
 use boxface_api::wire::{
     ApiError, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
     IDEMPOTENCY_KEY, ImageView, ImportImage, OperationEvent, OperationView, PointAlias,
-    StagedImageView, StepDone, TemplateView,
+    ProfileHistory, ProfileView, StagedImageView, StepDone, StorageView, TemplateView,
 };
-use boxface_catalog::{ImageAlias, ImportSource, Template, TemplateName};
+use boxface_catalog::{ImageAlias, ImportSource, ProfileName, ProfileSpec, Template, TemplateName};
 use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
@@ -251,6 +251,55 @@ impl ApiClient {
         Ok(())
     }
 
+    /// The caller's profiles, by name, each with its latest revision.
+    pub async fn profiles(&self) -> Result<Vec<ProfileView>, ClientError> {
+        json(self.request(Method::GET, "/v1/profiles")?).await
+    }
+
+    /// One of the caller's profiles, with its revisions, newest first.
+    pub async fn profile(&self, name: &ProfileName) -> Result<ProfileHistory, ClientError> {
+        json(self.request(Method::GET, &format!("/v1/profiles/{name}"))?).await
+    }
+
+    /// Saves a revision of one of the caller's profiles, made if it is new. Its drive is built
+    /// unless a revision built it already.
+    pub async fn save_profile(
+        &self,
+        name: &ProfileName,
+        spec: &ProfileSpec,
+    ) -> Result<SavedProfile, ClientError> {
+        let request = self
+            .request(Method::PUT, &format!("/v1/profiles/{name}"))?
+            .json(spec);
+        let response = send(request).await?;
+        let created = response.status() == reqwest::StatusCode::CREATED;
+        let bytes = response.bytes().await.map_err(ClientError::Transport)?;
+        let profile =
+            serde_json::from_slice(&bytes).map_err(|e| ClientError::Decode(e.to_string()))?;
+        Ok(if created {
+            SavedProfile::New(profile)
+        } else {
+            SavedProfile::Unchanged(profile)
+        })
+    }
+
+    /// Removes one of the caller's profiles, which no template may name.
+    pub async fn remove_profile(&self, name: &ProfileName) -> Result<(), ClientError> {
+        send(self.request(Method::DELETE, &format!("/v1/profiles/{name}"))?).await?;
+        Ok(())
+    }
+
+    /// How the worker's storage is used. For the host's admin.
+    pub async fn storage(&self) -> Result<StorageView, ClientError> {
+        json(self.request(Method::GET, "/v1/storage")?).await
+    }
+
+    /// Removes the caller's build cache, which their next build fills again.
+    pub async fn remove_build_cache(&self) -> Result<(), ClientError> {
+        send(self.request(Method::DELETE, "/v1/storage/build-cache")?).await?;
+        Ok(())
+    }
+
     /// One of the caller's operations.
     pub async fn operation(&self, id: OperationId) -> Result<OperationView, ClientError> {
         json(self.request(Method::GET, &format!("/v1/operations/{id}"))?).await
@@ -328,6 +377,15 @@ pub enum Imported {
     New(ImageView),
     /// The host had an image with its digest already: this one.
     Existing(ImageView),
+}
+
+/// What [`ApiClient::save_profile`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavedProfile {
+    /// A new revision, of a new profile or not.
+    New(ProfileView),
+    /// The latest revision builds the same drive already: no new revision.
+    Unchanged(ProfileView),
 }
 
 /// An operation's events, from [`ApiClient::events`].

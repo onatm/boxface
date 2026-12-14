@@ -9,8 +9,8 @@
 //! | --- | --- |
 //! | [`Backend`] | What a worker does, one method per call. A Firecracker backend runs on KVM hosts; tests serve a fake |
 //! | [`WorkerServer`] | Serves a backend over a Unix socket, to the peers it is given |
-//! | [`WorkerClient`] | Calls a worker. It implements `boxface_core::Worker`, so the lifecycle runs its steps through it |
-//! | [`VmSpec`], [`Inventory`], [`BuildSpec`], [`BuildState`], [`Storage`], … | What the calls carry |
+//! | [`WorkerClient`] | Calls a worker. It implements `boxface_core::Worker`, so the lifecycle runs its steps through it, and `boxface_catalog::CatalogWorker`, so the catalog imports images and builds profile drives through it |
+//! | [`VmSpec`], [`Inventory`], and the catalog's `BuildSpec`, `BuildState` and `Storage` | What the calls carry |
 //!
 //! ```no_run
 //! # use std::time::Duration;
@@ -33,10 +33,7 @@ mod config;
 pub mod firecracker;
 mod server;
 
-pub use backend::{
-    Backend, BackendError, BuildFailure, BuildReport, BuildSpec, BuildState, Dotfiles, Flake,
-    Inventory, Storage, VmSpec, VmState,
-};
+pub use backend::{Backend, BackendError, Inventory, VmSpec, VmState};
 pub use client::WorkerClient;
 pub use config::{Config, ConfigError, SocketConfig};
 pub use server::{Peers, ServeError, WorkerServer};

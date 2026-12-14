@@ -391,7 +391,7 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
             .bind(s.owner.as_str())
             .bind(params.name.as_str())
             .bind(params.image.to_string())
-            .bind(params.profile.map(|p| p.to_string()))
+            .bind(params.profile.as_ref().map(ToString::to_string))
             .bind(params.resources.vcpus.get())
             .bind(params.resources.memory.get())
             .bind(json(&ObservedState::Pending)?)

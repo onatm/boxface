@@ -9,15 +9,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use boxface_catalog::{ImageWorker, ImportSource, StagedImage};
+use boxface_catalog::{
+    BuildFailure, BuildInputs, BuildLimits, BuildReport, BuildSpec, BuildState, CatalogWorker,
+    Dotfiles, Flake, ImportSource, StagedImage, Storage,
+};
 use boxface_core::{
     DataDisk, DesiredState, DiskGib, DiskId, Environment, EnvironmentId, EnvironmentName, ImageId,
-    ObservedState, OwnerId, ProfileRevisionId, Resources, Retention, Step, Timestamp, Worker,
+    ObservedState, OwnerId, ProfileDriveId, Resources, Retention, Step, Timestamp, Worker,
     WorkerError, async_trait,
 };
 use boxface_worker::{
-    Backend, BackendError, BuildFailure, BuildReport, BuildSpec, BuildState, Dotfiles, Flake,
-    Inventory, Peers, Storage, VmSpec, VmState, WorkerClient, WorkerServer,
+    Backend, BackendError, Inventory, Peers, VmSpec, VmState, WorkerClient, WorkerServer,
 };
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
@@ -38,7 +40,7 @@ enum Call {
     WaitReady(EnvironmentId),
     StopVm(EnvironmentId),
     StartBuild(BuildSpec),
-    RemoveProfileDrive(ProfileRevisionId),
+    RemoveProfileDrive(ProfileDriveId),
     RemoveBuildCache(OwnerId),
     ImportImage(ImportSource),
     RemoveImage(ImageId),
@@ -95,7 +97,7 @@ impl Backend for Fake {
     async fn start_build(&self, build: &BuildSpec) -> Result<(), BackendError> {
         self.record(Call::StartBuild(build.clone()))
     }
-    async fn build_status(&self, _: ProfileRevisionId) -> Result<BuildState, BackendError> {
+    async fn build_status(&self, _: &ProfileDriveId) -> Result<BuildState, BackendError> {
         Ok(self
             .build
             .lock()
@@ -103,18 +105,18 @@ impl Backend for Fake {
             .clone()
             .unwrap_or(BuildState::Unknown))
     }
-    async fn profile_drives(&self) -> Result<BTreeSet<ProfileRevisionId>, BackendError> {
+    async fn profile_drives(&self) -> Result<BTreeSet<ProfileDriveId>, BackendError> {
         let calls = self.calls();
         Ok(calls
             .iter()
             .filter_map(|call| match call {
-                Call::StartBuild(build) => Some(build.profile),
+                Call::StartBuild(build) => Some(build.drive.clone()),
                 _ => None,
             })
             .collect())
     }
-    async fn remove_profile_drive(&self, profile: ProfileRevisionId) -> Result<(), BackendError> {
-        self.record(Call::RemoveProfileDrive(profile))
+    async fn remove_profile_drive(&self, drive: &ProfileDriveId) -> Result<(), BackendError> {
+        self.record(Call::RemoveProfileDrive(drive.clone()))
     }
     async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError> {
         self.record(Call::RemoveBuildCache(owner.clone()))
@@ -184,7 +186,7 @@ fn client(socket: &Path) -> WorkerClient {
     WorkerClient::new(socket, Duration::from_secs(5))
 }
 
-fn environment(profile: Option<ProfileRevisionId>) -> Environment {
+fn environment(profile: Option<ProfileDriveId>) -> Environment {
     Environment {
         id: EnvironmentId::new(),
         owner: OwnerId::try_from("alice").unwrap(),
@@ -212,7 +214,7 @@ fn environment(profile: Option<ProfileRevisionId>) -> Environment {
 async fn each_step_becomes_its_call() {
     let served = serve(|uid| Peers::uids([uid]));
     let worker = client(&served.socket);
-    for profile in [None, Some(ProfileRevisionId::new())] {
+    for profile in [None, Some(build(None).drive)] {
         let environment = environment(profile);
         for step in [
             Step::CreateDisk,
@@ -309,8 +311,7 @@ async fn a_worker_that_isnt_up_is_unavailable_until_it_is() {
 }
 
 fn build(dotfiles: Option<Dotfiles>) -> BuildSpec {
-    BuildSpec {
-        profile: ProfileRevisionId::new(),
+    let inputs = BuildInputs {
         owner: OwnerId::try_from("alice@example.com").unwrap(),
         flake: Flake {
             nix: "{ outputs = _: { }; }".into(),
@@ -318,9 +319,15 @@ fn build(dotfiles: Option<Dotfiles>) -> BuildSpec {
             user: Some("{ }".into()),
         },
         dotfiles,
-        vcpus: 2.try_into().unwrap(),
-        memory: 2048.try_into().unwrap(),
-        timeout: Duration::from_secs(1800),
+    };
+    BuildSpec {
+        drive: inputs.drive(),
+        inputs,
+        limits: BuildLimits {
+            vcpus: 2.try_into().unwrap(),
+            memory: 2048.try_into().unwrap(),
+            timeout: Duration::from_secs(1800),
+        },
     }
 }
 
@@ -346,15 +353,12 @@ async fn image_calls_come_through_whole() {
 async fn builds_and_their_states_come_through_whole() {
     let served = serve(|uid| Peers::uids([uid]));
     let worker = client(&served.socket);
-    let spec = build(Some(Dotfiles {
-        repository: "https://example.com/dotfiles.git".into(),
-        reference: "main".into(),
-    }));
+    let spec = build(Some(dotfiles()));
     worker.start_build(&spec).await.unwrap();
     assert_eq!(served.fake.calls(), [Call::StartBuild(spec.clone())]);
     assert_eq!(
         worker.profile_drives().await.unwrap(),
-        [spec.profile].into()
+        [spec.drive.clone()].into()
     );
 
     for state in [
@@ -373,34 +377,39 @@ async fn builds_and_their_states_come_through_whole() {
         }),
     ] {
         *served.fake.build.lock().unwrap() = Some(state.clone());
-        assert_eq!(worker.build_status(spec.profile).await.unwrap(), state);
+        assert_eq!(worker.build_status(&spec.drive).await.unwrap(), state);
     }
 
-    worker.remove_profile_drive(spec.profile).await.unwrap();
-    worker.remove_build_cache(&spec.owner).await.unwrap();
+    worker.remove_profile_drive(&spec.drive).await.unwrap();
+    worker.remove_build_cache(&spec.inputs.owner).await.unwrap();
     assert_eq!(
         served.fake.calls()[1..],
         [
-            Call::RemoveProfileDrive(spec.profile),
-            Call::RemoveBuildCache(spec.owner.clone())
+            Call::RemoveProfileDrive(spec.drive.clone()),
+            Call::RemoveBuildCache(spec.inputs.owner.clone())
         ]
     );
     assert_eq!(worker.storage().await.unwrap().build_caches, 5 << 30);
 }
 
 #[tokio::test]
-async fn a_build_with_a_dotfiles_value_of_several_lines_is_refused() {
+async fn a_build_whose_drive_isnt_its_inputs_hash_is_refused() {
     let served = serve(|uid| Peers::uids([uid]));
-    let spec = build(Some(Dotfiles {
-        repository: "https://example.com/dotfiles.git\nextra".into(),
-        reference: "main".into(),
-    }));
+    let mut spec = build(None);
+    spec.drive = build(Some(dotfiles())).drive;
     let result = client(&served.socket).start_build(&spec).await;
     let Err(WorkerError::Failed(message)) = result else {
         panic!("expected a refusal, got {result:?}");
     };
-    assert!(message.contains("dotfiles.repository"), "{message}");
+    assert!(message.contains("drive"), "{message}");
     assert!(served.fake.calls().is_empty());
+}
+
+fn dotfiles() -> Dotfiles {
+    Dotfiles {
+        repository: "https://example.com/dotfiles.git".parse().unwrap(),
+        reference: Some("main".parse().unwrap()),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

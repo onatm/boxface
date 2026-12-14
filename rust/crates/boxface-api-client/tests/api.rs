@@ -5,11 +5,13 @@
 
 use std::time::Duration;
 
-use boxface_api::wire::{CreateEnvironment, ErrorCode, OperationEvent, StepDone};
+use boxface_api::wire::{BuildView, CreateEnvironment, ErrorCode, OperationEvent, StepDone};
 use boxface_api::{Authority, Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
-use boxface_api_client::{ApiClient, ClientError, Endpoint, Imported};
+use boxface_api_client::{ApiClient, ClientError, Endpoint, Imported, SavedProfile};
 use boxface_catalog::{
-    Added, Admin, Catalog, ImageAlias, ImageRef, ImportSource, Template, TemplateName,
+    Added, Admin, BuildLimits, BuildReport, BuildState, BuildStep, Builder, Catalog, Home,
+    ImageAlias, ImageRef, ImportSource, Packages, ProfileChoice, ProfileName, ProfileSpec, Storage,
+    Template, TemplateName, Unfree,
 };
 use boxface_core::{
     Boxface, DesiredState, DiskDisposal, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId,
@@ -18,13 +20,14 @@ use boxface_core::{
 };
 use boxface_identity::Local;
 use boxface_store::SqliteStore;
-use boxface_testing::{FakeWorker, image_id};
+use boxface_testing::{FakeWorker, flake_lock, image_id};
 use tokio::sync::oneshot;
 
 /// A server on a Unix socket, stopped when dropped.
 struct Served {
     client: ApiClient,
     worker: FakeWorker,
+    builder: Builder,
     stop: Option<oneshot::Sender<()>>,
     server: tokio::task::JoinHandle<Result<(), boxface_api::ServeError>>,
     _dir: tempfile::TempDir,
@@ -39,10 +42,15 @@ impl Served {
     }
 }
 
-async fn app(limits: Limits) -> (axum::Router, FakeWorker) {
+async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder) {
     let worker = FakeWorker::new();
     let store = SqliteStore::memory().await.unwrap();
-    let catalog = Catalog::new(store.clone(), worker.clone());
+    let catalog = Catalog::new(store.clone(), worker.clone(), flake_lock());
+    let builder = catalog.builder(BuildLimits {
+        vcpus: 2.try_into().unwrap(),
+        memory: 2048.try_into().unwrap(),
+        timeout: Duration::from_secs(1800),
+    });
     // One image, which `main` points to.
     let admin = Admin::new(Principal { owner: me() });
     let source = ImportSource::try_from("base").unwrap();
@@ -61,14 +69,14 @@ async fn app(limits: Limits) -> (axum::Router, FakeWorker) {
         .merge(boxface_api::environments(boxface, catalog.clone()))
         .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::host(limits));
-    (app, worker)
+    (app, worker, builder)
 }
 
 async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("api.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let (app, worker) = app(limits).await;
+    let (app, worker, builder) = app(limits).await;
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(serve(
         app,
@@ -84,6 +92,7 @@ async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Ser
     Served {
         client,
         worker,
+        builder,
         stop: Some(stop),
         server,
         _dir: dir,
@@ -364,7 +373,7 @@ async fn the_api_is_served_over_tls_to_a_client_that_trusts_the_certificate() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (app, _worker) = app(Limits::default()).await;
+    let (app, _worker, _builder) = app(Limits::default()).await;
     let server = tokio::spawn(serve(
         app,
         vec![Listener::new(
@@ -405,7 +414,7 @@ async fn each_listener_judges_its_requests_by_its_own_identity() {
     // One server, two sockets: the host's with `Local`, the other recognising no one.
     let dir = tempfile::tempdir().unwrap();
     let (host, closed) = (dir.path().join("host.sock"), dir.path().join("closed.sock"));
-    let (app, _worker) = app(Limits::default()).await;
+    let (app, _worker, _builder) = app(Limits::default()).await;
     let listeners = vec![
         Listener::new(
             Transport::Unix(tokio::net::UnixListener::bind(&host).unwrap()),
@@ -438,7 +447,7 @@ async fn each_listener_judges_its_requests_by_its_own_identity() {
 #[tokio::test]
 async fn routes_served_without_a_listener_identity_are_unauthorized() {
     use tower::ServiceExt;
-    let (app, _worker) = app(Limits::default()).await;
+    let (app, _worker, _builder) = app(Limits::default()).await;
     let request = axum::http::Request::get("/v1/environments")
         .body(axum::body::Body::empty())
         .unwrap();
@@ -460,6 +469,7 @@ async fn a_create_takes_what_it_leaves_out_from_its_template_then_the_default() 
                 vcpus: Some(2.try_into().unwrap()),
                 memory_mib: Some(2048.try_into().unwrap()),
                 disk_gib: Some(20.try_into().unwrap()),
+                profile: None,
             },
         )
         .await
@@ -623,6 +633,13 @@ async fn an_owner_sees_the_images_and_keeps_templates_but_changes_no_image() {
         code(client.remove_template(&default).await),
         ErrorCode::NotFound
     );
+    assert_eq!(code(client.storage().await), ErrorCode::Forbidden);
+    // Their own build cache is theirs to clear.
+    client.remove_build_cache().await.unwrap();
+    assert_eq!(
+        served.worker.caches_removed(),
+        vec![OwnerId::try_from("someone").unwrap()]
+    );
 }
 
 #[tokio::test]
@@ -655,4 +672,122 @@ async fn the_same_create_after_its_alias_moved_is_refused_and_says_why() {
     let environments = client.environments().await.unwrap();
     assert_eq!(environments.len(), 1);
     assert_eq!(environments[0].id, first.environment);
+}
+
+fn ripgrep() -> ProfileSpec {
+    ProfileSpec {
+        home: Home::Packages(Packages::try_from(vec!["ripgrep".parse().unwrap()]).unwrap()),
+        unfree: Unfree::Refused,
+        dotfiles: None,
+    }
+}
+
+#[tokio::test]
+async fn a_profile_saved_through_the_api_is_built_and_an_environment_gets_its_drive() {
+    let served = local().await;
+    let client = &served.client;
+    let dev = ProfileName::try_from("dev").unwrap();
+    let SavedProfile::New(saved) = client.save_profile(&dev, &ripgrep()).await.unwrap() else {
+        panic!("expected a new profile");
+    };
+    assert_eq!(saved.latest.number, 1);
+    assert_eq!(saved.latest.build, BuildView::Pending);
+    assert!(matches!(
+        client.save_profile(&dev, &ripgrep()).await.unwrap(),
+        SavedProfile::Unchanged(_)
+    ));
+
+    let with_profile = |profile| CreateEnvironment {
+        profile: Some(profile),
+        ..environment("work")
+    };
+    assert_eq!(
+        code(
+            client
+                .create(&with_profile(ProfileChoice::Named(dev.clone())), None)
+                .await
+        ),
+        ErrorCode::ProfileNotReady
+    );
+    assert_eq!(
+        code(
+            client
+                .create(
+                    &with_profile(ProfileChoice::Named("nope".try_into().unwrap())),
+                    None
+                )
+                .await
+        ),
+        ErrorCode::InvalidRequest
+    );
+
+    let BuildStep::Started(drive) = served.builder.step().await.unwrap() else {
+        panic!("nothing started");
+    };
+    assert_eq!(drive, saved.latest.drive);
+    served.worker.finish_build(
+        &drive,
+        BuildState::Ready(BuildReport {
+            home_path: "/nix/store/home".into(),
+            closure_mib: 120,
+            dotfiles_commit: None,
+            log_tail: "done".into(),
+        }),
+    );
+    served.builder.step().await.unwrap();
+    let history = client.profile(&dev).await.unwrap();
+    assert_eq!(history.revisions.len(), 1);
+    assert!(matches!(
+        history.revisions[0].build,
+        BuildView::Ready {
+            closure_mib: 120,
+            ..
+        }
+    ));
+
+    let operation = client
+        .create(&with_profile(ProfileChoice::Named(dev.clone())), None)
+        .await
+        .unwrap();
+    let environment = client.environment(operation.environment).await.unwrap();
+    assert_eq!(environment.profile, Some(drive));
+    assert_eq!(client.profiles().await.unwrap().len(), 1);
+
+    // A template that names it keeps it.
+    client
+        .save_template(
+            &TemplateName::try_from("work").unwrap(),
+            &Template {
+                profile: Some(ProfileChoice::Named(dev.clone())),
+                ..Template::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        code(client.remove_profile(&dev).await),
+        ErrorCode::ProfileInUse
+    );
+    client
+        .remove_template(&TemplateName::try_from("work").unwrap())
+        .await
+        .unwrap();
+    client.remove_profile(&dev).await.unwrap();
+    assert_eq!(code(client.profile(&dev).await), ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn the_admin_sees_the_hosts_storage() {
+    let served = local().await;
+    served.worker.set_storage(Storage {
+        total: 100 << 30,
+        free: 60 << 30,
+        images: 2 << 30,
+        profile_drives: 1 << 30,
+        build_caches: 3 << 30,
+        data_disks: 20 << 30,
+    });
+    let storage = served.client.storage().await.unwrap();
+    assert_eq!(storage.free, 60 << 30);
+    assert_eq!(storage.build_caches, 3 << 30);
 }

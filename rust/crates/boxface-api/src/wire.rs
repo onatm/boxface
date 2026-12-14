@@ -5,15 +5,25 @@
 //! without changing what clients see.
 
 use boxface_catalog::{
-    Image, ImageAlias, ImageRef, ImportSource, NamedTemplate, StagedImage, Template, TemplateName,
+    DriveState, Image, ImageAlias, ImageRef, ImportSource, NamedTemplate, Profile, ProfileChoice,
+    ProfileName, ProfileSpec, Revision, StagedImage, Storage, Template, TemplateName,
 };
 use boxface_core::{
     DataDisk, DesiredState, DiskDisposal, DiskGib, DiskId, Environment, EnvironmentId,
     EnvironmentName, IdempotencyKey, ImageId, Limits, MemoryMib, ObservedState, Operation,
-    OperationId, OperationKind, OperationState, OwnerId, ProfileRevisionId, Retention, Role, Step,
+    OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention, Role, Step,
     Timestamp, Vcpus,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// A field that is there, even as `null`: `Some`, so `null` and leaving the field out differ.
+fn given<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
 
 /// The header that carries an [`IdempotencyKey`].
 pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
@@ -30,9 +40,13 @@ pub struct CreateEnvironment {
     /// The image it boots: an id, or an alias looked up now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageRef>,
-    /// The profile drive it has, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile: Option<ProfileRevisionId>,
+    /// Its profile, whose latest revision with a ready drive it gets, or `null` for none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    pub profile: Option<ProfileChoice>,
     /// Its vCPUs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vcpus: Option<Vcpus>,
@@ -117,6 +131,13 @@ pub struct TemplateView {
     /// The data disk's size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_gib: Option<DiskGib>,
+    /// The profile, or `null` for none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    pub profile: Option<ProfileChoice>,
 }
 
 impl From<NamedTemplate> for TemplateView {
@@ -128,6 +149,7 @@ impl From<NamedTemplate> for TemplateView {
             vcpus: template.vcpus,
             memory_mib: template.memory_mib,
             disk_gib: template.disk_gib,
+            profile: template.profile,
         }
     }
 }
@@ -140,6 +162,150 @@ impl TemplateView {
             vcpus: self.vcpus,
             memory_mib: self.memory_mib,
             disk_gib: self.disk_gib,
+            profile: self.profile.clone(),
+        }
+    }
+}
+
+/// A profile and its latest revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileView {
+    /// Its name.
+    pub name: ProfileName,
+    /// When it was made.
+    pub created_at: Timestamp,
+    /// Its latest revision.
+    pub latest: RevisionView,
+}
+
+impl From<Profile> for ProfileView {
+    fn from(profile: Profile) -> Self {
+        Self {
+            name: profile.name,
+            created_at: profile.created_at,
+            latest: profile.latest.into(),
+        }
+    }
+}
+
+/// `GET /v1/profiles/{name}`: a profile and every revision, newest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileHistory {
+    /// Its name.
+    pub name: ProfileName,
+    /// When it was made.
+    pub created_at: Timestamp,
+    /// Its revisions, newest first.
+    pub revisions: Vec<RevisionView>,
+}
+
+/// A revision of a profile: its spec, and the drive it builds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionView {
+    /// Its number, from 1.
+    pub number: u32,
+    /// What it asks for.
+    pub spec: ProfileSpec,
+    /// The drive it builds, which other revisions may share: what an environment made with it
+    /// records.
+    pub drive: ProfileDriveId,
+    /// Where the drive's build is.
+    pub build: BuildView,
+    /// When it was saved.
+    pub created_at: Timestamp,
+    /// When the drive's build last changed.
+    pub updated_at: Timestamp,
+}
+
+impl From<Revision> for RevisionView {
+    fn from(revision: Revision) -> Self {
+        Self {
+            number: revision.number.get(),
+            spec: revision.spec,
+            drive: revision.drive.id,
+            build: revision.drive.state.into(),
+            created_at: revision.created_at,
+            updated_at: revision.drive.updated_at,
+        }
+    }
+}
+
+/// Where a drive's build is, with what it reported.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BuildView {
+    /// Waiting for the builder.
+    Pending,
+    /// Being built.
+    Building,
+    /// Built.
+    Ready {
+        /// The size of what the drive holds, in MiB.
+        closure_mib: u64,
+        /// The dotfiles commit it used, if it had dotfiles.
+        dotfiles_commit: Option<String>,
+        /// The end of its log.
+        log_tail: String,
+    },
+    /// The build failed; saving the spec again builds it again.
+    Failed {
+        /// What went wrong.
+        error: String,
+        /// The end of its log.
+        log_tail: String,
+        /// The dotfiles commit it used, if it got that far.
+        dotfiles_commit: Option<String>,
+    },
+    /// Built, then removed as nothing kept it; saving the spec again builds it again.
+    Pruned,
+}
+
+impl From<DriveState> for BuildView {
+    fn from(state: DriveState) -> Self {
+        match state {
+            DriveState::Pending => Self::Pending,
+            DriveState::Building => Self::Building,
+            DriveState::Ready(report) => Self::Ready {
+                closure_mib: report.closure_mib,
+                dotfiles_commit: report.dotfiles_commit,
+                log_tail: report.log_tail,
+            },
+            DriveState::Failed(failure) => Self::Failed {
+                error: failure.error,
+                log_tail: failure.log_tail,
+                dotfiles_commit: failure.dotfiles_commit,
+            },
+            DriveState::Pruned => Self::Pruned,
+        }
+    }
+}
+
+/// `GET /v1/storage`: how the worker's state directory's filesystem is used, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageView {
+    /// The filesystem's size.
+    pub total: u64,
+    /// What is free on it.
+    pub free: u64,
+    /// Taken by images.
+    pub images: u64,
+    /// Taken by profile drives.
+    pub profile_drives: u64,
+    /// Taken by build caches.
+    pub build_caches: u64,
+    /// Taken by data disks.
+    pub data_disks: u64,
+}
+
+impl From<Storage> for StorageView {
+    fn from(storage: Storage) -> Self {
+        Self {
+            total: storage.total,
+            free: storage.free,
+            images: storage.images,
+            profile_drives: storage.profile_drives,
+            build_caches: storage.build_caches,
+            data_disks: storage.data_disks,
         }
     }
 }
@@ -164,7 +330,7 @@ pub struct EnvironmentView {
     /// The image it boots.
     pub image: ImageId,
     /// Its profile drive, if any.
-    pub profile: Option<ProfileRevisionId>,
+    pub profile: Option<ProfileDriveId>,
     /// Its vCPUs.
     pub vcpus: Vcpus,
     /// Its memory.
@@ -400,6 +566,10 @@ pub enum ErrorCode {
     CapacityExceeded,
     /// `409`: the image is kept, since aliases point to it or environments use it.
     ImageInUse,
+    /// `409`: the profile is kept, since templates name it.
+    ProfileInUse,
+    /// `409`: the profile has no revision whose drive is ready yet.
+    ProfileNotReady,
     /// `502`: the worker failed.
     WorkerFailed,
     /// `503`: the worker didn't answer.
@@ -421,7 +591,9 @@ impl ErrorCode {
             | Self::EnvironmentDeleted
             | Self::IdempotencyConflict
             | Self::CapacityExceeded
-            | Self::ImageInUse => StatusCode::CONFLICT,
+            | Self::ImageInUse
+            | Self::ProfileInUse
+            | Self::ProfileNotReady => StatusCode::CONFLICT,
             Self::WorkerFailed => StatusCode::BAD_GATEWAY,
             Self::WorkerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -446,6 +618,8 @@ impl std::fmt::Display for ErrorCode {
             Self::IdempotencyConflict => "idempotency_conflict",
             Self::CapacityExceeded => "capacity_exceeded",
             Self::ImageInUse => "image_in_use",
+            Self::ProfileInUse => "profile_in_use",
+            Self::ProfileNotReady => "profile_not_ready",
             Self::WorkerFailed => "worker_failed",
             Self::WorkerUnavailable => "worker_unavailable",
             Self::Internal => "internal",

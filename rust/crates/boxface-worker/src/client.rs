@@ -6,9 +6,12 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use boxface_catalog::{ImageWorker, ImportSource, StagedImage};
+use boxface_catalog::{
+    BuildFailure, BuildReport, BuildSpec, BuildState, CatalogWorker, ImportSource, StagedImage,
+    Storage,
+};
 use boxface_core::{
-    DiskGib, DiskId, Environment, EnvironmentId, ImageId, OwnerId, ProfileRevisionId, Step, Worker,
+    DiskGib, DiskId, Environment, EnvironmentId, ImageId, OwnerId, ProfileDriveId, Step, Worker,
     WorkerError,
 };
 use hyper_util::rt::TokioIo;
@@ -17,12 +20,10 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Status};
 
 use crate::v1::worker_client::WorkerClient as Generated;
-use crate::{
-    BuildFailure, BuildReport, BuildSpec, BuildState, Inventory, Storage, VmSpec, VmState, v1,
-};
+use crate::{Inventory, VmSpec, VmState, v1};
 
 /// A client of a worker over its Unix socket. It is the lifecycle's `Worker` and the
-/// catalog's `ImageWorker`.
+/// catalog's `CatalogWorker`.
 ///
 /// It connects when first called and again whenever the connection breaks, so it can be made
 /// before the worker is up. A worker that can't be reached is
@@ -104,7 +105,7 @@ impl WorkerClient {
             environment: vm.environment.to_string(),
             disk: vm.disk.to_string(),
             image: vm.image.to_string(),
-            profile: vm.profile.map(|profile| profile.to_string()),
+            profile: vm.profile.as_ref().map(ToString::to_string),
             vcpus: vm.vcpus.get(),
             memory_mib: vm.memory.get(),
         };
@@ -169,126 +170,6 @@ impl WorkerClient {
     }
 }
 
-impl WorkerClient {
-    /// Starts building a profile drive.
-    pub async fn start_build(&self, build: &BuildSpec) -> Result<(), WorkerError> {
-        let request = v1::StartBuildRequest {
-            profile: build.profile.to_string(),
-            owner: build.owner.as_str().to_owned(),
-            flake_nix: build.flake.nix.clone(),
-            flake_lock: build.flake.lock.clone(),
-            user_nix: build.flake.user.clone(),
-            dotfiles: build.dotfiles.as_ref().map(|dotfiles| v1::Dotfiles {
-                repository: dotfiles.repository.clone(),
-                reference: dotfiles.reference.clone(),
-            }),
-            vcpus: build.vcpus.get(),
-            memory_mib: build.memory.get(),
-            timeout_secs: build.timeout.as_secs(),
-        };
-        self.inner
-            .clone()
-            .start_build(request)
-            .await
-            .map_err(error)?;
-        Ok(())
-    }
-
-    /// How a profile's build is going.
-    pub async fn build_status(
-        &self,
-        profile: ProfileRevisionId,
-    ) -> Result<BuildState, WorkerError> {
-        let request = v1::ProfileRequest {
-            profile: profile.to_string(),
-        };
-        let response = self
-            .inner
-            .clone()
-            .build_status(request)
-            .await
-            .map_err(error)?
-            .into_inner();
-        use v1::build_status_response::State;
-        match response.state {
-            Some(State::Unknown(_)) => Ok(BuildState::Unknown),
-            Some(State::Running(_)) => Ok(BuildState::Running),
-            Some(State::Ready(report)) => Ok(BuildState::Ready(BuildReport {
-                home_path: report.home_path,
-                closure_mib: report.closure_mib,
-                dotfiles_commit: report.dotfiles_commit,
-                log_tail: report.log_tail,
-            })),
-            Some(State::Failed(failure)) => Ok(BuildState::Failed(BuildFailure {
-                error: failure.error,
-                log_tail: failure.log_tail,
-                dotfiles_commit: failure.dotfiles_commit,
-            })),
-            None => Err(answer("build state".into())),
-        }
-    }
-
-    /// The profile drives the worker has.
-    pub async fn profile_drives(&self) -> Result<BTreeSet<ProfileRevisionId>, WorkerError> {
-        let response = self
-            .inner
-            .clone()
-            .profile_drives(v1::ProfileDrivesRequest {})
-            .await
-            .map_err(error)?
-            .into_inner();
-        response.profiles.iter().map(|id| parse(id)).collect()
-    }
-
-    /// Removes a profile drive.
-    pub async fn remove_profile_drive(
-        &self,
-        profile: ProfileRevisionId,
-    ) -> Result<(), WorkerError> {
-        let request = v1::ProfileRequest {
-            profile: profile.to_string(),
-        };
-        self.inner
-            .clone()
-            .remove_profile_drive(request)
-            .await
-            .map_err(error)?;
-        Ok(())
-    }
-
-    /// Removes an owner's build cache.
-    pub async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), WorkerError> {
-        let request = v1::OwnerRequest {
-            owner: owner.as_str().to_owned(),
-        };
-        self.inner
-            .clone()
-            .remove_build_cache(request)
-            .await
-            .map_err(error)?;
-        Ok(())
-    }
-
-    /// How the state directory's filesystem is used.
-    pub async fn storage(&self) -> Result<Storage, WorkerError> {
-        let response = self
-            .inner
-            .clone()
-            .storage(v1::StorageRequest {})
-            .await
-            .map_err(error)?
-            .into_inner();
-        Ok(Storage {
-            total: response.total,
-            free: response.free,
-            images: response.images,
-            profile_drives: response.profile_drives,
-            build_caches: response.build_caches,
-            data_disks: response.data_disks,
-        })
-    }
-}
-
 #[async_trait]
 impl Worker for WorkerClient {
     async fn run(&self, step: Step, environment: &Environment) -> Result<(), WorkerError> {
@@ -320,7 +201,7 @@ fn environment_request(environment: EnvironmentId) -> v1::EnvironmentRequest {
 /// A worker that couldn't be reached is unavailable, and may be tried again; anything else it
 /// answers is a failure.
 #[async_trait]
-impl ImageWorker for WorkerClient {
+impl CatalogWorker for WorkerClient {
     async fn staged_images(&self) -> Result<Vec<StagedImage>, WorkerError> {
         let response = self
             .inner
@@ -367,6 +248,113 @@ impl ImageWorker for WorkerClient {
             .await
             .map_err(error)?;
         Ok(())
+    }
+
+    async fn start_build(&self, build: &BuildSpec) -> Result<(), WorkerError> {
+        let (inputs, limits) = (&build.inputs, &build.limits);
+        let request = v1::StartBuildRequest {
+            drive: build.drive.to_string(),
+            owner: inputs.owner.as_str().to_owned(),
+            flake_nix: inputs.flake.nix.clone(),
+            flake_lock: inputs.flake.lock.clone(),
+            user_nix: inputs.flake.user.clone(),
+            dotfiles: inputs.dotfiles.as_ref().map(|dotfiles| v1::Dotfiles {
+                repository: dotfiles.repository.to_string(),
+                reference: dotfiles.reference.as_ref().map(ToString::to_string),
+            }),
+            vcpus: limits.vcpus.get(),
+            memory_mib: limits.memory.get(),
+            timeout_secs: limits.timeout.as_secs(),
+        };
+        self.inner
+            .clone()
+            .start_build(request)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn build_status(&self, drive: &ProfileDriveId) -> Result<BuildState, WorkerError> {
+        let request = v1::DriveRequest {
+            drive: drive.to_string(),
+        };
+        let response = self
+            .inner
+            .clone()
+            .build_status(request)
+            .await
+            .map_err(error)?
+            .into_inner();
+        use v1::build_status_response::State;
+        match response.state {
+            Some(State::Unknown(_)) => Ok(BuildState::Unknown),
+            Some(State::Running(_)) => Ok(BuildState::Running),
+            Some(State::Ready(report)) => Ok(BuildState::Ready(BuildReport {
+                home_path: report.home_path,
+                closure_mib: report.closure_mib,
+                dotfiles_commit: report.dotfiles_commit,
+                log_tail: report.log_tail,
+            })),
+            Some(State::Failed(failure)) => Ok(BuildState::Failed(BuildFailure {
+                error: failure.error,
+                log_tail: failure.log_tail,
+                dotfiles_commit: failure.dotfiles_commit,
+            })),
+            None => Err(answer("build state".into())),
+        }
+    }
+
+    async fn profile_drives(&self) -> Result<BTreeSet<ProfileDriveId>, WorkerError> {
+        let response = self
+            .inner
+            .clone()
+            .profile_drives(v1::ProfileDrivesRequest {})
+            .await
+            .map_err(error)?
+            .into_inner();
+        response.drives.iter().map(|id| parse(id)).collect()
+    }
+
+    async fn remove_profile_drive(&self, drive: &ProfileDriveId) -> Result<(), WorkerError> {
+        let request = v1::DriveRequest {
+            drive: drive.to_string(),
+        };
+        self.inner
+            .clone()
+            .remove_profile_drive(request)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), WorkerError> {
+        let request = v1::OwnerRequest {
+            owner: owner.as_str().to_owned(),
+        };
+        self.inner
+            .clone()
+            .remove_build_cache(request)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+
+    async fn storage(&self) -> Result<Storage, WorkerError> {
+        let response = self
+            .inner
+            .clone()
+            .storage(v1::StorageRequest {})
+            .await
+            .map_err(error)?
+            .into_inner();
+        Ok(Storage {
+            total: response.total,
+            free: response.free,
+            images: response.images,
+            profile_drives: response.profile_drives,
+            build_caches: response.build_caches,
+            data_disks: response.data_disks,
+        })
     }
 }
 

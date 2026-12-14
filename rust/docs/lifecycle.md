@@ -4,7 +4,7 @@ An environment is a VM with a data disk of its own. Everything that changes one 
 
 ## Environments
 
-An `Environment` belongs to an `OwnerId`, has a name unique among its owner's environments that aren't deleted, boots an `ImageId`, which is the image's digest, with an optional `ProfileRevisionId`, and is given `Resources`: `Vcpus` (at least 1), `MemoryMib` (at least 128) and a data disk in `DiskGib` (at least 1).
+An `Environment` belongs to an `OwnerId`, has a name unique among its owner's environments that aren't deleted, boots an `ImageId`, which is the image's digest, with an optional `ProfileDriveId`, and is given `Resources`: `Vcpus` (at least 1), `MemoryMib` (at least 128) and a data disk in `DiskGib` (at least 1).
 
 Owners are opaque. Core never looks one up: with no users there is one, with an auth server's tokens it is the issuer and subject, and in an app it is whatever the app's identity says.
 

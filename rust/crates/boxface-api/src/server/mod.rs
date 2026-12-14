@@ -138,8 +138,11 @@ fn catalog_failure(error: CatalogError, named: Named) -> Failure {
     let code = match &error {
         CatalogError::NoSuchImage(_)
         | CatalogError::NoSuchAlias(_)
-        | CatalogError::NoSuchTemplate(_) => not_found,
+        | CatalogError::NoSuchTemplate(_)
+        | CatalogError::NoSuchProfile(_) => not_found,
         CatalogError::ImageInUse { .. } => ErrorCode::ImageInUse,
+        CatalogError::ProfileInUse { .. } => ErrorCode::ProfileInUse,
+        CatalogError::ProfileNotReady(_) => ErrorCode::ProfileNotReady,
         CatalogError::Missing(_) => ErrorCode::InvalidRequest,
         CatalogError::Worker(WorkerError::Unavailable(_)) => ErrorCode::WorkerUnavailable,
         CatalogError::Worker(_) => ErrorCode::WorkerFailed,

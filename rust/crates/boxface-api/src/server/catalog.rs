@@ -1,4 +1,4 @@
-//! The catalog: images and aliases, and the caller's templates.
+//! The catalog: images and aliases, the caller's profiles and templates, and storage.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
@@ -6,13 +6,17 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
-use boxface_catalog::{Added, Admin, Catalog, ImageAlias, NamedTemplate, Template, TemplateName};
+use boxface_catalog::{
+    Added, Admin, Catalog, ImageAlias, NamedTemplate, ProfileName, ProfileSpec, Saved, Template,
+    TemplateName,
+};
 use boxface_core::ImageId;
 
 use super::{Failure, Named, catalog_failure};
 use crate::Caller;
 use crate::wire::{
-    ApiError, ErrorCode, ImageView, ImportImage, PointAlias, StagedImageView, TemplateView,
+    ApiError, ErrorCode, ImageView, ImportImage, PointAlias, ProfileHistory, ProfileView,
+    RevisionView, StagedImageView, StorageView, TemplateView,
 };
 
 pub(super) fn router(catalog: Catalog) -> Router {
@@ -28,6 +32,16 @@ pub(super) fn router(catalog: Catalog) -> Router {
         .route(
             "/v1/templates/{name}",
             get(template).put(save_template).delete(remove_template),
+        )
+        .route("/v1/profiles", get(profiles))
+        .route(
+            "/v1/profiles/{name}",
+            get(profile).put(save_profile).delete(remove_profile),
+        )
+        .route("/v1/storage", get(storage))
+        .route(
+            "/v1/storage/build-cache",
+            axum::routing::delete(remove_build_cache),
         )
         .with_state(catalog)
 }
@@ -47,7 +61,7 @@ fn admin(caller: &Caller) -> Result<Admin, Failure> {
     caller.admin().ok_or_else(|| {
         Failure(ApiError::new(
             ErrorCode::Forbidden,
-            "only the host's admin may change its images and aliases",
+            "only the host's admin may do this: change its images and aliases, or see its storage",
         ))
     })
 }
@@ -180,6 +194,88 @@ async fn remove_template(
     let name: TemplateName = in_path(raw)?;
     catalog
         .remove_template(&caller.principal, &name)
+        .await
+        .map_err(failed)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn profiles(
+    State(catalog): State<Catalog>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Vec<ProfileView>>, Failure> {
+    let profiles = catalog.profiles(&caller.principal).await.map_err(failed)?;
+    Ok(Json(profiles.into_iter().map(ProfileView::from).collect()))
+}
+
+async fn profile(
+    State(catalog): State<Catalog>,
+    Extension(caller): Extension<Caller>,
+    Path(raw): Path<String>,
+) -> Result<Json<ProfileHistory>, Failure> {
+    let name: ProfileName = in_path(raw)?;
+    let (profile, revisions) = catalog
+        .profile(&caller.principal, &name)
+        .await
+        .map_err(failed)?;
+    Ok(Json(ProfileHistory {
+        name: profile.name,
+        created_at: profile.created_at,
+        revisions: revisions.into_iter().map(RevisionView::from).collect(),
+    }))
+}
+
+/// `201` with a new revision, of a new profile or not; `200` if the latest builds the same
+/// drive already.
+async fn save_profile(
+    State(catalog): State<Catalog>,
+    Extension(caller): Extension<Caller>,
+    Path(raw): Path<String>,
+    body: Result<Json<ProfileSpec>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let name: ProfileName = in_path(raw)?;
+    let Json(spec) = body.map_err(|e| invalid(e.body_text()))?;
+    let saved = catalog
+        .save_profile(&caller.principal, &name, &spec)
+        .await
+        .map_err(failed)?;
+    Ok(match saved {
+        Saved::New(profile) => {
+            (StatusCode::CREATED, Json(ProfileView::from(profile))).into_response()
+        }
+        Saved::Unchanged(profile) => {
+            (StatusCode::OK, Json(ProfileView::from(profile))).into_response()
+        }
+    })
+}
+
+async fn remove_profile(
+    State(catalog): State<Catalog>,
+    Extension(caller): Extension<Caller>,
+    Path(raw): Path<String>,
+) -> Result<StatusCode, Failure> {
+    let name: ProfileName = in_path(raw)?;
+    catalog
+        .remove_profile(&caller.principal, &name)
+        .await
+        .map_err(failed)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn storage(
+    State(catalog): State<Catalog>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<StorageView>, Failure> {
+    let storage = catalog.storage(&admin(&caller)?).await.map_err(failed)?;
+    Ok(Json(storage.into()))
+}
+
+/// The caller's own build cache.
+async fn remove_build_cache(
+    State(catalog): State<Catalog>,
+    Extension(caller): Extension<Caller>,
+) -> Result<StatusCode, Failure> {
+    catalog
+        .remove_build_cache(&caller.principal)
         .await
         .map_err(failed)?;
     Ok(StatusCode::NO_CONTENT)

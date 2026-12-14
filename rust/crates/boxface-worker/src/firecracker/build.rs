@@ -9,12 +9,14 @@
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 
-use boxface_core::{OwnerId, ProfileRevisionId, RequestHash};
+use boxface_core::{OwnerId, ProfileDriveId, RequestHash};
 use serde::{Deserialize, Serialize};
 
 use super::command::{self, Link, Unit};
 use super::{Firecracker, exists, io, remove_file};
-use crate::{BackendError, BuildFailure, BuildReport, BuildSpec, BuildState, Storage};
+use boxface_catalog::{BuildFailure, BuildReport, BuildSpec, BuildState, Storage};
+
+use crate::BackendError;
 
 /// The size of the result drive, as the builder image writes it.
 const RESULT_BYTES: u64 = 64 << 10;
@@ -79,8 +81,8 @@ impl From<Record> for BuildState {
     }
 }
 
-fn build_unit(profile: ProfileRevisionId) -> String {
-    format!("boxface-build-{profile}.service")
+fn build_unit(drive: &ProfileDriveId) -> String {
+    format!("boxface-build-{}.service", drive.hex())
 }
 
 /// An empty file of `bytes`, taking no space until written.
@@ -97,8 +99,8 @@ impl Firecracker {
         self.config.state.join("builds")
     }
 
-    fn build_dir(&self, profile: ProfileRevisionId) -> PathBuf {
-        self.builds_dir().join(profile.to_string())
+    fn build_dir(&self, drive: &ProfileDriveId) -> PathBuf {
+        self.builds_dir().join(drive.hex())
     }
 
     fn caches_dir(&self) -> PathBuf {
@@ -111,12 +113,13 @@ impl Firecracker {
         self.caches_dir().join(format!("{hash}.img"))
     }
 
-    pub(super) fn profile_path(&self, profile: ProfileRevisionId) -> PathBuf {
-        self.profiles_dir().join(format!("{profile}.img"))
+    pub(super) fn profile_path(&self, drive: &ProfileDriveId) -> PathBuf {
+        self.profiles_dir().join(format!("{}.img", drive.hex()))
     }
 
-    fn output_path(&self, profile: ProfileRevisionId) -> PathBuf {
-        self.profiles_dir().join(format!("{profile}.img.partial"))
+    fn output_path(&self, drive: &ProfileDriveId) -> PathBuf {
+        self.profiles_dir()
+            .join(format!("{}.img.partial", drive.hex()))
     }
 
     /// The build running, if one is.
@@ -143,7 +146,7 @@ impl Firecracker {
     }
 
     pub(super) async fn start_build(&self, build: &BuildSpec) -> Result<(), BackendError> {
-        let profile = build.profile;
+        let profile = &build.drive;
         if exists(&self.profile_path(profile)).await? {
             return Ok(());
         }
@@ -183,15 +186,17 @@ impl Firecracker {
             .await
             .map_err(|e| io(&flake, e))?;
         let mut files = vec![
-            (flake.join("flake.nix"), build.flake.nix.as_str()),
-            (flake.join("flake.lock"), build.flake.lock.as_str()),
+            (flake.join("flake.nix"), build.inputs.flake.nix.as_str()),
+            (flake.join("flake.lock"), build.inputs.flake.lock.as_str()),
         ];
-        if let Some(user) = &build.flake.user {
+        if let Some(user) = &build.inputs.flake.user {
             files.push((flake.join("user.nix"), user));
         }
         let dotfiles;
-        if let Some(d) = &build.dotfiles {
-            dotfiles = [format!("{}\n", d.repository), format!("{}\n", d.reference)];
+        if let Some(d) = &build.inputs.dotfiles {
+            // The builder reads an empty reference as the repository's default branch.
+            let reference = d.reference.as_ref().map_or("", |r| r.as_str());
+            dotfiles = [format!("{}\n", d.repository), format!("{reference}\n")];
             files.push((inputs.join("dotfiles-repo"), &dotfiles[0]));
             files.push((inputs.join("dotfiles-ref"), &dotfiles[1]));
         }
@@ -218,7 +223,7 @@ impl Firecracker {
             .await
             .map_err(|e| io(&inputs, e))?;
 
-        let cache = self.cache_path(&build.owner);
+        let cache = self.cache_path(&build.inputs.owner);
         tokio::fs::create_dir_all(self.caches_dir())
             .await
             .map_err(|e| io(&self.caches_dir(), e))?;
@@ -270,7 +275,7 @@ impl Firecracker {
                 drive("output", &output, false, false),
                 drive("result", &result, false, false),
             ],
-            "machine-config": {"vcpu_count": build.vcpus.get(), "mem_size_mib": build.memory.get()},
+            "machine-config": {"vcpu_count": build.limits.vcpus.get(), "mem_size_mib": build.limits.memory.get()},
             "network-interfaces": [{
                 "iface_id": "eth0",
                 "guest_mac": addressing.guest_mac(),
@@ -286,7 +291,7 @@ impl Firecracker {
 
         let _ = command::run("systemctl", ["reset-failed", &unit]).await;
         let user = &self.config.vm_user;
-        let memory = build.memory.get() + self.config.memory_overhead_mib;
+        let memory = build.limits.memory.get() + self.config.memory_overhead_mib;
         command::run(
             "systemd-run",
             [
@@ -301,7 +306,7 @@ impl Firecracker {
                 "--property".into(),
                 format!("MemoryMax={memory}M"),
                 "--property".into(),
-                format!("RuntimeMaxSec={}", build.timeout.as_secs()),
+                format!("RuntimeMaxSec={}", build.limits.timeout.as_secs()),
                 "--property".into(),
                 format!("TimeoutStopSec={}ms", self.config.stop_timeout.as_millis()),
                 "--".into(),
@@ -318,7 +323,7 @@ impl Firecracker {
 
     pub(super) async fn build_status(
         &self,
-        profile: ProfileRevisionId,
+        profile: &ProfileDriveId,
     ) -> Result<BuildState, BackendError> {
         let _one_at_a_time = self.building.lock().await;
         let dir = self.build_dir(profile);
@@ -363,7 +368,7 @@ impl Firecracker {
     }
 
     /// Reads what an ended build left, and publishes its drive if it made one.
-    async fn collect(&self, profile: ProfileRevisionId) -> Result<Record, BackendError> {
+    async fn collect(&self, profile: &ProfileDriveId) -> Result<Record, BackendError> {
         let result = self.build_dir(profile).join("result.img");
         let raw = tokio::fs::read(&result).await.unwrap_or_default();
         let text = String::from_utf8_lossy(&raw);
@@ -450,7 +455,7 @@ impl Firecracker {
 
     pub(super) async fn profile_drives(
         &self,
-    ) -> Result<std::collections::BTreeSet<ProfileRevisionId>, BackendError> {
+    ) -> Result<std::collections::BTreeSet<ProfileDriveId>, BackendError> {
         let dir = self.profiles_dir();
         let mut entries = tokio::fs::read_dir(&dir).await.map_err(|e| io(&dir, e))?;
         let mut found = std::collections::BTreeSet::new();
@@ -459,7 +464,7 @@ impl Firecracker {
                 .file_name()
                 .to_str()
                 .and_then(|n| n.strip_suffix(".img"))
-                .and_then(|n| n.parse().ok())
+                .and_then(|hex| format!("sha256:{hex}").parse().ok())
             {
                 found.insert(id);
             }
@@ -469,7 +474,7 @@ impl Firecracker {
 
     pub(super) async fn remove_profile_drive(
         &self,
-        profile: ProfileRevisionId,
+        profile: &ProfileDriveId,
     ) -> Result<(), BackendError> {
         let path = self.profile_path(profile);
         let needle = serde_json::to_string(&path)

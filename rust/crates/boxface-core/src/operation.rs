@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     EnvironmentId, EnvironmentName, IdempotencyKey, ImageId, ObservedState, OperationId, OwnerId,
-    ProfileRevisionId, RequestHash, Resources,
+    ProfileDriveId, RequestHash, Resources,
 };
 
 /// A request to change an environment, as the store holds it.
@@ -69,7 +69,7 @@ pub struct CreateParams {
     /// The image it boots.
     pub image: ImageId,
     /// The profile revision applied to it, if any.
-    pub profile: Option<ProfileRevisionId>,
+    pub profile: Option<ProfileDriveId>,
     /// What it is given.
     pub resources: Resources,
 }

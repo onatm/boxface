@@ -31,7 +31,7 @@ pub use environment::{DataDisk, DesiredState, Environment, ObservedState, Retent
 pub use error::InvalidValue;
 pub use id::{
     DiskId, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId, OperationId, OwnerId,
-    ProfileRevisionId, RequestHash,
+    ProfileDriveId, RequestHash,
 };
 pub use jiff::Timestamp;
 pub use operation::{

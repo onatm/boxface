@@ -20,18 +20,21 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use boxface_catalog::{
+    BuildInputs, BuildLimits, BuildSpec, BuildState, CatalogWorker, Dotfiles, Flake,
+};
 use boxface_client::Exec;
 use boxface_client::Guest;
 use boxface_client::connect::{Options, firecracker};
 use boxface_core::{
     Boxface, CreateParams, CreateRequest, DiskDisposal, Environment, EnvironmentName, NoSharing,
-    ObservedState, Operation, OperationId, OperationState, OwnerId, Principal, ProfileRevisionId,
+    ObservedState, Operation, OperationId, OperationState, OwnerId, Principal, ProfileDriveId,
     Resources, StopCause, Worker,
 };
 use boxface_proto::Argv;
 use boxface_proto::GuestPath;
 use boxface_store::SqliteStore;
-use boxface_worker::{BuildSpec, BuildState, Dotfiles, Flake, VmSpec, VmState, WorkerClient};
+use boxface_worker::{VmSpec, VmState, WorkerClient};
 
 struct Host {
     socket: PathBuf,
@@ -279,11 +282,7 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
     let flake = PathBuf::from(std::env::var("BOXFACE_KVM_FLAKE").expect("BOXFACE_KVM_FLAKE"));
     let worker = WorkerClient::new(&host.socket, Duration::from_secs(5));
     let owner = OwnerId::try_from("kvm-owner").unwrap();
-    let profile = ProfileRevisionId::new();
-
-    println!("build");
-    let spec = BuildSpec {
-        profile,
+    let inputs = BuildInputs {
         owner: owner.clone(),
         flake: Flake {
             nix: std::fs::read_to_string(flake.join("flake.nix")).unwrap(),
@@ -292,24 +291,38 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
         },
         // GitHub's tiny sample repository: enough to fetch, record and render.
         dotfiles: Some(Dotfiles {
-            repository: "https://github.com/octocat/Hello-World.git".into(),
-            reference: "master".into(),
+            repository: "https://github.com/octocat/Hello-World.git"
+                .parse()
+                .unwrap(),
+            reference: Some("master".parse().unwrap()),
         }),
-        vcpus: 2.try_into().unwrap(),
-        memory: 2048.try_into().unwrap(),
-        timeout: Duration::from_secs(40 * 60),
     };
+    let profile: ProfileDriveId = inputs.drive();
+    let spec = BuildSpec {
+        drive: profile.clone(),
+        inputs,
+        limits: BuildLimits {
+            vcpus: 2.try_into().unwrap(),
+            memory: 2048.try_into().unwrap(),
+            timeout: Duration::from_secs(40 * 60),
+        },
+    };
+    // The drive is named by its inputs, which are the same each run: remove it, so it is
+    // built again. The owner's build cache stays.
+    worker.remove_profile_drive(&profile).await.unwrap();
+
+    println!("build");
     let started = Instant::now();
     worker.start_build(&spec).await.unwrap();
     // Starting it again while it runs is done already, and the worker may restart meanwhile.
     worker.start_build(&spec).await.unwrap();
     restart_worker(&host, &worker).await;
     assert_eq!(
-        worker.build_status(profile).await.unwrap(),
+        worker.build_status(&profile).await.unwrap(),
         BuildState::Running
     );
     let state = loop {
-        match worker.build_status(profile).await.unwrap() {
+        match worker.build_status(&profile).await.unwrap() {
             BuildState::Running => tokio::time::sleep(Duration::from_secs(5)).await,
             state => break state,
         }
@@ -331,7 +344,7 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
     let commit = report.dotfiles_commit.clone().expect("the dotfiles commit");
     assert_eq!(commit.len(), 40, "{commit}");
     assert_eq!(
-        worker.build_status(profile).await.unwrap(),
+        worker.build_status(&profile).await.unwrap(),
         BuildState::Ready(report),
         "the outcome is kept"
     );
@@ -355,7 +368,7 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
                 .expect("BOXFACE_KVM_PROFILE_IMAGE")
                 .parse()
                 .unwrap(),
-            profile: Some(profile),
+            profile: Some(profile.clone()),
             resources: Resources {
                 vcpus: 2.try_into().unwrap(),
                 memory: 1024.try_into().unwrap(),
@@ -392,7 +405,7 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&revision.bytes).trim(), commit);
     assert!(
-        worker.remove_profile_drive(profile).await.is_err(),
+        worker.remove_profile_drive(&profile).await.is_err(),
         "a drive in use can't be removed"
     );
 
@@ -405,11 +418,11 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
         finished(&boxface, &alice, delete.id).await.state,
         OperationState::Succeeded
     );
-    worker.remove_profile_drive(profile).await.unwrap();
+    worker.remove_profile_drive(&profile).await.unwrap();
     worker.remove_build_cache(&owner).await.unwrap();
     assert!(!worker.profile_drives().await.unwrap().contains(&profile));
     assert_eq!(
-        worker.build_status(profile).await.unwrap(),
+        worker.build_status(&profile).await.unwrap(),
         BuildState::Unknown
     );
 }

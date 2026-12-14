@@ -1,13 +1,11 @@
 //! What a worker does, and what its calls carry.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 use async_trait::async_trait;
-use boxface_catalog::{ImportSource, StagedImage};
+use boxface_catalog::{BuildSpec, BuildState, ImportSource, StagedImage, Storage};
 use boxface_core::{
-    DiskGib, DiskId, Environment, EnvironmentId, ImageId, MemoryMib, OwnerId, ProfileRevisionId,
-    Vcpus,
+    DiskGib, DiskId, Environment, EnvironmentId, ImageId, MemoryMib, OwnerId, ProfileDriveId, Vcpus,
 };
 
 /// What a worker does: one method per call of its protocol.
@@ -45,14 +43,14 @@ pub trait Backend: Send + Sync + 'static {
     /// running; fails if another build is running.
     async fn start_build(&self, build: &BuildSpec) -> Result<(), BackendError>;
 
-    /// How a profile's build is going.
-    async fn build_status(&self, profile: ProfileRevisionId) -> Result<BuildState, BackendError>;
+    /// How a drive's build is going.
+    async fn build_status(&self, drive: &ProfileDriveId) -> Result<BuildState, BackendError>;
 
     /// The profile drives the worker has.
-    async fn profile_drives(&self) -> Result<BTreeSet<ProfileRevisionId>, BackendError>;
+    async fn profile_drives(&self) -> Result<BTreeSet<ProfileDriveId>, BackendError>;
 
     /// Removes a profile drive and its build's record. Fails while a running VM has it.
-    async fn remove_profile_drive(&self, profile: ProfileRevisionId) -> Result<(), BackendError>;
+    async fn remove_profile_drive(&self, drive: &ProfileDriveId) -> Result<(), BackendError>;
 
     /// Removes an owner's build cache. Fails while a build is running.
     async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError>;
@@ -94,7 +92,7 @@ pub struct VmSpec {
     /// The image it boots.
     pub image: ImageId,
     /// The profile drive it mounts, if any.
-    pub profile: Option<ProfileRevisionId>,
+    pub profile: Option<ProfileDriveId>,
     /// Its vCPUs.
     pub vcpus: Vcpus,
     /// Its memory.
@@ -107,7 +105,7 @@ impl From<&Environment> for VmSpec {
             environment: environment.id,
             disk: environment.disk.id,
             image: environment.image.clone(),
-            profile: environment.profile,
+            profile: environment.profile.clone(),
             vcpus: environment.resources.vcpus,
             memory: environment.resources.memory,
         }
@@ -132,97 +130,4 @@ pub enum VmState {
     Booting,
     /// The guest said it is ready.
     Ready,
-}
-
-/// A profile drive to build: a Nix flake whose Home Manager configuration goes on the drive.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BuildSpec {
-    /// The profile revision the drive is for.
-    pub profile: ProfileRevisionId,
-    /// Whose build cache to use: builds of one owner share their Nix store.
-    pub owner: OwnerId,
-    /// The flake.
-    pub flake: Flake,
-    /// Dotfiles to put in the home, if any.
-    pub dotfiles: Option<Dotfiles>,
-    /// The builder VM's vCPUs.
-    pub vcpus: Vcpus,
-    /// The builder VM's memory.
-    pub memory: MemoryMib,
-    /// How long the build may run before it is stopped.
-    pub timeout: Duration,
-}
-
-/// The files of a profile's flake.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Flake {
-    /// `flake.nix`.
-    pub nix: String,
-    /// `flake.lock`.
-    pub lock: String,
-    /// `user.nix`, the user's own Home Manager module, if any.
-    pub user: Option<String>,
-}
-
-/// A dotfiles repository to put in the home.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Dotfiles {
-    /// Where to clone it from.
-    pub repository: String,
-    /// The branch, tag or commit.
-    pub reference: String,
-}
-
-/// How a profile's build is going.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BuildState {
-    /// The worker knows nothing of it.
-    Unknown,
-    /// It is running.
-    Running,
-    /// It built the drive.
-    Ready(BuildReport),
-    /// It failed, and left no drive.
-    Failed(BuildFailure),
-}
-
-/// What a build that succeeded made.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BuildReport {
-    /// Home Manager's generation in the drive.
-    pub home_path: String,
-    /// The size of what the drive holds, in MiB.
-    pub closure_mib: u64,
-    /// The dotfiles commit it used, if it had dotfiles.
-    pub dotfiles_commit: Option<String>,
-    /// The end of its log.
-    pub log_tail: String,
-}
-
-/// Why a build failed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BuildFailure {
-    /// What went wrong.
-    pub error: String,
-    /// The end of its log, or of the builder VM's console.
-    pub log_tail: String,
-    /// The dotfiles commit it used, if it got that far.
-    pub dotfiles_commit: Option<String>,
-}
-
-/// How the state directory's filesystem is used, in bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Storage {
-    /// The filesystem's size.
-    pub total: u64,
-    /// What is free on it.
-    pub free: u64,
-    /// Taken by images.
-    pub images: u64,
-    /// Taken by profile drives.
-    pub profile_drives: u64,
-    /// Taken by build caches.
-    pub build_caches: u64,
-    /// Taken by data disks.
-    pub data_disks: u64,
 }

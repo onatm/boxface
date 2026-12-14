@@ -14,6 +14,16 @@ use boxface_core::{
 use crate::store::{Outcome, ensure, eq, failed, new, now, owner, resources, run, submission};
 use crate::{Report, image_id};
 
+mod profiles;
+
+use profiles::{
+    a_failed_or_pruned_drive_is_built_again_when_saved_again, a_profile_a_template_names_is_kept,
+    a_profile_is_saved_as_numbered_revisions,
+    kept_drives_are_the_latest_ready_those_in_use_and_recent,
+    no_owner_sees_another_owners_profiles, revisions_that_build_one_drive_share_it,
+    the_builder_is_given_the_drive_that_waited_longest,
+};
+
 /// Runs every check against a catalog store, each on a fresh one from `fresh`. The store is a
 /// `LifecycleStore` too, since an image an environment uses is kept.
 ///
@@ -51,6 +61,13 @@ checks!(
     removing_an_image_never_added_finds_nothing,
     templates_are_saved_replaced_and_removed,
     no_owner_sees_another_owners_templates,
+    a_profile_is_saved_as_numbered_revisions,
+    revisions_that_build_one_drive_share_it,
+    a_failed_or_pruned_drive_is_built_again_when_saved_again,
+    the_builder_is_given_the_drive_that_waited_longest,
+    kept_drives_are_the_latest_ready_those_in_use_and_recent,
+    a_profile_a_template_names_is_kept,
+    no_owner_sees_another_owners_profiles,
 );
 
 impl CatalogChecks {
@@ -73,7 +90,7 @@ fn alias(name: &str) -> ImageAlias {
     ImageAlias::try_from(name).unwrap_or_else(|_| unreachable!("a valid alias"))
 }
 
-fn template_name(name: &str) -> TemplateName {
+pub(crate) fn template_name(name: &str) -> TemplateName {
     TemplateName::try_from(name).unwrap_or_else(|_| unreachable!("a valid name"))
 }
 
@@ -370,6 +387,7 @@ fn resources_template() -> Template {
         vcpus: Some(resources.vcpus),
         memory_mib: Some(resources.memory),
         disk_gib: Some(resources.disk),
+        profile: None,
     }
 }
 
