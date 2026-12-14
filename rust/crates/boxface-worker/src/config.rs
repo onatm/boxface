@@ -140,6 +140,8 @@ struct Network {
 #[serde(deny_unknown_fields)]
 struct Guest {
     ready_port: Option<u32>,
+    agent_port: Option<u32>,
+    group: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -217,7 +219,11 @@ impl std::str::FromStr for Config {
             missing.take("network.tap_prefix", tap_prefix),
             missing.take("network.nft_table", nft_table),
         );
-        let ready_port = missing.take("guest.ready_port", file.guest.ready_port);
+        let guest = (
+            missing.take("guest.ready_port", file.guest.ready_port),
+            missing.take("guest.agent_port", file.guest.agent_port),
+            missing.take("guest.group", file.guest.group),
+        );
         let builds = (
             missing.take("builds.image", file.builds.image),
             missing.take("builds.cache_gib", file.builds.cache_gib),
@@ -233,7 +239,7 @@ impl std::str::FromStr for Config {
             min_free_gib,
             import_min_free_gib,
             network,
-            ready_port,
+            guest,
             builds,
         ) {
             (
@@ -249,7 +255,7 @@ impl std::str::FromStr for Config {
                 Some(min_free_gib),
                 Some(import_min_free_gib),
                 (Some(pool), Some(tap_prefix), Some(nft_table)),
-                Some(ready_port),
+                (Some(ready_port), Some(agent_port), Some(guest_group)),
                 (
                     Some(image),
                     Some(cache_gib),
@@ -275,6 +281,8 @@ impl std::str::FromStr for Config {
                     tap_prefix,
                     nft_table,
                     ready_port,
+                    agent_port,
+                    guest_group,
                     builds: BuildsConfig {
                         image,
                         cache_gib,
@@ -344,6 +352,8 @@ nft_table = "boxface"
 
 [guest]
 ready_port = 1024
+agent_port = 1026
+group = "boxface"
 
 [builds]
 image = "/var/lib/boxface/images/builder"
@@ -371,7 +381,8 @@ log_lines = 200
              paths.imports, paths.firecracker, vms.user, vms.memory_overhead_mib, \
              vms.ready_timeout, vms.stop_timeout, vms.check_every, disks.min_free_gib, \
              imports.min_free_gib, network.pool, \
-             network.tap_prefix, network.nft_table, guest.ready_port, builds.image, \
+             network.tap_prefix, network.nft_table, guest.ready_port, guest.agent_port, \
+             guest.group, builds.image, \
              builds.cache_gib, builds.output_gib, builds.min_free_gib, builds.log_lines"
         );
         let without_pool = COMPLETE.replace("pool = \"172.20.0.0/16\"\n", "");

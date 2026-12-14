@@ -148,7 +148,8 @@ nft_table = "boxface"
 
 [guest]
 ready_port = 1024
-# broker_port = 1025                   # Phase 5
+agent_port = 1026
+group = "boxface"
 
 [builds]
 image = "/var/lib/boxface/images/builder"
@@ -162,7 +163,7 @@ log_lines = 200
 | --- | --- |
 | `socket.path`, `socket.group` | the worker's socket, and the group that owns it; only that group's members and root can open it |
 | `socket.users` | the users who may call, by name; each connection's credentials are checked, and nobody else is served, root included |
-| `paths.state` | the worker's state: each environment's directory (network slot, Firecracker's config and sockets) and the data disks |
+| `paths.state` | the worker's state: each environment's directory (network slot, Firecracker's config and sockets, and `guest/` with its vsock socket) and the data disks |
 | `paths.images`, `paths.firecracker` | images to boot, each a directory named by its digest's 64 hex digits, with `vmlinux` and `rootfs.ext4`; and the Firecracker binary |
 | `paths.imports` | where an admin stages an image to import: a directory per image, with `vmlinux` and `rootfs.ext4`. The worker copies an import into `paths.images` and leaves the staged directory, for whoever staged it to remove |
 | `imports.min_free_gib` | the free space an import must leave on the images directory's filesystem |
@@ -175,6 +176,8 @@ log_lines = 200
 | `network.pool`, `network.tap_prefix` | the address range each environment gets a `/30` from (the last is kept for builds), and the one to three characters tap device names start with |
 | `network.nft_table` | the nftables table the worker replaces at start with its ruleset; nothing else may use it |
 | `guest.ready_port` | the vsock port the guest says it is ready on, which must match the image's ready unit |
+| `guest.agent_port` | the vsock port the guest agent serves on, which must match the image's `guest.toml`; the worker gives it, with the socket, to whoever asks where a VM's guest agent is |
+| `guest.group` | the group that may reach each running VM's guest agent, which Boxface's server must be a member of. Each VM's vsock socket is alone in its directory's `guest/` (`2750`, this group's), and Firecracker runs with `UMask=0007`, so the socket is the group's to connect to; the VM's directory (`0710`) lets the group through without listing it, so Firecracker's API socket and the ready socket stay the VM user's |
 | `builds.image` | the builder image: a directory with `vmlinux` and `rootfs.ext4` |
 | `builds.cache_gib`, `builds.output_gib` | the size of each owner's Nix store cache, and the most a profile drive may hold |
 | `builds.min_free_gib` | the free space a build must leave beyond its drive |

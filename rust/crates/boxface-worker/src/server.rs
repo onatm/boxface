@@ -197,6 +197,22 @@ impl<B: Backend> worker_server::Worker for Service<B> {
         done(self.backend.wait_ready(environment).await)
     }
 
+    async fn guest_socket(
+        &self,
+        request: Request<v1::EnvironmentRequest>,
+    ) -> Result<Response<v1::GuestSocketResponse>, Status> {
+        let environment = id("environment", &request.into_inner().environment)?;
+        let socket = self
+            .backend
+            .guest_socket(environment)
+            .await
+            .map_err(|error| Status::internal(error.to_string()))?;
+        Ok(Response::new(v1::GuestSocketResponse {
+            path: socket.path.display().to_string(),
+            port: socket.port,
+        }))
+    }
+
     async fn stop_vm(
         &self,
         request: Request<v1::EnvironmentRequest>,

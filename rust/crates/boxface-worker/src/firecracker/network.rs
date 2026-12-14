@@ -329,10 +329,10 @@ mod ops {
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|e| io(&dir, e))?;
-            tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750))
+            tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o710))
                 .await
                 .map_err(|e| io(&dir, e))?;
-            chown(&dir, Some(self.vm_uid), Some(self.vm_gid)).map_err(|e| io(&dir, e))?;
+            chown(&dir, Some(self.vm_uid), Some(self.guest_gid)).map_err(|e| io(&dir, e))?;
             let partial = dir.join("network.partial");
             tokio::fs::write(&partial, format!("{index}\n"))
                 .await

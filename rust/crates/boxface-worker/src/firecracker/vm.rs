@@ -1,6 +1,6 @@
 //! VMs: Firecracker under `systemd-run`, the guest's ready signal, and shutting down.
 
-use std::os::unix::fs::chown;
+use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 
 use boxface_core::EnvironmentId;
@@ -13,12 +13,12 @@ use tokio::time::Instant;
 
 use super::network::Addressing;
 use super::{Firecracker, command, exists, io, remove_file, unit_name};
-use crate::{BackendError, VmSpec};
+use crate::{BackendError, GuestSocket, VmSpec};
 use command::Unit;
 
 /// The file that says the guest is ready, in an environment's directory.
 pub(super) const READY: &str = "ready";
-/// The guest's vsock device, as a Unix socket on the host.
+/// The guest's vsock device, as a Unix socket on the host, in the guest directory.
 const VSOCK: &str = "vsock.sock";
 /// Firecracker's API socket.
 const API: &str = "api.sock";
@@ -129,7 +129,7 @@ impl Firecracker {
             }],
             vsock: Vsock {
                 guest_cid: 3,
-                uds_path: dir.join(VSOCK),
+                uds_path: self.guest_dir(vm.environment).join(VSOCK),
             },
         }
     }
@@ -163,9 +163,11 @@ impl Firecracker {
             .await
             .map_err(|e| io(&keys, e))?;
         chown(&keys, Some(self.vm_uid), Some(self.vm_gid)).map_err(|e| io(&keys, e))?;
-        for stale in [READY, API, VSOCK] {
+        for stale in [READY, API] {
             remove_file(&dir.join(stale)).await?;
         }
+        self.share_guest(vm.environment).await?;
+        remove_file(&self.guest_dir(vm.environment).join(VSOCK)).await?;
         self.listen(vm.environment)?;
 
         // A unit left failed from an earlier run would keep the name taken.
@@ -184,6 +186,9 @@ impl Firecracker {
                 format!("Group={user}"),
                 "--property".into(),
                 "SupplementaryGroups=kvm".into(),
+                // The vsock socket is made in the guest directory, whose group may connect.
+                "--property".into(),
+                "UMask=0007".into(),
                 "--property".into(),
                 format!("MemoryMax={memory}M"),
                 "--property".into(),
@@ -262,13 +267,18 @@ impl Firecracker {
             return Ok(());
         }
         let dir = self.environment_dir(environment);
-        let path = dir.join(format!("{VSOCK}_{}", self.config.ready_port));
+        let path = self
+            .guest_dir(environment)
+            .join(format!("{VSOCK}_{}", self.config.ready_port));
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&path, e)),
             _ => {}
         }
         let listener = UnixListener::bind(&path).map_err(|e| io(&path, e))?;
         chown(&path, Some(self.vm_uid), Some(self.vm_gid)).map_err(|e| io(&path, e))?;
+        // Only Firecracker, as the VM's user, says a guest is ready.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| io(&path, e))?;
         let ready = dir.join(READY);
         listeners.insert(
             environment,
@@ -279,6 +289,40 @@ impl Firecracker {
             }),
         );
         Ok(())
+    }
+
+    /// Makes an environment's guest directory, where its vsock socket is made: the VM's, with
+    /// the guest group, which the socket takes. The environment's directory lets the group
+    /// through without listing it, so Firecracker's API socket stays the VM's.
+    async fn share_guest(&self, environment: EnvironmentId) -> Result<(), BackendError> {
+        let dir = self.environment_dir(environment);
+        let guest = self.guest_dir(environment);
+        tokio::fs::create_dir_all(&guest)
+            .await
+            .map_err(|e| io(&guest, e))?;
+        for (path, mode) in [(&dir, 0o710), (&guest, 0o2750)] {
+            chown(path, Some(self.vm_uid), Some(self.guest_gid)).map_err(|e| io(path, e))?;
+            tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                .await
+                .map_err(|e| io(path, e))?;
+        }
+        Ok(())
+    }
+
+    /// Where a running VM's guest agent is reached.
+    pub(super) async fn guest_socket(
+        &self,
+        environment: EnvironmentId,
+    ) -> Result<GuestSocket, BackendError> {
+        if command::unit(&unit_name(environment)).await? != Unit::Running {
+            return Err(BackendError::new(format!(
+                "environment {environment}'s VM isn't running"
+            )));
+        }
+        Ok(GuestSocket {
+            path: self.guest_dir(environment).join(VSOCK),
+            port: self.config.agent_port,
+        })
     }
 
     pub(super) fn stop_listening(&self, environment: EnvironmentId) {
@@ -380,6 +424,8 @@ mod tests {
                 tap_prefix: "bfx".parse().unwrap(),
                 nft_table: "boxface".parse().unwrap(),
                 ready_port: 1024,
+                agent_port: 1026,
+                guest_group: "boxface".into(),
                 builds: crate::firecracker::BuildsConfig {
                     image: "/var/lib/boxface/images/builder".into(),
                     cache_gib: 40,
@@ -390,6 +436,7 @@ mod tests {
             },
             vm_uid: 990,
             vm_gid: 990,
+            guest_gid: 991,
             allocating: tokio::sync::Mutex::new(()),
             building: tokio::sync::Mutex::new(()),
             listeners: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -429,7 +476,7 @@ mod tests {
                 ],
                 "machine-config": {"vcpu_count": 2, "mem_size_mib": 2048},
                 "network-interfaces": [{"iface_id": "eth0", "guest_mac": "06:00:ac:14:00:0e", "host_dev_name": "bfx0190c6f01234"}],
-                "vsock": {"guest_cid": 3, "uds_path": format!("{dir}/vsock.sock")},
+                "vsock": {"guest_cid": 3, "uds_path": format!("{dir}/guest/vsock.sock")},
             })
         );
     }

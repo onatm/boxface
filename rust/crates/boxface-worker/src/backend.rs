@@ -33,6 +33,10 @@ pub trait Backend: Send + Sync + 'static {
     /// Waits until the guest in an environment's VM says it is ready, or the VM exits.
     async fn wait_ready(&self, environment: EnvironmentId) -> Result<(), BackendError>;
 
+    /// Where the guest agent of an environment's running VM is reached. Fails while its VM
+    /// isn't running.
+    async fn guest_socket(&self, environment: EnvironmentId) -> Result<GuestSocket, BackendError>;
+
     /// Shuts an environment's VM down, and stops it if it doesn't.
     async fn stop_vm(&self, environment: EnvironmentId) -> Result<(), BackendError>;
 
@@ -68,6 +72,17 @@ pub trait Backend: Send + Sync + 'static {
 
     /// Removes an image from the images directory. Done already if it is gone.
     async fn remove_image(&self, image: &ImageId) -> Result<(), BackendError>;
+}
+
+/// Where a VM's guest agent is reached: through Firecracker's vsock Unix socket, with its
+/// `CONNECT` handshake, to the guest agent's port, as `boxface_client::connect::firecracker`
+/// connects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestSocket {
+    /// The vsock Unix socket.
+    pub path: std::path::PathBuf,
+    /// The guest agent's vsock port.
+    pub port: u32,
 }
 
 /// A call the backend didn't do, with why, as the caller will read it.

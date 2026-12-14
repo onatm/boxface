@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 
 pub use network::{NftTable, Pool, TapPrefix};
 
-use crate::{Backend, BackendError, Inventory, VmSpec, VmState};
+use crate::{Backend, BackendError, GuestSocket, Inventory, VmSpec, VmState};
 use command::{Link, Unit};
 
 /// What the Firecracker backend needs to know. Every value is stated: nothing is assumed.
@@ -58,6 +58,11 @@ pub struct FirecrackerConfig {
     pub nft_table: NftTable,
     /// The vsock port the guest says it is ready on.
     pub ready_port: u32,
+    /// The vsock port the guest agent serves on.
+    pub agent_port: u32,
+    /// The group that may reach each running VM's guest agent: its vsock socket, alone in a
+    /// directory of the VM's, is the group's. The server that calls guests is its member.
+    pub guest_group: String,
     /// Profile builds.
     pub builds: BuildsConfig,
 }
@@ -85,6 +90,7 @@ pub struct Firecracker {
     config: FirecrackerConfig,
     vm_uid: u32,
     vm_gid: u32,
+    guest_gid: u32,
     /// Held while a network slot is picked, so two environments don't get the same one.
     allocating: tokio::sync::Mutex<()>,
     /// Held while a build is started, read or its cache removed: one build runs at a time.
@@ -101,9 +107,13 @@ impl Firecracker {
         let user = nix::unistd::User::from_name(&config.vm_user)
             .map_err(|e| BackendError::new(format!("VM user {}: {e}", config.vm_user)))?
             .ok_or_else(|| BackendError::new(format!("no user {}", config.vm_user)))?;
+        let group = nix::unistd::Group::from_name(&config.guest_group)
+            .map_err(|e| BackendError::new(format!("guest group {}: {e}", config.guest_group)))?
+            .ok_or_else(|| BackendError::new(format!("no group {}", config.guest_group)))?;
         let backend = Self {
             vm_uid: user.uid.as_raw(),
             vm_gid: user.gid.as_raw(),
+            guest_gid: group.gid.as_raw(),
             config,
             allocating: tokio::sync::Mutex::new(()),
             building: tokio::sync::Mutex::new(()),
@@ -142,6 +152,11 @@ impl Firecracker {
 
     fn environment_dir(&self, environment: EnvironmentId) -> PathBuf {
         self.environments_dir().join(environment.to_string())
+    }
+
+    /// The directory of an environment's that holds its vsock socket, for the guest group.
+    fn guest_dir(&self, environment: EnvironmentId) -> PathBuf {
+        self.environment_dir(environment).join("guest")
     }
 
     fn disks_dir(&self) -> PathBuf {
@@ -194,6 +209,10 @@ impl Backend for Firecracker {
 
     async fn wait_ready(&self, environment: EnvironmentId) -> Result<(), BackendError> {
         self.wait_ready(environment).await
+    }
+
+    async fn guest_socket(&self, environment: EnvironmentId) -> Result<GuestSocket, BackendError> {
+        self.guest_socket(environment).await
     }
 
     async fn stop_vm(&self, environment: EnvironmentId) -> Result<(), BackendError> {

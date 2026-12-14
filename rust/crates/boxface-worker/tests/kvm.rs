@@ -5,7 +5,7 @@
 //! ```text
 //! BOXFACE_KVM_SOCKET=/run/boxface-rust/worker.sock \
 //! BOXFACE_KVM_STATE=/var/lib/boxface-rust/worker \
-//! BOXFACE_KVM_IMAGE=<image id, sha256:...> BOXFACE_KVM_GUEST_PORT=1026 \
+//! BOXFACE_KVM_IMAGE=<image id, sha256:...> \
 //! BOXFACE_KVM_FLAKE=<a directory with flake.nix and flake.lock> \
 //! BOXFACE_KVM_PROFILE_IMAGE=<an image built from images/base, which mounts a profile> \
 //! BOXFACE_KVM_WORKER_UNIT=<the worker's systemd unit, which the tests restart> \
@@ -40,7 +40,6 @@ struct Host {
     socket: PathBuf,
     state: PathBuf,
     image: String,
-    guest_port: u32,
     worker_unit: String,
 }
 
@@ -50,7 +49,6 @@ fn host() -> Host {
         socket: var("BOXFACE_KVM_SOCKET").into(),
         state: var("BOXFACE_KVM_STATE").into(),
         image: var("BOXFACE_KVM_IMAGE"),
-        guest_port: var("BOXFACE_KVM_GUEST_PORT").parse().unwrap(),
         worker_unit: var("BOXFACE_KVM_WORKER_UNIT"),
     }
 }
@@ -134,18 +132,15 @@ async fn environment(
         .environment
 }
 
-async fn guest(host: &Host, environment: &Environment) -> Guest {
-    let socket = host
-        .state
-        .join("environments")
-        .join(environment.id.to_string())
-        .join("vsock.sock");
+/// The guest agent, where the worker says it is.
+async fn guest(worker: &WorkerClient, environment: &Environment) -> Guest {
+    let socket = worker.guest_socket(environment.id).await.unwrap();
     let options = Options {
         connect_timeout: Duration::from_secs(5),
         keepalive: Duration::from_secs(30),
     };
     Guest::new(
-        firecracker(&socket, host.guest_port, &options)
+        firecracker(&socket.path, socket.port, &options)
             .await
             .unwrap(),
     )
@@ -192,9 +187,9 @@ async fn an_environment_runs_survives_a_restart_and_is_deleted() {
     assert!(inventory.disks.contains(&env.disk.id));
 
     println!("write to the data disk");
-    let info = guest(&host, &env).await.info().await.unwrap();
+    let info = guest(&worker, &env).await.info().await.unwrap();
     let marker = GuestPath::try_from(format!("{}/kvm-marker", info.home)).unwrap();
-    guest(&host, &env)
+    guest(&worker, &env)
         .await
         .write(&marker, id.to_string().as_bytes())
         .await
@@ -213,7 +208,7 @@ async fn an_environment_runs_survives_a_restart_and_is_deleted() {
         finished(&boxface, &alice, start.id).await.state,
         OperationState::Succeeded
     );
-    let read = guest(&host, &env)
+    let read = guest(&worker, &env)
         .await
         .read(&marker, 0, None)
         .await
@@ -383,7 +378,7 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
     let env = environment(&boxface, &alice, created.target).await;
     // Mounting the drive at /nix is the image's part; the worker's is to attach it, read-only,
     // as the fourth drive.
-    let guest = guest(&host, &env).await;
+    let guest = guest(&worker, &env).await;
     let read_only = guest
         .read(&GuestPath::try_from("/sys/block/vdd/ro").unwrap(), 0, None)
         .await
