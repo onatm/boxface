@@ -38,4 +38,22 @@ A worker that can't be reached is `WorkerError::Unavailable`, which `retry_every
 
 ## Backends
 
-A `Backend` is the trait the server serves: one async method per call, each returning `BackendError` with a message the caller reads. The Firecracker backend for KVM hosts comes next; tests serve a fake one over a socket in a temporary directory, on any OS.
+A `Backend` is the trait the server serves: one async method per call, each returning `BackendError` with a message the caller reads. Tests serve a fake one over a socket in a temporary directory, on any OS.
+
+### Firecracker
+
+`firecracker::Firecracker` is the backend for KVM hosts, and runs as root on Linux. `Firecracker::start(config)` sets the host up: it makes the state directories, turns on IPv4 forwarding, applies the nftables ruleset, and listens again for the ready signal of VMs still running from before. Every value in `FirecrackerConfig` is stated; [the worker's configuration](configuration.md#worker-etcboxfaceworkertoml) lists them.
+
+| Part | How |
+| --- | --- |
+| Networks | Each environment gets the lowest free `/30` of the pool, recorded in its directory, and a tap device named from the tap prefix and its id. The host has the first address, the guest the second, given on the kernel's command line |
+| The ruleset | One nftables table, replaced whole at start. VMs reach the internet through the host's address translation, and nothing else: not the host, not each other, not private, link-local or tailnet ranges |
+| Data disks | A sparse file of the disk's size, formatted ext4 with the label `boxface-data`, owned by the VM user. It is made under another name and renamed when done, so a disk that exists is whole. Making one fails if it would leave less than the configured free space |
+| VMs | Firecracker in a transient systemd unit, `boxface-vm-<id>.service`, as the VM user with the `kvm` group, and memory capped at the VM's own plus the overhead. Drives keep the image's order: root (read-only), data, an empty keys drive (the image still mounts one), and the profile drive if any |
+| Ready | The guest connects to the host's vsock ready port and says `ready`; Firecracker passes the connection to a socket the worker listens on, and the worker records it. `WaitReady` returns once it is recorded, or fails if the VM exits first, with the last lines of its console, or when the timeout passes |
+| Stopping | Ctrl-Alt-Del through Firecracker's API, then `systemctl stop` if the VM hasn't gone within the stop timeout |
+| Inventory | Environment directories and `boxface-vm-*` units, each with its tap device and unit state, and the disks in the state directory |
+
+### The binary
+
+`boxface-worker <config>` reads [`worker.toml`](configuration.md#worker-etcboxfaceworkertoml), starts the Firecracker backend, makes the socket (owned by root and the configured group, mode 0660), serves the configured users, and tells systemd it is ready (`Type=notify`). It stops on `SIGTERM` or `SIGINT`.

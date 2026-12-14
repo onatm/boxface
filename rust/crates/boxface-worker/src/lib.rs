@@ -29,10 +29,13 @@
 
 mod backend;
 mod client;
+mod config;
+pub mod firecracker;
 mod server;
 
 pub use backend::{Backend, BackendError, Inventory, VmSpec, VmState};
 pub use client::WorkerClient;
+pub use config::{Config, ConfigError, SocketConfig};
 pub use server::{Peers, ServeError, WorkerServer};
 
 /// The generated code for `boxface.worker.v1`.

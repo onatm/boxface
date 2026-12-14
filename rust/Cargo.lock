@@ -240,19 +240,27 @@ name = "boxface-worker"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "boxface-client",
  "boxface-core",
+ "boxface-proto",
+ "boxface-store",
  "hyper-util",
+ "nix 0.32.0",
  "prost",
  "protox",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
  "tokio-stream",
+ "toml",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
  "tower",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
