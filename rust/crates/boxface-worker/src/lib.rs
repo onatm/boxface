@@ -33,7 +33,7 @@ mod config;
 pub mod firecracker;
 mod server;
 
-pub use backend::{Backend, BackendError, Inventory, VmSpec, VmState};
+pub use backend::{Backend, BackendError, GuestSocket, Inventory, VmSpec, VmState};
 pub use client::WorkerClient;
 pub use config::{Config, ConfigError, SocketConfig};
 pub use server::{Peers, ServeError, WorkerServer};

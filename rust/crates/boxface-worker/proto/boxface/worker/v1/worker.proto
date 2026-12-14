@@ -18,6 +18,10 @@ service Worker {
   rpc StartVm(StartVmRequest) returns (Done);
   // Waits until the guest in an environment's VM says it is ready, or the VM exits.
   rpc WaitReady(EnvironmentRequest) returns (Done);
+  // Where the guest agent of an environment's running VM is reached: Firecracker's vsock Unix
+  // socket, which the configured guest group may connect to, and the guest agent's port.
+  // Fails while its VM isn't running.
+  rpc GuestSocket(EnvironmentRequest) returns (GuestSocketResponse);
   // Shuts an environment's VM down, and stops it if it doesn't. Done already if it is stopped.
   rpc StopVm(EnvironmentRequest) returns (Done);
   // What the worker has: networks, VMs and data disks.
@@ -46,6 +50,11 @@ service Worker {
 }
 
 message Done {}
+
+message GuestSocketResponse {
+  string path = 1;
+  uint32 port = 2;
+}
 
 message CreateDiskRequest {
   string disk = 1;

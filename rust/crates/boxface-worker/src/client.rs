@@ -20,7 +20,7 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Status};
 
 use crate::v1::worker_client::WorkerClient as Generated;
-use crate::{Inventory, VmSpec, VmState, v1};
+use crate::{GuestSocket, Inventory, VmSpec, VmState, v1};
 
 /// A client of a worker over its Unix socket. It is the lifecycle's `Worker` and the
 /// catalog's `CatalogWorker`.
@@ -122,6 +122,25 @@ impl WorkerClient {
             .await
             .map_err(error)?;
         Ok(())
+    }
+
+    /// Where the guest agent of an environment's running VM is reached.
+    pub async fn guest_socket(
+        &self,
+        environment: EnvironmentId,
+    ) -> Result<GuestSocket, WorkerError> {
+        let request = environment_request(environment);
+        let socket = self
+            .inner
+            .clone()
+            .guest_socket(request)
+            .await
+            .map_err(error)?
+            .into_inner();
+        Ok(GuestSocket {
+            path: socket.path.into(),
+            port: socket.port,
+        })
     }
 
     /// Stops an environment's VM.

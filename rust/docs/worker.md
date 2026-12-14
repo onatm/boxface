@@ -17,6 +17,7 @@ The protocol is gRPC over the Unix socket, defined in `boxface/worker/v1/worker.
 | `StopVm` | `stop_vm` | Shuts the VM down, and stops it if it doesn't |
 | `RemoveNetwork` | `remove_network` | Removes the network and what the worker keeps for the environment; fails while its VM runs |
 | `RemoveDisk` | `purge_disk` | Removes the data disk |
+| `GuestSocket` | (guest calls) | Where a running VM's guest agent is reached: its vsock Unix socket, which the guest group may connect to, and the guest agent's port, as `boxface_client::connect::firecracker` takes them; fails while the VM isn't running |
 | `Inventory` | (reconcile) | The environments with a network, the running VMs, booting or ready, and the data disks |
 | `StartBuild` | (catalog) | Starts building a profile drive from a flake; done already if the drive exists or its build runs, refused while another build runs. The drive's id must be the hash of what it is built from, as `boxface_catalog::BuildInputs::drive` makes it |
 | `BuildStatus` | | `Unknown`, `Running`, `Ready` with what it built, or `Failed` with why; once a build ends, the worker cleans up after it and keeps its outcome |
@@ -59,6 +60,7 @@ A `Backend` is the trait the server serves: one async method per call, each retu
 | Data disks | A sparse file of the disk's size, formatted ext4 with the label `boxface-data`, owned by the VM user. It is made under another name and renamed when done, so a disk that exists is whole. Making one fails if it would leave less than the configured free space |
 | VMs | Firecracker in a transient systemd unit, `boxface-vm-<id>.service`, as the VM user with the `kvm` group, and memory capped at the VM's own plus the overhead. Drives keep the image's order: root (read-only), data, an empty keys drive (the image still mounts one), and the profile drive if any |
 | Ready | The guest connects to the host's vsock ready port and says `ready`; Firecracker passes the connection to a socket the worker listens on, and the worker records it. `WaitReady` returns once it is recorded, or fails if the VM exits first, with the last lines of its console, or when the timeout passes |
+| The guest agent | Each VM's vsock socket is alone in `guest/` in its directory, which is the guest group's, as the socket is; Firecracker runs with `UMask=0007`. Members of the group, such as Boxface's server, connect to the guest agent there, and are let through the VM's directory without listing it: its API socket and the ready socket stay the VM user's |
 | Stopping | Ctrl-Alt-Del through Firecracker's API, then `systemctl stop` if the VM hasn't gone within the stop timeout. If Firecracker refuses the request, can't be reached or doesn't answer within the stop timeout, the worker logs why at `warn` |
 | Inventory | Environment directories and `boxface-vm-*` units, each with its tap device and unit state, and the disks in the state directory |
 

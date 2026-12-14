@@ -19,7 +19,8 @@ use boxface_core::{
     WorkerError, async_trait,
 };
 use boxface_worker::{
-    Backend, BackendError, Inventory, Peers, VmSpec, VmState, WorkerClient, WorkerServer,
+    Backend, BackendError, GuestSocket, Inventory, Peers, VmSpec, VmState, WorkerClient,
+    WorkerServer,
 };
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
@@ -38,6 +39,7 @@ enum Call {
     RemoveNetwork(EnvironmentId),
     StartVm(VmSpec),
     WaitReady(EnvironmentId),
+    GuestSocket(EnvironmentId),
     StopVm(EnvironmentId),
     StartBuild(BuildSpec),
     RemoveProfileDrive(ProfileDriveId),
@@ -87,6 +89,15 @@ impl Backend for Fake {
     }
     async fn wait_ready(&self, environment: EnvironmentId) -> Result<(), BackendError> {
         self.record(Call::WaitReady(environment))
+    }
+    async fn guest_socket(&self, environment: EnvironmentId) -> Result<GuestSocket, BackendError> {
+        self.record(Call::GuestSocket(environment))?;
+        Ok(GuestSocket {
+            path: PathBuf::from(format!(
+                "/state/environments/{environment}/guest/vsock.sock"
+            )),
+            port: 1026,
+        })
     }
     async fn stop_vm(&self, environment: EnvironmentId) -> Result<(), BackendError> {
         self.record(Call::StopVm(environment))
@@ -262,6 +273,30 @@ async fn the_inventory_comes_back_as_it_was_given() {
     let worker = client(&served.socket);
     assert_eq!(worker.inventory().await.unwrap(), inventory);
     assert_eq!(worker.running().await.unwrap(), [booting, ready].into());
+}
+
+#[tokio::test]
+async fn a_guest_socket_comes_through_whole() {
+    let served = serve(|uid| Peers::uids([uid]));
+    let environment = EnvironmentId::new();
+    let worker = client(&served.socket);
+    let socket = worker.guest_socket(environment).await.unwrap();
+    assert_eq!(
+        socket,
+        GuestSocket {
+            path: PathBuf::from(format!(
+                "/state/environments/{environment}/guest/vsock.sock"
+            )),
+            port: 1026,
+        }
+    );
+    assert_eq!(served.fake.calls(), [Call::GuestSocket(environment)]);
+
+    *served.fake.failing.lock().unwrap() = Some("environment's VM isn't running".into());
+    assert_eq!(
+        worker.guest_socket(environment).await,
+        Err(WorkerError::Failed("environment's VM isn't running".into()))
+    );
 }
 
 #[tokio::test]
