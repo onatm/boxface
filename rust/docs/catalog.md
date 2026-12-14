@@ -4,7 +4,7 @@ An environment is made from an image, given resources, and created by name. `box
 
 ## Images
 
-An `Image` is a kernel and a root filesystem in the worker's images directory. Its `ImageId` is its digest: `sha256:` and the hash of each file's name, a newline, and its contents, in order (`vmlinux`, then `rootfs.ext4`), as Go's Boxface hashes them. Its directory is named by the hex digits. As Docker's image ids and Incus's fingerprints are, an id is what the image holds: two images with the same files are one, and every host gives them the same id.
+An `Image` is a kernel and a root filesystem in the worker's images directory. Its `ImageId` is its digest: `sha256:` and the hash of each file's name, a newline, and its contents, in order (`vmlinux`, then `rootfs.ext4`). Its directory is named by the hex digits. As Docker's image ids and Incus's fingerprints are, an id is what the image holds: two images with the same files are one, and every host gives them the same id.
 
 Images are the host's, so changing them takes an `Admin`: a principal the app trusts with the host, as `boxface-api` makes one for a caller whose authority is `Admin`. Anyone may list them.
 
@@ -21,9 +21,9 @@ An `ImageAlias`, such as `main`, names an image: a lowercase letter, then up to 
 
 A profile is what an environment's home holds beyond its image: packages, or a Home Manager module, built into a profile drive mounted read-only at `/nix`. Profiles are their owner's, by `ProfileName`, and no owner sees another's.
 
-A `ProfileSpec` says what to build, checked as Go's Boxface checks it:
+A `ProfileSpec` says what to build:
 
-- `home`: `{"packages": [...]}`, nixpkgs attribute names such as `ripgrep` or `python3Packages.requests` (at most 300, sorted and each kept once), or `{"module": "..."}`, a Home Manager module of at most 64 KiB, which lists its own packages. Every profile has `git` and `tmux`, which the guest uses.
+- `home`: `{"packages": [...]}`, nixpkgs attribute names such as `ripgrep` or `python3Packages.requests` (at most 300, sorted and each kept once), or `{"module": "..."}`, a Home Manager module of at most 64 KiB, which lists its own packages. Every profile has `git` and `tmux`.
 - `unfree`: `"refused"` or `"allowed"`, always stated.
 - `dotfiles`, if any: a public `https` repository, without credentials, a query or a fragment, and a branch, tag or commit (the repository's default branch if left out), rendered into the home with chezmoi.
 
@@ -40,7 +40,7 @@ A profile is kept while a template names it; removing it removes its revisions, 
 `Catalog::builder(limits)` makes a `Builder`, which builds drives one at a time in a builder VM with the `BuildLimits` the app states: vCPUs, memory, and how long a build may run. It has no timer: the app calls `step` and `prune` as often as it chooses, from one task.
 
 - `step` follows the build that is running, recording it as ready or failed when it ends, or starts the drive that has waited longest. A build the worker no longer knows of, as after it restarted, is pending again. A build the worker refuses to start, such as for too little free space, waits with the worker's reason (`DriveState::Waiting`) and is tried again at each step; the reason is recorded, and logged, only when it changes (`BuildStep::Waiting`, then `BuildStep::StillWaiting`), as Kubernetes keeps an unschedulable pod pending with its reason. Waiting isn't failing: nothing is wrong with the spec, and the build starts once the worker can take it. If the worker doesn't answer, the drive stays as it was and the error is returned.
-- `prune(grace)` removes the worker's drives that nothing keeps. Kept are each profile's latest ready drive, the drives of environments that aren't deleted, pending, waiting and building ones, and any changed within `grace`, so a drive just saved again isn't removed under it. Go's Boxface has a grace of 15 minutes, built in; here the app states it.
+- `prune(grace)` removes the worker's drives that nothing keeps. Kept are each profile's latest ready drive, the drives of environments that aren't deleted, pending, waiting and building ones, and any changed within `grace`, so a drive just saved again isn't removed under it.
 
 ## Templates
 
@@ -52,7 +52,7 @@ A `Template` fills in what a create leaves out, field by field: `image` (an `Ima
 2. then from the template it names, which must be saved;
 3. then from the owner's `default` template, if they saved one.
 
-Nothing else is filled in. A field still missing is `CatalogError::Missing`, naming every one, so a client learns all it must give at once; a profile left out everywhere is none. Go's Boxface has a built-in default (`main`, 2 vCPUs, 2048 MiB, 20 GiB) used until one is saved; here, an owner saves `default` themselves, or `boxface init` offers to.
+Nothing else is filled in. A field still missing is `CatalogError::Missing`, naming every one, so a client learns all it must give at once; a profile left out everywhere is none. An owner saves `default` themselves, or `boxfacectl setup` offers to.
 
 A create is resolved when it is sent, and its idempotency key is compared with what it resolved to. A request sent again with its key after a template or alias it uses changed resolves to other parameters, and is refused, `409 idempotency_conflict`, rather than creating a second environment; the message says a template or alias may have changed. The first environment is found by its name, which is unique among the owner's. Comparing the request as sent, before it is resolved, would need core to take a hash from the app and a lookup by key before resolving; a retry races an edit only for as long as a retry takes, so that waits until a client retries over longer gaps.
 
@@ -79,6 +79,6 @@ let boxface = Boxface::builder(store, worker, NoSharing).build();
 
 - Imports and removals are logged with the admin who made them, not audited.
 - An image removed while a create that resolved to it is being submitted is still made into that environment, whose start then fails.
-- A dotfiles branch is read when the drive is built. Saving the same spec again reuses the drive, as in Go's Boxface, so a branch's new commits come with a new drive: another spec, a new lock, or a prune.
-- The builder image is the worker's, and isn't among what names a drive: a change to how the builder builds needs a new lock or a prune to take effect, as Go's needs its builder version raised.
+- A dotfiles branch is read when the drive is built. Saving the same spec again reuses the drive, so a branch's new commits come with a new drive: another spec, a new lock, or a prune.
+- The builder image is the worker's, and isn't among what names a drive: a change to how the builder builds needs a new lock or a prune to take effect.
 - A saved revision waits for the app's next `step`; nothing wakes the builder.

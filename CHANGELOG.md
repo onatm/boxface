@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **Docs for running Boxface.** `rust/docs/images.md` (building images, their drives, the guest, dotfiles and the contract), `rust/docs/security.md` (who is trusted, the processes, the network, secrets) and `rust/docs/operations.md` (where things are, logs, restarts, disks), carried over from the Go version's design docs where they still hold.
 - **SSH through the API.** `boxfacectl ssh-proxy NAME` relays an environment's sshd on stdin and stdout, starting it if stopped, and `boxfacectl ssh-config --user USER` prints `Host` blocks that use it as their `ProxyCommand`, for `~/.ssh/config` to `Include`. `ssh`, `scp`, `rsync` and editors' remote modes reach environments with no port open on the host. See `rust/docs/boxfacectl.md`.
 - **The acceptance suite.** `boxface-acceptance` checks an installed host end to end, as root on it: Go's lifecycle, network, audit and recovery checks, and what the Rust version added, terminals, port forwards, secrets, image imports and profiles. See `rust/docs/install.md`.
 - **Installing.** `rust/deploy/install.sh` installs or upgrades Boxface on any host with KVM: the `boxface` and `boxface-vm` users, the state directories, the binaries, `boxface.service` and `boxface-worker.service`. It writes both configuration files once, never changing them after, and stops when Firecracker is missing or `network.pool` overlaps one of the host's routes. `boxface-worker` takes `serve <config>` or `init <config>`, which writes a complete `worker.toml`; the files both `init`s write put the worker's socket in `/run/boxface-worker` and the server's database and key in `/var/lib/boxface/server`; `images/profile-images.sh` builds a base image with the Rust guest agent (`BOXFACE_GUEST`). See `rust/docs/install.md`.
@@ -46,6 +47,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **A deleted environment by id.** `boxfacectl` looks an id up directly, so `delete ID --purge-data` purges the disk a delete kept; it searched only the list, which leaves deleted environments out.
 - **R4 left its staged image.** `boxface-acceptance` removes the directory it stages for the import that doesn't boot, which the import copies and leaves.
 - **Port streams held back what didn't end a line.** `PortStream::relay` now flushes what it writes to the local side, so a buffered writer such as stdout passes on binary data at once.
 - **A worker restart in the middle of a step.** A worker call cut off when the worker stopped mid-way, such as a delete's `StopVm` during a restart, put the environment in `error` with its VM still running. `WorkerClient` now reports it as `WorkerError::Unavailable`, so the step waits for the worker and runs again, like one the worker refused.

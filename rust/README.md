@@ -1,5 +1,7 @@
 # Boxface
 
+Boxface runs persistent development environments in Firecracker microVMs on a Linux host you control. Each has a fixed, read-only system and toolset, and a data disk of its own for the home, repositories and whatever agents keep, so it goes on running when you disconnect. You create one, attach a terminal, forward ports or `ssh` in, and run what you like there, coding agents included, as ordinary programs.
+
 Boxface in Rust is a set of library crates and thin binaries. A server is composed from a store (SQLite or Postgres), a worker, an identity and an access check, so the same crates run Boxface on its own, with no users, one user or many, and inside an app that has users of its own. `boxface-manifatura` lets an agent built with [manifatura](https://github.com/onatm/manifatura) work in a VM, and gives each of its subagents a VM of its own.
 
 ## Crates
@@ -17,7 +19,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-identity`](crates/boxface-identity) | Identities built on standards: `Local`; an auth server's tokens and grants later | built in part: `Local` |
 | [`boxface-identity-tailscale`](crates/boxface-identity-tailscale) | Tailscale's identity, for the socket `tailscale serve` connects to | built |
 | [`boxface-secrets`](crates/boxface-secrets) | Each owner's [secrets](docs/secrets.md), encrypted, each a variable given to every program or only some commands | built: stored, entered on a page, given to running environments |
-| [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built: VMs, networks, disks and profile builds; the credentials broker comes in Phase 5 |
+| [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built |
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations, the catalog and secrets |
 | [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments, operations, the catalog and secrets |
 | [`boxface`](crates/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
@@ -30,6 +32,9 @@ Each crate is added in the phase that builds it.
 
 - [Philosophy](docs/philosophy.md): what Boxface is, what it leaves to apps, and how to tell where a change belongs
 - [Installing](docs/install.md): a host with KVM, the images, `install.sh`, the first environment, and checking it all
+- [Running a host](docs/operations.md): where things are, logs, restarts, disks and backups
+- [Images](docs/images.md): building them, their drives, the guest, dotfiles, and the contract
+- [Security](docs/security.md): who is trusted, the processes, the network, and secrets
 - [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
 - [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, commands, background processes, files and ports
 - [Environments and operations](docs/lifecycle.md): environments, their states, operations and their steps, idempotency and access

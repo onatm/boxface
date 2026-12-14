@@ -1,3 +1,3 @@
-# Gate C
+# Boxface
 
-Personal instructions managed by chezmoi from the Boxface Gate C dotfiles.
+Personal instructions managed by chezmoi from the Boxface sample dotfiles.

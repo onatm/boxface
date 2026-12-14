@@ -187,7 +187,5 @@ The build installs `images/guest-agent/`: the systemd unit `boxface-guest.servic
 To check a booted image, run `guest_check` as root on the host against the environment's vsock socket; it makes every call of the protocol and times each one, and exits non-zero if any fails:
 
 ```sh
-cargo run --release -p boxface-client --example guest_check -- /var/lib/boxface/environments/<id>/vsock.sock 1026
+cargo run --release -p boxface-client --example guest_check -- /var/lib/boxface/worker/environments/<id>/guest/vsock.sock 1026
 ```
-
-The [first boot](../../docs/research/2026-12-guest-agent.md) records what it found on a test droplet.

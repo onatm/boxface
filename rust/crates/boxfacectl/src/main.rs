@@ -600,23 +600,18 @@ fn describe_operation(w: &mut dyn Write, operation: &OperationView) -> std::io::
     writeln!(w, "{} {}: {state}", word(&operation.kind), operation.id)
 }
 
-/// The environment named, or with this id: one not deleted before one deleted.
+/// The environment with this id, deleted or not, or the one named, which the list holds only if
+/// it isn't deleted.
 async fn resolve(client: &ApiClient, name_or_id: &str) -> Result<EnvironmentView, Failure> {
-    let environments = client.environments().await?;
-    let id = name_or_id.parse::<EnvironmentId>().ok();
-    let mut deleted = None;
-    for environment in environments {
-        if Some(environment.id) == id {
-            return Ok(environment);
-        }
-        if environment.name.as_str() == name_or_id {
-            if environment.observed != ObservedState::Deleted {
-                return Ok(environment);
-            }
-            deleted = Some(environment);
-        }
+    if let Ok(id) = name_or_id.parse::<EnvironmentId>() {
+        return Ok(client.environment(id).await?);
     }
-    deleted.ok_or_else(|| format!("no environment named {name_or_id:?}").into())
+    client
+        .environments()
+        .await?
+        .into_iter()
+        .find(|environment| environment.name.as_str() == name_or_id)
+        .ok_or_else(|| format!("no environment named {name_or_id:?}").into())
 }
 
 /// Follows an operation to its end, printing its steps, unless told not to wait.

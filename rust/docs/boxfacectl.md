@@ -41,7 +41,7 @@ forwards = []
 | `terminal.scrollback` | the bytes of its latest output a terminal keeps, which a client that attaches gets first |
 | `terminal.detach` | the keys that detach, in Docker's `detachKeys` form |
 | `connect.terminal` | the terminal `connect` attaches to without `--terminal` |
-| `connect.forwards` | ports forwarded on every connect, local and guest the same; one taken here is left out with a line saying so |
+| `connect.forwards` | ports forwarded on every connect, local and guest the same; one taken here is left out with a line saying so. Codex, OpenCode and Pi send their ChatGPT sign-in back to `localhost:1455`, so `[1455]` lets them sign in from a browser here |
 
 ## Commands
 
@@ -68,7 +68,7 @@ Every command takes `--config`, and `--json` to print what it returns as the API
 
 A secret's value is never sent from here: it is entered on the server's [secrets page](api.md#the-secrets-page), at `/secrets` in a browser.
 
-A name or an environment's id names an environment; of several with one name, the one not deleted. A command that starts an operation follows it, printing each step as it is done, and prints the environment at the end; `--no-wait` returns once the operation is accepted. Ctrl-C stops following, and the operation goes on. Each operation is sent with a new idempotency key.
+A name or an environment's id names an environment; a deleted one only by its id, such as to purge the disk its delete kept (`delete ID --purge-data`). A command that starts an operation follows it, printing each step as it is done, and prints the environment at the end; `--no-wait` returns once the operation is accepted. Ctrl-C stops following, and the operation goes on. Each operation is sent with a new idempotency key.
 
 ## Connecting
 
@@ -80,7 +80,7 @@ A name or an environment's id names an environment; of several with one name, th
 - **Forwards** listen on `127.0.0.1` here while attached, and relay each connection to `127.0.0.1` in the environment: every port of `connect.forwards`, and each `--forward`, whose port taken here is an error.
 - A client that reads too slowly is detached by the guest agent, and `connect` says so; connecting again attaches.
 
-Go's `connect` ran `tmux` over SSH. This one needs neither: the terminal is the guest agent's, so it outlives the connection as a tmux session did. For what wants SSH itself, such as an editor's remote mode, `scp` or `rsync`, see below. Signing in (`login`) comes with the auth server, in Phase 4.
+`connect` needs neither SSH nor tmux: the terminal is the guest agent's, so it outlives the connection. For what wants SSH itself, such as an editor's remote mode, `scp` or `rsync`, see below. Signing in (`login`) comes with the auth server.
 
 ## SSH
 
