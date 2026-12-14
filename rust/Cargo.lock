@@ -311,6 +311,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxface-identity-tailscale"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "boxface-api",
+ "boxface-core",
+ "boxface-identity",
+ "http",
+ "reqwest",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "boxface-manifatura"
 version = "0.0.0"
 dependencies = [

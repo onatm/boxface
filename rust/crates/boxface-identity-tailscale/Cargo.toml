@@ -1,0 +1,27 @@
+[package]
+name = "boxface-identity-tailscale"
+description = "Tailscale's identity for Boxface's API: the login `tailscale serve` passes on, trusted only from tailscaled"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+boxface-api.workspace = true
+boxface-core.workspace = true
+http.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+boxface-api = { workspace = true, features = ["server"] }
+boxface-identity.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync"] }

@@ -17,6 +17,7 @@ boxface-client = { path = "crates/boxface-client" }
 boxface-core = { path = "crates/boxface-core" }
 boxface-guest = { path = "crates/boxface-guest" }
 boxface-identity = { path = "crates/boxface-identity" }
+boxface-identity-tailscale = { path = "crates/boxface-identity-tailscale" }
 boxface-proto = { path = "crates/boxface-proto" }
 boxface-store = { path = "crates/boxface-store" }
 boxface-testing = { path = "crates/boxface-testing" }

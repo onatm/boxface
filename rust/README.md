@@ -16,7 +16,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-core`](crates/boxface-core) | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | built in part: the lifecycle, without the catalog |
 | [`boxface-store`](crates/boxface-store) | Store backends: SQLite and Postgres | built in part: SQLite |
 | [`boxface-identity`](crates/boxface-identity) | Identities built on standards: `Local`; an auth server's tokens and grants later | built in part: `Local` |
-| `boxface-identity-tailscale` | Tailscale's identity, from `tailscale serve` | planned |
+| [`boxface-identity-tailscale`](crates/boxface-identity-tailscale) | Tailscale's identity, for the socket `tailscale serve` connects to | built |
 | `boxface-secrets` | Encrypted secrets and their bindings | planned |
 | [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built: VMs, networks, disks and profile builds; the credentials broker comes in Phase 5 |
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments and operations |

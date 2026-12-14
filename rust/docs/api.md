@@ -54,6 +54,7 @@ An `Identity` gets each request's headers and its `Peer`, which the listener put
 
 Each listener has exactly one identity, so a request is judged only by the identity of the listener it came on, as PostgreSQL's `pg_hba.conf` picks one rule by how a connection arrives. That matters for a proxy on the host: `tailscale serve` connects as a local process, so the socket it connects to gets the identity that trusts its headers, and no other, while the host's own socket gets `Local`. Nothing decides between identities, so their order can't let a request in.
 
+- **`boxface_identity_tailscale::Tailscale`:** one user over the tailnet, on the socket `tailscale serve` connects to. `tailscale serve` removes any `Tailscale-User-*` headers a client sent and sets `Tailscale-User-Login` for a device a user owns. `Tailscale::new(tailscaled_uid, login, owner)` trusts that header only from a peer with tailscaled's user id: the named login is `owner`'s, and any other login, none (a tagged device), or another peer, is `401`. Tailscale's docs ask for the same: a backend that trusts these headers listens only where nothing but `tailscale serve` reaches it.
 - **`boxface_identity::Local`:** no users. Every request over a Unix socket, or over TCP from a loopback address, is the one owner's; any other is `401`, so a listener on another address answers nothing even if one is started. Who may open a Unix socket is its permissions, which the app sets. It doesn't go on a proxy's socket.
 
 ## Listeners
