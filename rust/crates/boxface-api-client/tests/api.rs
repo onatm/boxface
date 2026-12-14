@@ -10,7 +10,8 @@ use boxface_api::wire::{
     TerminalSize, close,
 };
 use boxface_api::{
-    Authority, Caller, GuestError, Guests, Identity, IdentityError, Listener, Tls, Transport, serve,
+    Authority, Caller, GuestConnection, GuestError, Guests, Identity, IdentityError, Listener, Tls,
+    Transport, serve,
 };
 use boxface_api_client::{
     ApiClient, ClientError, Endpoint, Imported, SavedProfile, SavedSecret, Terminal, TerminalEvent,
@@ -54,12 +55,22 @@ impl Served {
 }
 
 /// One guest agent, for every environment.
-struct HarnessGuests(boxface_client::Guest);
+struct HarnessGuests {
+    guest: boxface_client::Guest,
+    socket: std::path::PathBuf,
+}
 
 #[async_trait]
 impl Guests for HarnessGuests {
     async fn guest(&self, _: EnvironmentId) -> Result<boxface_client::Guest, GuestError> {
-        Ok(self.0.clone())
+        Ok(self.guest.clone())
+    }
+
+    async fn connection(&self, _: EnvironmentId) -> Result<GuestConnection, GuestError> {
+        let connection = tokio::net::UnixStream::connect(&self.socket)
+            .await
+            .map_err(|e| GuestError(e.to_string()))?;
+        Ok(Box::new(connection))
     }
 }
 
@@ -90,7 +101,10 @@ async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder, GuestHarness
         .limits(limits)
         .build();
     let guest = GuestHarness::start().await.unwrap();
-    let guests = std::sync::Arc::new(HarnessGuests(guest.guest().clone()));
+    let guests = std::sync::Arc::new(HarnessGuests {
+        guest: guest.guest().clone(),
+        socket: guest.socket().to_owned(),
+    });
     let app = axum::Router::new()
         .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
         .merge(boxface_api::guests(boxface, guests))
@@ -1069,4 +1083,51 @@ async fn a_port_is_relayed_through_the_api() {
     let nothing = closed.local_addr().unwrap().port();
     drop(closed);
     assert_eq!(code(client.port(id, nothing).await), ErrorCode::NotFound);
+}
+
+#[cfg(feature = "guest")]
+#[tokio::test]
+async fn the_guest_agent_answers_every_call_through_the_tunnel() {
+    use boxface_client::{Exec, connect};
+    use boxface_proto::{Argv, GuestPath};
+
+    let served = local().await;
+    let options = connect::Options {
+        connect_timeout: Duration::from_secs(5),
+        keepalive: Duration::from_secs(30),
+    };
+    assert_eq!(
+        code(served.client.guest(EnvironmentId::new(), &options).await),
+        ErrorCode::NotFound
+    );
+    let id = running(&served, "dev").await;
+    let guest = served.client.guest(id, &options).await.unwrap();
+    assert_eq!(
+        guest.info().await.unwrap().revision,
+        boxface_proto::REVISION
+    );
+
+    let home = GuestPath::try_from(guest.info().await.unwrap().home).unwrap();
+    let log = GuestPath::try_from(format!("{}/tunnel.log", home.as_path().display())).unwrap();
+    let argv = Argv::try_from(vec![
+        "sh".to_owned(),
+        "-c".to_owned(),
+        "echo through".to_owned(),
+    ])
+    .unwrap();
+    let code = guest
+        .exec(Exec::new(argv, log.clone(), log.clone()))
+        .await
+        .unwrap()
+        .wait()
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    let written = guest.read(&log, 0, None).await.unwrap().bytes;
+    assert_eq!(written, b"through\n");
+    guest.remove(&log).await.unwrap();
+
+    // Calls at once share the tunnel's one connection.
+    let (a, b) = tokio::join!(guest.info(), guest.terminals());
+    assert!(a.is_ok() && b.unwrap().is_empty());
 }

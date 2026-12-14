@@ -9,12 +9,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
-use boxface_client::{
-    Attach, ErrorKind, Forwarded, Guest, TerminalEvent, TerminalProgram, TtySize,
-};
+use boxface_client::{Attach, ErrorKind, Guest, TerminalEvent, TerminalProgram, TtySize};
 use boxface_core::{Boxface, EnvironmentId, ObservedState};
 use boxface_proto::{Argv, GuestPath, Port, Scrollback, TerminalName, Variable};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::Failure;
 use crate::Caller;
@@ -30,7 +28,19 @@ use crate::wire::{
 pub trait Guests: Send + Sync + 'static {
     /// The guest agent of `environment`'s VM, which is running.
     async fn guest(&self, environment: EnvironmentId) -> Result<Guest, GuestError>;
+
+    /// One connection to that guest agent, speaking the guest protocol, which the API relays
+    /// to a client of its own: [`connect::vsock`](boxface_client::connect::vsock) for a VM.
+    async fn connection(&self, environment: EnvironmentId) -> Result<GuestConnection, GuestError>;
 }
+
+/// A connection to a guest agent, as [`Guests::connection`] opens it.
+pub type GuestConnection = Box<dyn GuestStream>;
+
+/// What a [`GuestConnection`] is: bytes both ways.
+pub trait GuestStream: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> GuestStream for T {}
 
 /// Why a guest agent couldn't be reached.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -50,6 +60,7 @@ pub(super) fn router(boxface: Boxface, guests: Arc<dyn Guests>) -> Router {
             "/v1/environments/{id}/terminals/{name}",
             get(attach).delete(close_terminal),
         )
+        .route("/v1/environments/{id}/agent", get(agent))
         .route("/v1/environments/{id}/ports", get(listening))
         .route("/v1/environments/{id}/ports/{port}", get(port))
         .with_state(Reach { boxface, guests })
@@ -63,8 +74,8 @@ fn guest_failed(message: impl std::fmt::Display) -> Failure {
     Failure(ApiError::new(ErrorCode::GuestFailed, message.to_string()))
 }
 
-/// The guest of an environment the caller may use, whose VM runs.
-async fn reach(reach: &Reach, caller: &Caller, raw: &str) -> Result<Guest, Failure> {
+/// An environment the caller may use, whose VM runs.
+async fn running(reach: &Reach, caller: &Caller, raw: &str) -> Result<EnvironmentId, Failure> {
     let id: EnvironmentId = raw
         .parse()
         .map_err(|_| invalid(format!("{raw:?} isn't an environment id")))?;
@@ -75,7 +86,28 @@ async fn reach(reach: &Reach, caller: &Caller, raw: &str) -> Result<Guest, Failu
             format!("environment {id} isn't running"),
         )));
     }
-    reach.guests.guest(id).await.map_err(guest_failed)
+    Ok(id)
+}
+
+/// The guest of an environment the caller may use, whose VM runs.
+async fn reach(state: &Reach, caller: &Caller, raw: &str) -> Result<Guest, Failure> {
+    let id = running(state, caller, raw).await?;
+    state.guests.guest(id).await.map_err(guest_failed)
+}
+
+/// A tunnel to the guest agent: the guest protocol's bytes both ways, as binary messages, for
+/// a client of the guest agent's own.
+async fn agent(
+    State(state): State<Reach>,
+    Extension(caller): Extension<Caller>,
+    Path(raw): Path<String>,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, Failure> {
+    let id = running(&state, &caller, &raw).await?;
+    let connection = state.guests.connection(id).await.map_err(guest_failed)?;
+    Ok(upgrade
+        .on_upgrade(move |socket| relay(socket, connection))
+        .into_response())
 }
 
 fn terminal_name(raw: String) -> Result<TerminalName, Failure> {
@@ -330,8 +362,8 @@ async fn port(
         .into_response())
 }
 
-/// Relays a WebSocket and a guest connection until either closes.
-async fn relay(mut socket: WebSocket, mut forwarded: Forwarded) {
+/// Relays a WebSocket and a connection in the guest until either closes.
+async fn relay(mut socket: WebSocket, mut forwarded: impl AsyncRead + AsyncWrite + Unpin) {
     let mut chunk = vec![0; 64 * 1024];
     loop {
         tokio::select! {
