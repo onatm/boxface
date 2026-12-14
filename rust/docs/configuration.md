@@ -1,6 +1,6 @@
 # Configuration
 
-Boxface's binaries each read one TOML file: the server (`boxface`), the worker (`boxface-worker`) and the guest agent (`boxface-guest`, inside the image). The server and the worker read theirs as built in 3c and 3b.
+Boxface's binaries each read one TOML file: the server (`boxface`), the worker (`boxface-worker`) and the guest agent (`boxface-guest`, inside the image); [`boxfacectl`](boxfacectl.md#configuration-boxfacectltoml) reads its own. The server and the worker read theirs as built in 3c and 3b.
 
 ## The rules
 

@@ -1,0 +1,37 @@
+[package]
+name = "boxfacectl"
+description = "Boxface's command line: environments, images, and terminals and forwards over the API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+boxface-api.workspace = true
+boxface-api-client.workspace = true
+boxface-catalog.workspace = true
+boxface-core.workspace = true
+clap = { workspace = true, features = ["derive", "std", "help", "usage", "error-context"] }
+crossterm = { workspace = true }
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+boxface-api = { workspace = true, features = ["server"] }
+boxface-client.workspace = true
+boxface-identity.workspace = true
+boxface-store = { workspace = true, features = ["sqlite"] }
+boxface-testing.workspace = true
+pty-process = { workspace = true, features = ["async"] }
+tempfile.workspace = true
