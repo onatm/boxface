@@ -2,7 +2,7 @@
 
 Boxface's HTTP API, as a library an app composes:
 
-- `environments` and `host`: the routers, each asking the request's listener identity who called.
+- `environments`, `catalog`, `secrets` and `host`: the routers, each asking the request's listener identity who called.
 - `serve`: the routers on `Listener`s, each a transport (Unix socket, TCP, or TLS from certificate files) with its own `Identity`.
 - `wire`: the request and response types, without the `server` feature for a client.
 
