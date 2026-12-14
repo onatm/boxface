@@ -412,6 +412,8 @@ dependencies = [
  "boxface-core",
  "boxface-proto",
  "boxface-store",
+ "http-body-util",
+ "hyper",
  "hyper-util",
  "nix 0.32.0",
  "prost",

@@ -59,7 +59,7 @@ A `Backend` is the trait the server serves: one async method per call, each retu
 | Data disks | A sparse file of the disk's size, formatted ext4 with the label `boxface-data`, owned by the VM user. It is made under another name and renamed when done, so a disk that exists is whole. Making one fails if it would leave less than the configured free space |
 | VMs | Firecracker in a transient systemd unit, `boxface-vm-<id>.service`, as the VM user with the `kvm` group, and memory capped at the VM's own plus the overhead. Drives keep the image's order: root (read-only), data, an empty keys drive (the image still mounts one), and the profile drive if any |
 | Ready | The guest connects to the host's vsock ready port and says `ready`; Firecracker passes the connection to a socket the worker listens on, and the worker records it. `WaitReady` returns once it is recorded, or fails if the VM exits first, with the last lines of its console, or when the timeout passes |
-| Stopping | Ctrl-Alt-Del through Firecracker's API, then `systemctl stop` if the VM hasn't gone within the stop timeout |
+| Stopping | Ctrl-Alt-Del through Firecracker's API, then `systemctl stop` if the VM hasn't gone within the stop timeout. If Firecracker refuses the request, can't be reached or doesn't answer within the stop timeout, the worker logs why at `warn` |
 | Inventory | Environment directories and `boxface-vm-*` units, each with its tap device and unit state, and the disks in the state directory |
 
 ### Profile builds

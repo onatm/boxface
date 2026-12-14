@@ -4,8 +4,10 @@ use std::os::unix::fs::chown;
 use std::path::{Path, PathBuf};
 
 use boxface_core::EnvironmentId;
+use http_body_util::{BodyExt, Limited};
+use hyper_util::rt::TokioIo;
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::Instant;
 
@@ -227,8 +229,16 @@ impl Firecracker {
         let dir = self.environment_dir(environment);
         if command::unit(&unit).await? == Unit::Running {
             // Asking the guest is best effort: if it doesn't go, systemd stops it.
-            let _ =
+            let asked =
                 tokio::time::timeout(self.config.stop_timeout, ctrl_alt_del(&dir.join(API))).await;
+            let refused = match asked {
+                Ok(Ok(())) => None,
+                Ok(Err(refused)) => Some(refused),
+                Err(_) => Some(Shutdown::NoAnswer(self.config.stop_timeout)),
+            };
+            if let Some(refused) = refused {
+                tracing::warn!(%environment, "asking the guest to shut down: {refused}; systemd stops it");
+            }
             let deadline = Instant::now() + self.config.stop_timeout;
             while command::unit(&unit).await? == Unit::Running && Instant::now() < deadline {
                 tokio::time::sleep(self.config.check_every).await;
@@ -292,21 +302,55 @@ async fn signal(connection: UnixStream, ready: PathBuf) {
 }
 
 /// Asks Firecracker to press Ctrl-Alt-Del in the guest, which shuts it down.
-async fn ctrl_alt_del(api: &Path) -> std::io::Result<()> {
-    let body = r#"{"action_type":"SendCtrlAltDel"}"#;
-    let mut stream = UnixStream::connect(api).await?;
-    stream
-        .write_all(
-            format!(
-                "PUT /actions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .as_bytes(),
-        )
-        .await?;
-    let mut status = [0u8; 12];
-    stream.read_exact(&mut status).await?;
-    Ok(())
+/// The most of an error's body Firecracker's answer is read for.
+const MOST_ERROR_BYTES: usize = 64 * 1024;
+
+/// Why asking a guest to shut down didn't go through.
+#[derive(Debug, thiserror::Error)]
+enum Shutdown {
+    /// The API socket couldn't be reached.
+    #[error("{0}: {1}")]
+    Unreachable(PathBuf, std::io::Error),
+    /// The request or its answer broke off.
+    #[error("the request failed: {0}")]
+    Failed(#[from] hyper::Error),
+    /// The request couldn't be made.
+    #[error("the request couldn't be made: {0}")]
+    Unmade(#[from] hyper::http::Error),
+    /// Firecracker refused it, with its status and what it said.
+    #[error("Firecracker refused it ({0}): {1}")]
+    Refused(hyper::StatusCode, String),
+    /// No answer within the stop timeout.
+    #[error("no answer within {0:?}")]
+    NoAnswer(std::time::Duration),
+}
+
+/// Asks the guest to shut down with Firecracker's `SendCtrlAltDel`, which it accepts with
+/// `204 No Content`. Accepted doesn't mean the guest has gone: the caller watches its unit.
+async fn ctrl_alt_del(api: &Path) -> Result<(), Shutdown> {
+    let stream = UnixStream::connect(api)
+        .await
+        .map_err(|e| Shutdown::Unreachable(api.to_owned(), e))?;
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+    let connection = tokio::spawn(connection);
+    let request = hyper::Request::put("/actions")
+        .header(hyper::header::HOST, "localhost")
+        .header(hyper::header::CONTENT_TYPE, "application/json")
+        .body(String::from(r#"{"action_type":"SendCtrlAltDel"}"#))?;
+    let answered = sender.send_request(request).await;
+    connection.abort();
+    let response = answered?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let body = Limited::new(response.into_body(), MOST_ERROR_BYTES)
+        .collect()
+        .await
+        .map(|body| String::from_utf8_lossy(&body.to_bytes()).into_owned())
+        .unwrap_or_else(|e| format!("(its answer couldn't be read: {e})"));
+    Err(Shutdown::Refused(status, body))
 }
 
 #[cfg(test)]
@@ -388,5 +432,73 @@ mod tests {
                 "vsock": {"guest_cid": 3, "uds_path": format!("{dir}/vsock.sock")},
             })
         );
+    }
+
+    /// A Firecracker API socket that reads one request and gives `answer`, then hangs up; or,
+    /// with `None`, never answers.
+    fn api(answer: Option<Vec<u8>>) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(API);
+        let listener = UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).await;
+            match answer {
+                Some(answer) => {
+                    tokio::io::AsyncWriteExt::write_all(&mut stream, &answer)
+                        .await
+                        .unwrap();
+                }
+                None => std::future::pending::<()>().await,
+            }
+        });
+        (dir, path)
+    }
+
+    #[tokio::test]
+    async fn a_shutdown_firecracker_accepts_goes_through() {
+        let (_dir, path) = api(Some(b"HTTP/1.1 204 No Content\r\n\r\n".to_vec()));
+        ctrl_alt_del(&path).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_shutdown_firecracker_refuses_says_what_it_said() {
+        let body = r#"{"fault_message":"the VM isn't running"}"#;
+        let answer = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (_dir, path) = api(Some(answer.into_bytes()));
+        let refused = ctrl_alt_del(&path).await.unwrap_err();
+        assert!(
+            matches!(&refused, Shutdown::Refused(status, said) if *status == 400 && said == body),
+            "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_breaks_off_is_a_failure() {
+        let (_dir, path) = api(Some(b"HTTP/1.1 20".to_vec()));
+        let failed = ctrl_alt_del(&path).await.unwrap_err();
+        assert!(matches!(failed, Shutdown::Failed(_)), "{failed}");
+    }
+
+    #[tokio::test]
+    async fn no_socket_is_unreachable() {
+        let dir = tempfile::tempdir().unwrap();
+        let unreachable = ctrl_alt_del(&dir.path().join(API)).await.unwrap_err();
+        assert!(
+            matches!(unreachable, Shutdown::Unreachable(..)),
+            "{unreachable}"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_answer_is_bounded_by_the_caller() {
+        let (_dir, path) = api(None);
+        let waited =
+            tokio::time::timeout(std::time::Duration::from_millis(100), ctrl_alt_del(&path)).await;
+        assert!(waited.is_err());
     }
 }
