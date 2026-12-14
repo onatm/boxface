@@ -246,6 +246,7 @@ dependencies = [
  "boxface-core",
  "boxface-identity",
  "boxface-identity-tailscale",
+ "boxface-proto",
  "boxface-secrets",
  "boxface-store",
  "boxface-worker",

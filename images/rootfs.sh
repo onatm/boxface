@@ -44,6 +44,8 @@ if [ -n "${BOXFACE_GUEST:-}" ]; then
   cp -a --no-preserve=ownership "$here/guest-agent"/. "$tree"/
   install -D -m 0755 "$BOXFACE_GUEST" "$tree/usr/local/bin/boxface-guest"
   ln -sfn ../boxface-guest.service "$tree/etc/systemd/system/multi-user.target.wants/boxface-guest.service"
+  # The guest agent gives commands their credentials: Go's launcher and its shell hook go.
+  rm -f "$tree/usr/local/bin/boxface-run" "$tree/etc/profile.d/zz-boxface-credentials.sh"
 fi
 fail=0
 if compgen -G "$tree/etc/ssh/ssh_host_*" > /dev/null; then echo "SSH host keys baked into image" >&2; fail=1; fi
@@ -63,8 +65,10 @@ done
 for f in usr/local/sbin/boxface-data-init usr/local/sbin/boxface-keys usr/sbin/sshd usr/bin/socat; do
   [ -x "$tree/$f" ] || contract "/$f missing"
 done
-[ "$(head -c 4 "$tree/usr/local/bin/boxface-run" 2>/dev/null)" = $'\x7fELF' ] || contract "/usr/local/bin/boxface-run is not the Go launcher"
 if [ -e "$tree/usr/local/bin/boxface-guest" ]; then
+  for f in usr/local/bin/boxface-run etc/profile.d/zz-boxface-credentials.sh; do
+    [ ! -e "$tree/$f" ] || contract "/$f must go where the guest agent gives credentials"
+  done
   [ "$(head -c 4 "$tree/usr/local/bin/boxface-guest")" = $'\x7fELF' ] || contract "/usr/local/bin/boxface-guest is not the guest agent"
   [ -L "$tree/etc/systemd/system/multi-user.target.wants/boxface-guest.service" ] || contract "boxface-guest.service not enabled"
   unit="$tree/etc/systemd/system/boxface-guest.service"
@@ -76,6 +80,8 @@ if [ -e "$tree/usr/local/bin/boxface-guest" ]; then
   grep -qx 'shims = "/run/boxface-guest"' "$tree/etc/boxface/guest.toml" 2>/dev/null || contract "/etc/boxface/guest.toml must keep shims in /run/boxface-guest"
   grep -qx 'RuntimeDirectory=boxface-guest' "$unit" 2>/dev/null || contract "the guest agent's unit must make /run/boxface-guest (RuntimeDirectory=)"
   grep -q '/run/boxface-guest/bin' "$tree/etc/profile.d/zz-boxface-shims.sh" 2>/dev/null || contract "a login shell must put the shims first on PATH"
+else
+  [ "$(head -c 4 "$tree/usr/local/bin/boxface-run" 2>/dev/null)" = $'\x7fELF' ] || contract "/usr/local/bin/boxface-run is not the Go launcher"
 fi
 sshd_conf="$tree/etc/ssh/sshd_config.d/boxface.conf"
 grep -qx 'HostKey /var/lib/boxface/ssh/ssh_host_ed25519_key' "$sshd_conf" 2>/dev/null || contract "sshd must use the host key from the data disk"

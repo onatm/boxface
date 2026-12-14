@@ -105,3 +105,78 @@ async fn a_secret_is_saved_bound_and_removed_by_its_owner() {
     secrets.remove(&alice, &github).await.unwrap();
     assert!(secrets.secrets(&alice).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn bound_secrets_open_for_their_owner_and_changes_wake_whoever_gives_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeper = KeyFile::create(&dir.path().join("secrets.key")).unwrap();
+    let store = SqliteStore::open(&dir.path().join("boxface.db"))
+        .await
+        .unwrap();
+    let secrets = Secrets::new(store, keeper);
+    let alice = principal("alice");
+    let mut changes = secrets.changes();
+    changes.borrow_and_update();
+
+    let save = |name_: &str, value: &str, json: &str| {
+        let secrets = secrets.clone();
+        let alice = alice.clone();
+        let (name_, value, json) = (name(name_), value.to_owned(), json.to_owned());
+        async move {
+            secrets
+                .save(&alice, &name_, &value.try_into().unwrap(), &bindings(&json))
+                .await
+                .unwrap();
+        }
+    };
+    save(
+        "github",
+        "ghp_1",
+        r#"[{"consumer": "gh", "variable": "GH_TOKEN"}, {"consumer": "session", "variable": "GITHUB_TOKEN"}]"#,
+    )
+    .await;
+    save(
+        "npm",
+        "npm_2",
+        r#"[{"consumer": "npm", "variable": "NPM_TOKEN"}]"#,
+    )
+    .await;
+    save("unbound", "nothing", "[]").await;
+    assert!(changes.has_changed().unwrap(), "a save wakes them");
+
+    let opened = secrets.opened(&alice).await.unwrap();
+    let shown = |given: &[boxface_secrets::Given]| {
+        given
+            .iter()
+            .map(|g| format!("{}={}", g.variable, g.value.expose()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&opened.session), ["GITHUB_TOKEN=ghp_1"]);
+    let commands: Vec<_> = opened
+        .commands
+        .iter()
+        .map(|(command, given)| (command.to_string(), shown(given)))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            ("gh".to_owned(), vec!["GH_TOKEN=ghp_1".to_owned()]),
+            ("npm".to_owned(), vec!["NPM_TOKEN=npm_2".to_owned()]),
+        ]
+    );
+    // No one else's.
+    let bob = secrets.opened(&principal("bob")).await.unwrap();
+    assert!(bob.session.is_empty() && bob.commands.is_empty());
+
+    changes.borrow_and_update();
+    secrets
+        .bind(&alice, &name("npm"), &Bindings::default())
+        .await
+        .unwrap();
+    assert!(changes.has_changed().unwrap(), "a bind wakes them");
+    changes.borrow_and_update();
+    secrets.remove(&alice, &name("github")).await.unwrap();
+    assert!(changes.has_changed().unwrap(), "a remove wakes them");
+    let opened = secrets.opened(&alice).await.unwrap();
+    assert!(opened.session.is_empty() && opened.commands.is_empty());
+}

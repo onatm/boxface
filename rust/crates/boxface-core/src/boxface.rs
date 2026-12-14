@@ -317,6 +317,13 @@ impl Boxface {
         Ok(operation)
     }
 
+    /// Changes as they come: the receiver wakes when any operation begins or ends, so whoever
+    /// follows environments, such as one that gives running ones what they need, reads the
+    /// store again.
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.changes.subscribe()
+    }
+
     /// Runs every unfinished operation: at start, to pick up what was running before a restart,
     /// and whenever an operation may have been left waiting.
     pub async fn kick(&self) -> Result<(), Error> {

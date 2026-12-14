@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use boxface_secrets::{
-    Binding, Bindings, Bound, Sealed, Secret, SecretName, SecretStore, Stored, Taken,
+    Binding, Bindings, Bound, Sealed, SealedSecret, Secret, SecretName, SecretStore, Stored, Taken,
 };
 
 use crate::Report;
@@ -39,6 +39,7 @@ checks!(
     a_binding_belongs_to_one_secret,
     a_secret_never_saved_is_not_found,
     no_owner_sees_another_owners_secrets,
+    bound_secrets_come_with_their_sealed_values,
 );
 
 impl SecretChecks {
@@ -55,6 +56,47 @@ impl SecretChecks {
         }
         report
     }
+}
+
+async fn bound_secrets_come_with_their_sealed_values(store: impl SecretStore) -> Outcome {
+    let alice = owner("alice");
+    let at = now();
+    let gh = bindings(&[("gh", "GH_TOKEN"), ("session", "GITHUB_TOKEN")]);
+    for (secret, value, bound) in [
+        ("github", 1, gh.clone()),
+        ("unused", 2, Bindings::default()),
+    ] {
+        store
+            .save_secret(&alice, &name(secret), &sealed(value), &bound, at)
+            .await
+            .map_err(failed)
+            .and_then(saved)?;
+    }
+    store
+        .save_secret(
+            &owner("bob"),
+            &name("npm"),
+            &sealed(3),
+            &bindings(&[("npm", "NPM_TOKEN")]),
+            at,
+        )
+        .await
+        .map_err(failed)
+        .and_then(saved)?;
+    eq(
+        "alice's bound secrets, without the unbound one or bob's",
+        store.bound_secrets(&alice).await.map_err(failed)?,
+        vec![SealedSecret {
+            name: name("github"),
+            sealed: sealed(1),
+            bindings: gh,
+        }],
+    )?;
+    eq(
+        "an owner with none",
+        store.bound_secrets(&owner("carol")).await.map_err(failed)?,
+        vec![],
+    )
 }
 
 fn name(name: &str) -> SecretName {

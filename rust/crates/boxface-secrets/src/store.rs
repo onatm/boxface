@@ -18,6 +18,17 @@ pub struct Secret {
     pub updated_at: Timestamp,
 }
 
+/// A secret as it is opened: its name, its sealed value and its bindings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SealedSecret {
+    /// Its name.
+    pub name: SecretName,
+    /// Its value, as its keeper sealed it.
+    pub sealed: Sealed,
+    /// What it is given to.
+    pub bindings: Bindings,
+}
+
 /// A binding another of the owner's secrets has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
@@ -56,6 +67,10 @@ pub enum Bound {
 pub trait SecretStore: Send + Sync {
     /// The owner's secrets, by name.
     async fn secrets(&self, owner: &OwnerId) -> Result<Vec<Secret>, StoreError>;
+
+    /// The owner's secrets that are bound to something, by name, each with its sealed value:
+    /// what is opened to give them to the owner's programs.
+    async fn bound_secrets(&self, owner: &OwnerId) -> Result<Vec<SealedSecret>, StoreError>;
 
     /// The owner's secret of this name, if there is one.
     async fn secret(

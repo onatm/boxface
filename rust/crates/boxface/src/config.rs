@@ -31,8 +31,18 @@ pub struct Config {
     pub flake_lock: PathBuf,
     /// How profile drives are built and pruned.
     pub builds: Builds,
-    /// The key secrets are sealed with.
-    pub secrets_key: PathBuf,
+    /// Secrets: their key, and how they reach running environments.
+    pub secrets: SecretsConfig,
+}
+
+/// Secrets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretsConfig {
+    /// The key they are sealed with.
+    pub key_file: PathBuf,
+    /// How often every running environment is given its owner's secrets again, besides when
+    /// it starts and when they change.
+    pub deliver_every: Duration,
 }
 
 /// The database: one of its kinds.
@@ -323,6 +333,7 @@ struct RawBuilds {
 #[serde(deny_unknown_fields)]
 struct RawSecrets {
     key_file: Option<PathBuf>,
+    deliver_every: Option<String>,
 }
 
 /// Reads keys, collecting every missing one so all are named at once.
@@ -429,6 +440,11 @@ impl std::str::FromStr for Config {
         let prune_every = keys.parse("builds.prune_every", builds.prune_every.clone(), duration)?;
         let prune_grace = keys.parse("builds.prune_grace", builds.prune_grace.clone(), duration)?;
         let secrets_key = keys.take("secrets.key_file", file.secrets.key_file);
+        let deliver_every = keys.parse(
+            "secrets.deliver_every",
+            file.secrets.deliver_every,
+            duration,
+        )?;
 
         if file.listeners.is_empty() {
             keys.missing.push("listeners".into());
@@ -451,7 +467,7 @@ impl std::str::FromStr for Config {
             flake_lock,
             (build_vcpus, build_memory, build_timeout),
             (check_every, prune_every, prune_grace),
-            secrets_key,
+            (secrets_key, deliver_every),
         ) {
             (
                 Some(database),
@@ -464,7 +480,7 @@ impl std::str::FromStr for Config {
                 Some(flake_lock),
                 (Some(vcpus_build), Some(memory), Some(timeout)),
                 (Some(check_every), Some(prune_every), Some(prune_grace)),
-                Some(secrets_key),
+                (Some(key_file), Some(deliver_every)),
             ) if keys.missing.is_empty() => Ok(Self {
                 database,
                 worker: WorkerConfig {
@@ -498,7 +514,10 @@ impl std::str::FromStr for Config {
                     prune_every,
                     prune_grace,
                 },
-                secrets_key,
+                secrets: SecretsConfig {
+                    key_file,
+                    deliver_every,
+                },
             }),
             _ => Err(ConfigError::Missing(keys.missing)),
         }
@@ -740,6 +759,7 @@ mod tests {
              limits.environments, limits.vcpus, limits.memory_mib, limits.disk_gib, \
              catalog.flake_lock, builds.vcpus, builds.memory_mib, builds.timeout, \
              builds.check_every, builds.prune_every, builds.prune_grace, secrets.key_file, \
+             secrets.deliver_every, \
              listeners"
         );
         let error = with_listener("[[listeners]]\nunix = { path = \"/run/a.sock\" }")
