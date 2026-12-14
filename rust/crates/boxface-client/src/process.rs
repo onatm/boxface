@@ -124,6 +124,20 @@ pub struct TtySize {
     pub cols: u16,
 }
 
+impl TryFrom<v1::TtySize> for TtySize {
+    type Error = Error;
+
+    fn try_from(size: v1::TtySize) -> Result<Self, Self::Error> {
+        match (u16::try_from(size.rows), u16::try_from(size.cols)) {
+            (Ok(rows), Ok(cols)) => Ok(Self { rows, cols }),
+            _ => Err(Error::protocol(format!(
+                "{}x{}: not a terminal size",
+                size.rows, size.cols
+            ))),
+        }
+    }
+}
+
 impl From<TtySize> for v1::TtySize {
     fn from(size: TtySize) -> Self {
         Self {

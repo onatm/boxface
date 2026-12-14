@@ -82,6 +82,33 @@ guest.stop(&name, Signal::Terminate).await?;
 
 `Guest::processes` lists them by name, with each one's exit code once it has ended. A name can be started again once its process has ended, not while it runs. When the guest agent stops, its background processes stop with it.
 
+## Terminals
+
+A terminal is a shell, or any program, on a PTY that outlives the clients attached to it. `Guest::attach` attaches to one by name, opening it first when `or_open` says how; any number of clients attach at once, each gets what the terminal kept of its output, and every one may type:
+
+```rust
+use boxface_client::{Attach, TerminalEvent, TerminalProgram, TtySize};
+use boxface_proto::{Argv, Scrollback, TerminalName, Variable};
+
+let shell = TerminalProgram::new(Argv::try_from(vec!["bash".to_owned(), "-l".to_owned()])?, Scrollback::try_from(256 * 1024)?)
+    .env(Variable::try_from(("TERM".to_owned(), "xterm-256color".to_owned()))?);
+let attach = Attach::new(TerminalName::try_from("main")?, TtySize { rows: 24, cols: 80 }).or_open(shell);
+let mut terminal = guest.attach(attach).await?;
+
+let control = terminal.control();
+control.stdin(b"ls\n").await?;
+while let Some(event) = terminal.next().await? {
+    match event {
+        TerminalEvent::Output(bytes) => print(&bytes),
+        TerminalEvent::Exited(code) => println!("exited {code}"),
+    }
+}
+```
+
+Dropping the `Terminal` detaches; the program runs on, and `Attach::new` without `or_open` finds it again. `attachment()` says whether this attach opened it. The window takes the size of the client that last attached, typed or resized. A client that reads too slowly for its program is detached, and `next` returns `ErrorKind::Ended`; it may attach again. `Guest::terminals` lists them, and `Guest::close_terminal` kills one, which every client sees as `Exited`.
+
+The guest agent sets nothing in a terminal's environment: a client that wants `TERM`, or a login shell, says so.
+
 ## Files
 
 | Call | Does |

@@ -27,6 +27,13 @@ pub enum InvalidValue {
     /// letters, digits, `-`, `_` and `.`.
     #[error("{0:?}: not a process name")]
     ProcessName(String),
+    /// A terminal name that is empty, longer than 64 bytes, or holds something other than
+    /// letters, digits, `-`, `_` and `.`.
+    #[error("{0:?}: not a terminal name")]
+    TerminalName(String),
+    /// A scrollback of no bytes, or of more than [`MAX_SCROLLBACK`](crate::MAX_SCROLLBACK).
+    #[error("{0}: scrollback must be 1 to {max} bytes", max = crate::MAX_SCROLLBACK)]
+    Scrollback(u64),
 }
 
 fn no_nul(s: &str) -> Result<(), InvalidValue> {
@@ -221,14 +228,90 @@ impl TryFrom<String> for ProcessName {
     type Error = InvalidValue;
 
     fn try_from(s: String) -> Result<Self, Self::Error> {
-        let ok = !s.is_empty()
-            && s.len() <= 64
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-        if !ok {
+        if !is_name(&s) {
             return Err(InvalidValue::ProcessName(s));
         }
         Ok(Self(s))
+    }
+}
+
+/// 1–64 bytes of letters, digits, `-`, `_` and `.`.
+fn is_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// The name a terminal is known by: 1–64 bytes of letters, digits, `-`, `_` and `.`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TerminalName(String);
+
+impl fmt::Display for TerminalName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TerminalName {
+    /// The name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for TerminalName {
+    type Error = InvalidValue;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        if !is_name(&s) {
+            return Err(InvalidValue::TerminalName(s));
+        }
+        Ok(Self(s))
+    }
+}
+
+impl TryFrom<&str> for TerminalName {
+    type Error = InvalidValue;
+
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        Self::try_from(s.to_owned())
+    }
+}
+
+impl From<TerminalName> for String {
+    fn from(name: TerminalName) -> Self {
+        name.0
+    }
+}
+
+/// How many bytes of its latest output a terminal keeps for the clients that attach to it:
+/// 1 to [`MAX_SCROLLBACK`](crate::MAX_SCROLLBACK).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scrollback(u32);
+
+impl Scrollback {
+    /// The bytes.
+    pub fn get(self) -> usize {
+        // At most MAX_SCROLLBACK, which fits a usize.
+        self.0 as usize
+    }
+}
+
+impl TryFrom<u32> for Scrollback {
+    type Error = InvalidValue;
+
+    fn try_from(bytes: u32) -> Result<Self, Self::Error> {
+        if bytes == 0 || bytes as usize > crate::MAX_SCROLLBACK {
+            return Err(InvalidValue::Scrollback(bytes.into()));
+        }
+        Ok(Self(bytes))
+    }
+}
+
+impl From<Scrollback> for u32 {
+    fn from(scrollback: Scrollback) -> Self {
+        scrollback.0
     }
 }
 

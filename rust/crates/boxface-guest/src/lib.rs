@@ -32,12 +32,15 @@ mod files;
 mod ports;
 mod process;
 mod status;
+mod terminals;
 #[cfg(target_os = "linux")]
 pub mod vsock;
 
 use std::path::PathBuf;
 
-use boxface_proto::v1::{self, agent_server, files_server, ports_server, process_server};
+use boxface_proto::v1::{
+    self, agent_server, files_server, ports_server, process_server, terminals_server,
+};
 use boxface_proto::{MAX_MESSAGE, REVISION};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_stream::Stream;
@@ -87,6 +90,7 @@ impl Guest {
         IO::ConnectInfo: Clone + Send + Sync + 'static,
         IE: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
+        let terminals = terminals::Terminals::new(self.home.clone());
         let process = process::Process {
             home: self.home.clone(),
             background: background::Background::default(),
@@ -109,6 +113,11 @@ impl Guest {
             )
             .add_service(
                 ports_server::PortsServer::new(ports::Ports)
+                    .max_decoding_message_size(MAX_MESSAGE)
+                    .max_encoding_message_size(MAX_MESSAGE),
+            )
+            .add_service(
+                terminals_server::TerminalsServer::new(terminals)
                     .max_decoding_message_size(MAX_MESSAGE)
                     .max_encoding_message_size(MAX_MESSAGE),
             )
