@@ -78,8 +78,5 @@ jobs:
     if: always()
     needs: [lint, test-linux, test-macos, msrv, guest]
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: .
     steps:
       - run: test "${{ needs.lint.result }} ${{ needs.test-linux.result }} ${{ needs.test-macos.result }} ${{ needs.msrv.result }} ${{ needs.guest.result }}" = "success success success success success"
