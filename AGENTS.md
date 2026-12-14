@@ -2,9 +2,7 @@ Boxface provides persistent development environments inside microVMs running on 
 
 ## Project Status
 
-Boxface is not implemented yet. The docs describe a proposed architecture and design; the baseline feasibility gates passed (see `docs/research/`), and other integrations are validated as their [Roadmap](./docs/ROADMAP.md) stages run. The implementation is Go.
-
-Boxface is being rewritten in Rust in `rust/`, a Cargo workspace beside the Go code. The Go version stays in use, and remains the reference for behaviour, until the Rust one replaces it. See [`rust/README.md`](./rust/README.md).
+Boxface is written in Rust, in the Cargo workspace in `rust/`; see [`rust/README.md`](./rust/README.md). `images/` builds the VM images and the profile builder.
 
 ## Project Documentation
 
@@ -61,18 +59,13 @@ Consult docs only when relevant to the task:
 
 ### Task Commands
 
-`Taskfile.yaml` is the source of truth for build, test, and lint commands. The code is Go.
+`Taskfile.yaml` is the source of truth for build, test, and lint commands.
 
-- `task build` - server binaries for linux/amd64 and `boxfacectl` for linux/amd64, linux/arm64, darwin/arm64, and darwin/amd64, in `bin/`
-- `task test` - unit tests
-- `task lint` - `gofmt` check and `go vet`
-- `task dist` - release archives for each platform and `SHA256SUMS` in `dist/`; pushing a `v*` tag runs it in the release workflow, which publishes a GitHub release with the version's `CHANGELOG.md` section as notes
-- `task integration` - builds `bin/linux-amd64/worker.integration.test`; run it as root on a KVM host with `BOXFACE_IT_IMAGE` set to a directory holding `vmlinux` and `rootfs.ext4`; the profile drive test also needs `BOXFACE_IT_BASE` (a base image directory without a profile) and `BOXFACE_IT_PROFILE` (a profile drive), from `images/profile-images.sh` and `experiments/profile-builder/02-build.sh`
-- `deploy/install.sh bin/linux-amd64` - installs `boxface-api` and `boxface-worker` as systemd services on a host, as root
-- `test/acceptance/lifecycle.sh` - lifecycle, isolation, and audit scenarios L1–L6, S1, S2 against installed services, as root on the host; needs `BOXFACE_TOKEN` and `BOXFACE_IMAGE`
-- `test/acceptance/recovery.sh` - restart scenarios R1, R2, R4, and R5 against installed services, as root on the host; needs `BOXFACE_TOKEN`, `BOXFACE_IMAGE`, and `BOXFACE_KERNEL`
 - `task rust:lint` - `cargo fmt --check`, clippy and rustdoc on the Rust workspace, warnings as errors
 - `task rust:test` - the Rust workspace's tests
+- `task rust:guest` - the guest agent as a static Linux binary, for images (`BOXFACE_GUEST`)
+- `rust/deploy/install.sh` - installs or upgrades Boxface on a host, as root; see [`rust/docs/install.md`](./rust/docs/install.md)
+- `boxface-acceptance` - the acceptance suite, as root on an installed host; see [Checking it](./rust/docs/install.md#checking-it)
 
 ### Rust
 

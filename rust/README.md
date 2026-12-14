@@ -1,6 +1,4 @@
-# Boxface in Rust
-
-Boxface is being rewritten in Rust here, in a workspace beside the Go version. The Go version stays in use, and remains the reference for behaviour, until this one replaces it. Nothing here is usable yet.
+# Boxface
 
 Boxface in Rust is a set of library crates and thin binaries. A server is composed from a store (SQLite or Postgres), a worker, an identity and an access check, so the same crates run Boxface on its own, with no users, one user or many, and inside an app that has users of its own. `boxface-manifatura` lets an agent built with [manifatura](https://github.com/onatm/manifatura) work in a VM, and gives each of its subagents a VM of its own.
 
@@ -23,7 +21,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations, the catalog and secrets |
 | [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments, operations, the catalog and secrets |
 | [`boxface`](crates/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
-| [`boxfacectl`](crates/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built: Go's commands but `login`, and `setup` |
+| [`boxfacectl`](crates/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built |
 | [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
 | [`boxface-acceptance`](crates/boxface-acceptance) | The acceptance suite: an installed host, [checked end to end](docs/install.md#checking-it) as root | built |
 | [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store, catalog and secret checks (`StoreChecks`, `CatalogChecks`, `SecretChecks`), a fake worker (`FakeWorker`) | built in part |
@@ -42,8 +40,6 @@ Each crate is added in the phase that builds it.
 - [An agent in a VM](docs/manifatura.md): manifatura's `Env` on a VM, with `boxface-manifatura`
 - [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent
 - [boxfacectl](docs/boxfacectl.md): the command line, its configuration, and connecting to a terminal
-
-The Go version's [architecture](../docs/ARCHITECTURE.md), [design docs](../docs/designs/) and [research results](../docs/research/) still describe the system's behaviour and the evidence behind it.
 
 ## Development
 

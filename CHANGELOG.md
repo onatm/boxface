@@ -36,12 +36,14 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **A store for environments and operations.** `boxface-core`'s `LifecycleStore` keeps requests as operations in one transaction each, with idempotency, names, limits and the audit log; `boxface-store`'s `SqliteStore` implements it, and `boxface-testing`'s `StoreChecks` checks any backend the same way.
 - **Boxface's core types.** `boxface-core` holds environments, their desired and observed states, operations with their steps, idempotency keys and request hashes, `Principal`, `Access` and audit events, as checked values and enums that carry their data.
 - **An agent in a VM.** `boxface-manifatura`'s `VmEnv` is manifatura's `Env` on a VM, through its guest agent: an agent's file tools and commands work in the VM while the agent and its keys stay outside. It passes manifatura's `EnvChecks` with every check on, in CI and against a real VM (`env_checks`).
-- **Guest agent in images.** `task rust:guest` builds the guest agent as a static Linux binary, and image builds add it, with its systemd unit and `guest.toml`, when `BOXFACE_GUEST` names it. The ready signal then waits for the guest agent too, and the image contract checks its pieces. Images built without it are unchanged.
-
+- **Guest agent in images.** `task rust:guest` builds the guest agent as a static Linux binary, and every image build adds it, with its systemd unit and `guest.toml`, from the binary `BOXFACE_GUEST` names. The ready signal then waits for the guest agent too, and the image contract checks its pieces.
 
 ### Removed
 
 - **Values through the API.** `PUT /v1/secrets/{variable}`, `wire::SaveSecret`, `ApiClient::save_secret` and `SavedSecret`: a value is entered on the secrets page.
+- **The Go version.** `boxface-api`, `boxface-worker` and `boxfacectl` in Go, their install in `deploy/`, the shell acceptance scripts in `test/`, the Go tasks, and the Go CI and release workflows. The Rust version replaces them.
+- **Go's guest pieces.** Images lose `boxface-run` and its shell hook, and the keys drive (`boxface-keys`, `/run/boxface/authorized_keys`): sshd reads keys from `~/.ssh/authorized_keys` only. The worker gives a VM no keys drive, so the profile drive is `vdc`, mounted by its label. Images built before this need rebuilding.
+
 ### Fixed
 
 - **Port streams held back what didn't end a line.** `PortStream::relay` now flushes what it writes to the local side, so a buffered writer such as stdout passes on binary data at once.

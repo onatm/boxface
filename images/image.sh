@@ -19,14 +19,4 @@ revision="$(cd "$here/dotfiles" && find . -type f -print0 | sort -z | xargs -0 s
 echo "$revision" > "$personal/usr/share/boxface/dotfiles-revision"
 echo "dotfiles revision: $revision"
 
-run_tree="$WORK/run-tree"
-rm -rf "$run_tree"
-mkdir -p "$run_tree"
-# Go's launcher gives commands their credentials, unless the Rust guest agent does (BOXFACE_GUEST).
-if [ -z "${BOXFACE_GUEST:-}" ]; then
-  boxface_run="${BOXFACE_RUN:-$here/../bin/linux-amd64/boxface-run}"
-  [ -x "$boxface_run" ] || { echo "build boxface-run first (task build), or set BOXFACE_RUN" >&2; exit 1; }
-  install -D -m 0755 "$boxface_run" "$run_tree/usr/local/bin/boxface-run"
-fi
-
-EXTRA_TREES="$WORK/profile-tree $here/guest $personal $run_tree" exec "$here/rootfs.sh"
+EXTRA_TREES="$WORK/profile-tree $here/guest $personal" exec "$here/rootfs.sh"
