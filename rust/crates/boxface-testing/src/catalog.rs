@@ -18,7 +18,7 @@ mod profiles;
 
 use profiles::{
     a_failed_or_pruned_drive_is_built_again_when_saved_again, a_profile_a_template_names_is_kept,
-    a_profile_is_saved_as_numbered_revisions,
+    a_profile_is_saved_as_numbered_revisions, a_waiting_drive_is_given_again_with_why,
     kept_drives_are_the_latest_ready_those_in_use_and_recent,
     no_owner_sees_another_owners_profiles, revisions_that_build_one_drive_share_it,
     the_builder_is_given_the_drive_that_waited_longest,
@@ -65,6 +65,7 @@ checks!(
     revisions_that_build_one_drive_share_it,
     a_failed_or_pruned_drive_is_built_again_when_saved_again,
     the_builder_is_given_the_drive_that_waited_longest,
+    a_waiting_drive_is_given_again_with_why,
     kept_drives_are_the_latest_ready_those_in_use_and_recent,
     a_profile_a_template_names_is_kept,
     no_owner_sees_another_owners_profiles,

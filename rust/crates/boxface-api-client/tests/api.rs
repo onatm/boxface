@@ -528,6 +528,14 @@ async fn a_create_that_leaves_fields_out_names_every_one() {
         "{}",
         error.message
     );
+    // With no default template, the error says how to save one.
+    assert!(
+        error
+            .message
+            .ends_with("which isn't saved; save one with PUT /v1/templates/default"),
+        "{}",
+        error.message
+    );
     let unknown = CreateEnvironment {
         template: Some(TemplateName::try_from("big").unwrap()),
         ..environment("dev")
@@ -696,7 +704,7 @@ async fn a_profile_saved_through_the_api_is_built_and_an_environment_gets_its_dr
         panic!("expected a new profile");
     };
     assert_eq!(saved.latest.number, 1);
-    assert_eq!(saved.latest.build, BuildView::Pending);
+    assert_eq!(saved.latest.build, BuildView::Pending { waiting: None });
     assert!(matches!(
         client.save_profile(&dev, &ripgrep()).await.unwrap(),
         SavedProfile::Unchanged(_)

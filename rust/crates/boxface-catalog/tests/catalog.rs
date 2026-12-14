@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests may fail by panicking.
 
 use boxface_catalog::{
-    Added, Admin, Catalog, CatalogError, Choice, Field, ImageAlias, ImageRef, ImportSource,
-    NamedTemplate, Template, TemplateName,
+    Added, Admin, Catalog, CatalogError, Choice, DefaultTemplate, Field, ImageAlias, ImageRef,
+    ImportSource, NamedTemplate, Template, TemplateName,
 };
 use boxface_core::{DiskGib, ImageId, MemoryMib, OwnerId, Principal, Vcpus};
 use boxface_store::SqliteStore;
@@ -134,14 +134,15 @@ async fn with_no_template_saved_every_missing_field_is_named() {
         .resolve(&host.alice, choice(None, given))
         .await
         .unwrap_err();
-    let CatalogError::Missing(fields) = &error else {
+    let CatalogError::Missing { fields, default } = &error else {
         panic!("expected missing fields, got {error:?}");
     };
     assert_eq!(fields, &[Field::Image, Field::MemoryMib, Field::DiskGib]);
+    assert_eq!(*default, DefaultTemplate::Unsaved);
     assert_eq!(
         error.to_string(),
         "image, memory_mib, disk_gib must be given: in the request, in the template it names, \
-         or in the default template"
+         or in the default template, which isn't saved"
     );
 }
 

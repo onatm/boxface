@@ -240,6 +240,7 @@ pub(super) async fn the_builder_is_given_the_drive_that_waited_longest(
         Some(PendingBuild {
             drive: first.drive.id.clone(),
             inputs: inputs(&alice, &spec(&["ripgrep"])),
+            refused: None,
         }),
     )?;
     store
@@ -445,5 +446,49 @@ pub(super) async fn no_owner_sees_another_owners_profiles(
     ensure(
         his.drive.id != inputs(&alice, &spec(&["ripgrep"])).drive(),
         || "bob shares alice's drive".into(),
+    )
+}
+
+pub(super) async fn a_waiting_drive_is_given_again_with_why(
+    store: impl CatalogStore + LifecycleStore,
+) -> Outcome {
+    let alice = owner("alice");
+    let first = new_revision(save(&store, &alice, "dev", &spec(&["ripgrep"]), now()).await?)?;
+    let waiting = DriveState::Waiting("not enough free space".into());
+    store
+        .set_drive_state(&first.drive.id, &waiting, later(1))
+        .await
+        .map_err(failed)?;
+    eq(
+        "the waiting drive, given again",
+        store.next_pending().await.map_err(failed)?,
+        Some(PendingBuild {
+            drive: first.drive.id.clone(),
+            inputs: inputs(&alice, &spec(&["ripgrep"])),
+            refused: Some("not enough free space".into()),
+        }),
+    )?;
+    let read = store
+        .profile(&alice, &profile_name("dev"))
+        .await
+        .map_err(failed)?
+        .ok_or("the profile is gone")?;
+    eq("its state", read.latest.drive.state, waiting)?;
+    ensure(
+        store
+            .kept_drives(later(60))
+            .await
+            .map_err(failed)?
+            .contains(&first.drive.id),
+        || "a waiting drive isn't kept".into(),
+    )?;
+    store
+        .set_drive_state(&first.drive.id, &DriveState::Building, later(2))
+        .await
+        .map_err(failed)?;
+    eq(
+        "nothing pending once it builds",
+        store.next_pending().await.map_err(failed)?,
+        None,
     )
 }
