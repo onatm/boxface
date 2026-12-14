@@ -1045,6 +1045,58 @@ async fn guests_are_reached_only_in_a_running_environment_the_caller_may_use() {
 }
 
 #[tokio::test]
+async fn a_port_relays_both_ways_at_once() {
+    let served = local().await;
+    let client = &served.client;
+    let id = running(&served, "dev").await;
+
+    // As SSH opens: the guest's side speaks first, then both sides send at once, each
+    // waiting for the other's packet before the next round.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let guest = tokio::spawn(async move {
+        let (connection, _) = listener.accept().await.unwrap();
+        let (mut read, mut write) = connection.into_split();
+        write.write_all(b"banner\r\n").await.unwrap();
+        for round in 0..20u8 {
+            let outgoing = vec![round; 1000];
+            let send = write.write_all(&outgoing);
+            let mut packet = vec![0; 1500];
+            let receive = read.read_exact(&mut packet);
+            let (sent, received) = tokio::join!(send, receive);
+            sent.unwrap();
+            received.unwrap();
+            assert!(packet.iter().all(|b| *b == round));
+        }
+    });
+
+    let stream = client.port(id, port).await.unwrap();
+    let (local, remote) = tokio::io::duplex(64 * 1024);
+    let relay = tokio::spawn(stream.relay(remote));
+    let (mut read, mut write) = tokio::io::split(local);
+    let mut banner = [0; 8];
+    read.read_exact(&mut banner).await.unwrap();
+    for round in 0..20u8 {
+        let outgoing = vec![round; 1500];
+        let send = write.write_all(&outgoing);
+        let mut packet = vec![0; 1000];
+        let receive = read.read_exact(&mut packet);
+        let (sent, received) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(send, receive)
+        })
+        .await
+        .unwrap_or_else(|_| panic!("round {round} stalled"));
+        sent.unwrap();
+        received.unwrap();
+        assert!(packet.iter().all(|b| *b == round));
+    }
+    guest.await.unwrap();
+    drop(write);
+    drop(read);
+    relay.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_port_is_relayed_through_the_api() {
     let served = local().await;
     let client = &served.client;

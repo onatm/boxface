@@ -56,6 +56,8 @@ Every command takes `--config`, and `--json` to print what it returns as the API
 | `image delete ID` | removes an image nothing uses |
 | `create NAME [--template T] [--image REF] [--profile P \| --no-profile] [--vcpus N] [--memory-mib N] [--disk-gib N]` | makes an environment; what isn't given comes from `T`, then `default` |
 | `connect NAME [--terminal T] [--forward PORT[:GUESTPORT]]...` | attaches to a terminal, below |
+| `ssh-config --user USER [NAME]...` | prints a `Host` block per environment, or those named, for `~/.ssh/config` to `Include`; [SSH](#ssh) |
+| `ssh-proxy NAME` | relays stdin and stdout to the environment's sshd, starting it if stopped: the `ProxyCommand` of those blocks |
 | `list`, `inspect NAME` | the environments, or one |
 | `start NAME`, `stop NAME` | starts or stops one |
 | `delete NAME [--purge-data] [--yes]` | deletes one, keeping its data disk unless `--purge-data`; asks to type its name unless `--yes` |
@@ -78,4 +80,26 @@ A name or an environment's id names an environment; of several with one name, th
 - **Forwards** listen on `127.0.0.1` here while attached, and relay each connection to `127.0.0.1` in the environment: every port of `connect.forwards`, and each `--forward`, whose port taken here is an error.
 - A client that reads too slowly is detached by the guest agent, and `connect` says so; connecting again attaches.
 
-Go's `connect` ran `tmux` over SSH. This one needs neither: the terminal is the guest agent's, so it outlives the connection as a tmux session did, and SSH keys, `known_hosts` and `boxfacectl tunnel` are gone. Signing in (`login`) comes with the auth server, in Phase 4.
+Go's `connect` ran `tmux` over SSH. This one needs neither: the terminal is the guest agent's, so it outlives the connection as a tmux session did. For what wants SSH itself, such as an editor's remote mode, `scp` or `rsync`, see below. Signing in (`login`) comes with the auth server, in Phase 4.
+
+## SSH
+
+Each environment runs `sshd` on port 22, which nothing outside it can reach. `boxfacectl ssh-proxy NAME` relays it through the API, as a forward does, so `ssh` uses it as its `ProxyCommand`, the way `gh codespace ssh` and `coder ssh --stdio` work. `ssh-config` writes the blocks:
+
+```sh
+boxfacectl ssh-config --user dev > ~/.ssh/boxface      # the image's user
+echo 'Include ~/.ssh/boxface' >> ~/.ssh/config         # once; Include goes before any Host
+ssh dev.boxface
+```
+
+```
+Host dev.boxface
+  User dev
+  ProxyCommand '/usr/local/bin/boxfacectl' --config '/home/you/.config/boxface/boxfacectl.toml' ssh-proxy dev
+```
+
+It writes a block for each environment it is given, or each one there is now: run it again after making one. `ssh-config` never edits `~/.ssh/config` itself.
+
+- **Your key** goes in the environment's `~/.ssh/authorized_keys`, which is on its data disk and so outlives stops and starts: add it once from a terminal (`boxfacectl connect dev`), or with dotfiles in its [profile](catalog.md#profiles). `sshd` takes keys only, never passwords.
+- **Its host key** is made on the data disk the first time it starts, so `known_hosts` keeps one per environment. A new environment with an old name has a new key, and `ssh` says so.
+- **A stopped environment** starts first; its steps are printed on stderr, as `connect` prints them.

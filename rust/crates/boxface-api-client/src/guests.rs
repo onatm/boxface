@@ -242,7 +242,8 @@ impl PortStream {
     }
 
     /// Relays a local connection, such as one accepted on a local port with the same number,
-    /// until either side closes: how a forward relays each connection.
+    /// or stdin and stdout, until either side closes: how a forward relays each connection.
+    /// What arrives is flushed to `local` as it comes.
     pub async fn relay<L: AsyncRead + AsyncWrite + Unpin>(
         self,
         mut local: L,
@@ -263,7 +264,13 @@ impl PortStream {
                 },
                 message = stream.next() => match message {
                     Some(Ok(Message::Binary(bytes))) => {
-                        if local.write_all(&bytes).await.is_err() {
+                        // Flushed at once: a buffered writer, such as stdout, would otherwise
+                        // hold what doesn't end a line.
+                        let written = async {
+                            local.write_all(&bytes).await?;
+                            local.flush().await
+                        };
+                        if written.await.is_err() {
                             let _ = sink.close().await;
                             return Ok(());
                         }
