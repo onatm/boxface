@@ -1,6 +1,6 @@
 # The API
 
-`boxface-api` serves Boxface over HTTP: JSON under `/v1`, with server-sent events for following an operation. The routes are routers an app composes, the listeners are Unix sockets and TCP with or without TLS, and each listener has an `Identity` that says who sends its requests. `boxface-api-client` calls it, typed.
+`boxface-api` serves Boxface over HTTP: JSON under `/v1`, with server-sent events for following an operation. The routes are routers an app composes, the listeners are Unix sockets and TCP with or without TLS, and each listener has an `Identity` that says who sends its requests. `boxface-api-client` calls it, typed. The `boxface` server composes it from its [configuration](configuration.md); an app that embeds Boxface writes the same composition itself.
 
 ## Composing it
 

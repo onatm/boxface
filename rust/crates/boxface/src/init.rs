@@ -1,0 +1,67 @@
+//! `boxface init`: a complete configuration file, and the key secrets are sealed with.
+
+/// The file `boxface init` writes, with `{owner}` for the owner it is given. Every key is
+/// stated, each with what it means; the paths are the ones `docs/configuration.md` uses.
+pub(crate) const TEMPLATE: &str = r#"# Boxface's server. Every key is required, and an unknown key is an error:
+# see docs/configuration.md.
+
+[database]
+# Where environments, the catalog and secrets are kept; made on the first start.
+sqlite = { path = "/var/lib/boxface/boxface.db" }
+
+[worker]
+# The worker's socket, and how long connecting to it may take.
+socket = "/run/boxface/worker.sock"
+connect_timeout = "5s"
+
+# Each listener has one transport (unix; tcp, on loopback only; or tls, with a certificate
+# and key) and one identity (local, every caller on this host; or tailscale).
+[[listeners]]
+unix = { path = "/run/boxface/api.sock", mode = "0660", group = "boxface" }
+identity = { local = { owner = "{owner}" } }
+
+# For `tailscale serve`, a socket of its own, which tailscaled connects to as root:
+# [[listeners]]
+# unix = { path = "/run/boxface/tailscale.sock", mode = "0600", group = "boxface" }
+# identity = { tailscale = { tailscaled_uid = 0, login = "you@example.com", owner = "{owner}" } }
+
+[server]
+# How long a client may take to send a request's headers, a TLS handshake included.
+header_timeout = "10s"
+
+[lifecycle]
+# How long to wait before trying a step again when the worker didn't answer, and how often
+# environments whose VMs are gone are found and stopped.
+retry_every = "5s"
+reconcile_every = "30s"
+
+[limits]
+# The host's totals across every environment not deleted.
+environments = 4
+vcpus = 8
+memory_mib = 16384
+disk_gib = 200
+
+[catalog]
+# The flake lock every profile is pinned to: nixpkgs and home-manager.
+flake_lock = "/etc/boxface/flake.lock"
+
+[builds]
+# Each profile build VM's size and time limit; how often the builder looks at its build;
+# how often drives nothing keeps are removed, sparing those changed within the grace.
+vcpus = 2
+memory_mib = 2048
+timeout = "1h"
+check_every = "5s"
+prune_every = "1h"
+prune_grace = "15m"
+
+[secrets]
+# The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it.
+key_file = "/var/lib/boxface/secrets.key"
+"#;
+
+/// The template, for `owner`.
+pub(crate) fn file(owner: &boxface_core::OwnerId) -> String {
+    TEMPLATE.replace("{owner}", owner.as_str())
+}

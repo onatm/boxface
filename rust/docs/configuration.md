@@ -1,6 +1,6 @@
 # Configuration
 
-Boxface's binaries each read one TOML file: the server (`boxface`), the worker (`boxface-worker`) and the guest agent (`boxface-guest`, inside the image). Status: draft, for review before the code reads it. Keys for later phases are marked with the phase that adds them.
+Boxface's binaries each read one TOML file: the server (`boxface`), the worker (`boxface-worker`) and the guest agent (`boxface-guest`, inside the image). The server and the worker read theirs as built in 3c and 3b.
 
 ## The rules
 
@@ -13,77 +13,104 @@ Boxface's binaries each read one TOML file: the server (`boxface`), the worker (
 
 ## Server: `/etc/boxface/boxface.toml`
 
-```toml
-[listen]
-# Every address the API listens on. Each is a TCP address or a Unix socket.
-addresses = ["127.0.0.1:7443", "unix:/run/boxface/api.sock"]
+`boxface serve` reads this file: every key is required, and an unknown key is an error. `boxface init <config> <owner>` writes it as below, for `owner`, and makes the secrets key it names; it never replaces either.
 
-[tls]                                   # optional table: without it, TCP listeners speak plain HTTP
-# Exactly one of:
-acme = { domains = ["boxface.example.com"], cache = "/var/lib/boxface/acme" }
-# files = { certificate = "/etc/boxface/tls.crt", key = "/etc/boxface/tls.key" }
+```toml
+# Boxface's server. Every key is required, and an unknown key is an error:
+# see docs/configuration.md.
 
 [database]
-# Exactly one of:
+# Where environments, the catalog and secrets are kept; made on the first start.
 sqlite = { path = "/var/lib/boxface/boxface.db" }
-# postgres = { url_file = "/etc/boxface/database-url" }   # Phase 3h; the URL is read from a file, never written here
 
 [worker]
+# The worker's socket, and how long connecting to it may take.
 socket = "/run/boxface/worker.sock"
-
-[guest]
-agent_port = 1026
 connect_timeout = "5s"
-keepalive = "30s"
 
-[identity]
-# Exactly one of, or several in `any`, tried in order:
-local = { }                            # no users: refused unless every listener is loopback or a Unix socket
-# tailscale = { socket = "/run/boxface/api.sock", admin = "you@example.com" }
-# oidc = { ... }                       # Phase 4
-# any = [{ tailscale = { ... } }, { oidc = { ... } }]
+# Each listener has one transport (unix; tcp, on loopback only; or tls, with a certificate
+# and key) and one identity (local, every caller on this host; or tailscale).
+[[listeners]]
+unix = { path = "/run/boxface/api.sock", mode = "0660", group = "boxface" }
+identity = { local = { owner = "you" } }
 
-[secrets]
-key_file = "/var/lib/boxface/secrets.key"   # 32 bytes, mode 0600; created by `boxface init`, never by the server
+# For `tailscale serve`, a socket of its own, which tailscaled connects to as root:
+# [[listeners]]
+# unix = { path = "/run/boxface/tailscale.sock", mode = "0600", group = "boxface" }
+# identity = { tailscale = { tailscaled_uid = 0, login = "you@example.com", owner = "you" } }
+
+[server]
+# How long a client may take to send a request's headers, a TLS handshake included.
+header_timeout = "10s"
+
+[lifecycle]
+# How long to wait before trying a step again when the worker didn't answer, and how often
+# environments whose VMs are gone are found and stopped.
+retry_every = "5s"
+reconcile_every = "30s"
 
 [limits]
+# The host's totals across every environment not deleted.
 environments = 4
 vcpus = 8
 memory_mib = 16384
 disk_gib = 200
 
-[lifecycle]
-reconcile_every = "30s"
-ready_timeout = "2m"
-stop_timeout = "30s"
+[catalog]
+# The flake lock every profile is pinned to: nixpkgs and home-manager.
+flake_lock = "/etc/boxface/flake.lock"
 
 [builds]
+# Each profile build VM's size and time limit; how often the builder looks at its build;
+# how often drives nothing keeps are removed, sparing those changed within the grace.
 vcpus = 2
 memory_mib = 2048
 timeout = "1h"
+check_every = "5s"
+prune_every = "1h"
+prune_grace = "15m"
+
+[secrets]
+# The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it.
+key_file = "/var/lib/boxface/secrets.key"
 ```
 
 | Key | Meaning |
 | --- | --- |
-| `listen.addresses` | where the API listens. `unix:` paths are created with mode 0660 |
-| `tls` | how TCP listeners serve TLS. `acme` gets certificates from Let's Encrypt for `domains`, keeping them in `cache`; `files` uses a certificate and key you supply. Without the table, TCP listeners serve plain HTTP, which is only sensible on loopback or behind a proxy |
-| `database.sqlite.path` | the SQLite file; created on first start |
-| `database.postgres.url_file` | a file holding the Postgres URL (Phase 3h). A URL holds a password, so it never goes in this file |
-| `worker.socket` | the worker's Unix socket |
-| `guest.agent_port` | the vsock port the guest agent serves on; must match the guest agent's `port` ([guest protocol](guest-protocol.md)) |
-| `guest.connect_timeout` | how long opening the gRPC connection to a guest may take |
-| `guest.keepalive` | how often an idle connection to a guest is pinged, so a dead guest is noticed |
-| `identity.local` | no users: every request is the one local principal. The server refuses to start if any listener is a non-loopback TCP address |
-| `identity.tailscale` | the identity `tailscale serve` passes on, trusted only on `socket`, which must be one of the Unix listeners. `admin` is the Tailscale login that may manage images, profiles, templates and limits |
-| `identity.oidc` | an auth server's tokens (Phase 4): `issuer`, `audience`, `algorithms`, `admin_claim`, `admin_value`, `clock_skew`, `max_token_lifetime` |
-| `identity.any` | several identities, tried in order; the first that recognises a request decides |
-| `secrets.key_file` | the key that encrypts stored secrets |
-| `limits` | the host's totals across all environments: how many, and their vCPUs, memory and disk |
-| `lifecycle.reconcile_every` | how often the server compares what it recorded with what the worker reports |
-| `lifecycle.ready_timeout`, `stop_timeout` | how long a VM may take to report ready, and to shut down before it is stopped by force |
-| `builds` | the size and time limit of a profile build VM |
+| `database.sqlite.path` | the SQLite file; made on the first start. Postgres comes in Phase 3h |
+| `worker.socket`, `worker.connect_timeout` | the worker's Unix socket, and how long connecting to it may take |
+| `listeners` | where the API listens: one or more, each with one transport and one identity |
+| `listeners[].unix` | a Unix socket: `path`, a socket there from before replaced; `mode`, in octal, never letting others open it; and the `group` that owns it |
+| `listeners[].tcp` | plain HTTP on `address`, which must be loopback |
+| `listeners[].tls` | TLS on `address`, with the PEM `certificate` chain and `key` files |
+| `listeners[].identity.local` | every caller on this host is `owner`: on a Unix socket, or `tcp` on loopback. Refused on `tls` |
+| `listeners[].identity.tailscale` | the Tailscale user `tailscale serve` passes on: requests from `tailscaled_uid` (0 where tailscaled runs as root) carrying `login` are `owner`'s, and no one else's. On a Unix socket of its own, which `tailscale serve` connects to |
+| `server.header_timeout` | how long a client may take to send a request's headers, a TLS handshake included |
+| `lifecycle.retry_every` | how long to wait before trying a step again when the worker didn't answer |
+| `lifecycle.reconcile_every` | how often environments whose VMs are gone are found and stopped |
+| `limits` | the host's totals across every environment not deleted: how many, and their vCPUs, memory and disk |
+| `catalog.flake_lock` | the flake lock every profile is pinned to: nixpkgs and home-manager, each to a GitHub commit. Go's is `internal/profiles/flake.lock` |
+| `builds.vcpus`, `builds.memory_mib`, `builds.timeout` | each profile build VM's size and time limit |
+| `builds.check_every` | how often the builder looks at the build running, or starts the next |
+| `builds.prune_every`, `builds.prune_grace` | how often profile drives nothing keeps are removed, and how recently a drive changed that spares it |
+| `secrets.key_file` | the 32-byte key [secrets](secrets.md) are sealed with, mode 0600. `boxface init` or `boxface key <path>` makes it; the server never does |
 
-Per-owner limits come with many users in Phase 4.
+The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles every `reconcile_every`, steps the builder every `check_every` and prunes every `prune_every`, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
+
+Talking to guests, and its keys, come with exec and terminals in 3d. Per-owner limits come with many users in Phase 4.
+
+### Running it
+
+```ini
+[Service]
+Type=notify
+User=boxface
+Group=boxface
+RuntimeDirectory=boxface
+ExecStart=/usr/local/bin/boxface serve /etc/boxface/boxface.toml
+```
+
+The server's user must be one of the worker's `socket.users`, in its `socket.group`.
 
 ## Worker: `/etc/boxface/worker.toml`
 

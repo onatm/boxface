@@ -218,6 +218,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxface"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "boxface-api",
+ "boxface-catalog",
+ "boxface-core",
+ "boxface-identity",
+ "boxface-identity-tailscale",
+ "boxface-secrets",
+ "boxface-store",
+ "boxface-worker",
+ "nix 0.32.0",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "boxface-api"
 version = "0.0.0"
 dependencies = [

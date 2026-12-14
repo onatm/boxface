@@ -1,0 +1,33 @@
+[package]
+name = "boxface"
+description = "Boxface's server: reads its configuration and composes the pieces"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+boxface-api = { workspace = true, features = ["server"] }
+boxface-catalog.workspace = true
+boxface-core.workspace = true
+boxface-identity.workspace = true
+boxface-identity-tailscale.workspace = true
+boxface-secrets.workspace = true
+boxface-store = { workspace = true, features = ["sqlite"] }
+boxface-worker.workspace = true
+nix = { workspace = true, features = ["fs", "user"] }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
