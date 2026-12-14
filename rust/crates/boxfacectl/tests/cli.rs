@@ -203,7 +203,7 @@ async fn setup_then_an_environment_is_created_stopped_started_and_deleted() {
 }
 
 #[tokio::test]
-async fn secrets_are_listed_bound_unbound_and_removed_never_with_their_values() {
+async fn secrets_are_listed_scoped_and_removed_never_with_their_values() {
     let served = served(&[]).await;
     let me = boxface_core::Principal {
         owner: OwnerId::try_from("me").unwrap(),
@@ -213,51 +213,56 @@ async fn secrets_are_listed_bound_unbound_and_removed_never_with_their_values() 
         .secrets
         .save(
             &me,
-            &"github".try_into().unwrap(),
+            &"GH_TOKEN".try_into().unwrap(),
             &"ghp_never-shown".try_into().unwrap(),
-            &boxface_secrets::Bindings::default(),
+            &boxface_secrets::Scope::Everywhere,
         )
         .await
         .unwrap();
-    let bound = ok(
+    let scoped = ok(
         &served,
-        &[
-            "secret",
-            "bind",
-            "github",
-            "gh=GH_TOKEN",
-            "session=GITHUB_TOKEN",
-        ],
+        &["secret", "scope", "GH_TOKEN", "--only", "gh", "git"],
     )
     .await;
-    assert_eq!(bound, "github: session=GITHUB_TOKEN,gh=GH_TOKEN\n");
+    assert_eq!(scoped, "GH_TOKEN: given to only gh git\n");
     let listed = ok(&served, &["secret", "list"]).await;
     assert!(
-        listed.contains("github") && listed.contains("session=GITHUB_TOKEN,gh=GH_TOKEN"),
+        listed.contains("GH_TOKEN") && listed.contains("only gh git"),
         "{listed}"
     );
-    let as_json = ok(&served, &["--json", "secret", "list"]).await;
-    assert!(!as_json.contains("ghp_never-shown"), "{as_json}");
+    let as_json = json(&ok(&served, &["--json", "secret", "list"]).await);
+    assert_eq!(
+        as_json[0]["scope"],
+        serde_json::json!({"only": ["gh", "git"]})
+    );
+    assert!(
+        !as_json.to_string().contains("ghp_never-shown"),
+        "{as_json}"
+    );
 
-    let bad = ctl(&served.config, &["secret", "bind", "github", "gh GH_TOKEN"]).await;
-    assert!(!bad.status.success());
-    assert!(
-        text(&bad.stderr).contains("CONSUMER=VARIABLE"),
-        "{}",
-        text(&bad.stderr)
-    );
-    let none = ctl(&served.config, &["secret", "bind", "github"]).await;
-    assert!(
-        !none.status.success(),
-        "bind needs a binding; unbind takes them all"
-    );
+    for bad in [
+        &["secret", "scope", "GH_TOKEN"][..],
+        &[
+            "secret",
+            "scope",
+            "GH_TOKEN",
+            "--everywhere",
+            "--only",
+            "gh",
+        ],
+        &["secret", "scope", "GH_TOKEN", "--only"],
+        &["secret", "scope", "gh_token", "--everywhere"],
+    ] {
+        let refused = ctl(&served.config, bad).await;
+        assert!(!refused.status.success(), "{bad:?}");
+    }
 
     assert_eq!(
-        ok(&served, &["secret", "unbind", "github"]).await,
-        "github is bound to nothing\n"
+        ok(&served, &["secret", "scope", "GH_TOKEN", "--everywhere"]).await,
+        "GH_TOKEN: given to every program\n"
     );
     // Without a terminal to ask on, removing needs --yes.
-    let asked = ctl(&served.config, &["secret", "remove", "github"]).await;
+    let asked = ctl(&served.config, &["secret", "remove", "GH_TOKEN"]).await;
     assert!(!asked.status.success());
     assert!(
         text(&asked.stderr).contains("--yes"),
@@ -265,8 +270,8 @@ async fn secrets_are_listed_bound_unbound_and_removed_never_with_their_values() 
         text(&asked.stderr)
     );
     assert_eq!(
-        ok(&served, &["secret", "remove", "github", "--yes"]).await,
-        "removed github\n"
+        ok(&served, &["secret", "remove", "GH_TOKEN", "--yes"]).await,
+        "removed GH_TOKEN\n"
     );
     let listed = json(&ok(&served, &["--json", "secret", "list"]).await);
     assert_eq!(listed, serde_json::json!([]));

@@ -49,10 +49,10 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/profiles/{name}` | removes one of the caller's profiles and its revisions; `409 profile_in_use` names the templates that name it |
 | `GET /v1/storage` | how the worker's storage is used, in bytes: `total`, `free`, `images`, `profile_drives`, `build_caches`, `data_disks`. Admin |
 | `DELETE /v1/storage/build-cache` | removes the caller's own build cache, which their next build fills again; `502` while a build runs |
-| `GET /v1/secrets` | the caller's [secrets](secrets.md), by name: each with its `bindings` and times, never its value |
-| `GET /v1/secrets/{name}` | one |
-| `PUT /v1/secrets/{name}/bindings` | replaces a secret's bindings, `{"bindings": [{"consumer", "variable"}, ...]}`, keeping its value. `consumer` is a command's name or `"session"`; `409 binding_taken` names the secret that has one of the bindings |
-| `DELETE /v1/secrets/{name}` | removes one of the caller's secrets, with its value and bindings |
+| `GET /v1/secrets` | the caller's [secrets](secrets.md), by variable: each with its `scope` and times, never its value |
+| `GET /v1/secrets/{variable}` | one |
+| `PUT /v1/secrets/{variable}/scope` | replaces who gets a secret, `{"scope": "everywhere"}` or `{"scope": {"only": ["gh", "git"]}}`, keeping its value |
+| `DELETE /v1/secrets/{variable}` | removes one of the caller's secrets, with its value |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
@@ -65,14 +65,14 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 ## The secrets page
 
-A secret's value is never sent through the API: it is entered in a browser, on the page `secrets_page` serves at `/secrets`. The page lists the caller's secrets and has a form to make one (its name, value and bindings, one `CONSUMER=VARIABLE` a line), to replace a value, to replace the bindings, and to remove one, ticking a box first. It is plain HTML, with no JavaScript, and is served at the root of its origin.
+A secret's value is never sent through the API: it is entered in a browser, on the page `secrets_page` serves at `/secrets`. The page lists the caller's secrets and has a form to make one (its variable, its value, and who gets it: every program, or only the commands typed, such as `gh git`), to replace a value, to change who gets one, and to remove one, ticking a box first. It is plain HTML, with no JavaScript, and is served at the root of its origin.
 
 - **Who:** each request asks its listener's identity, as the API's routes do. A browser reaches it through `tailscale serve`, or a loopback TCP listener, through `ssh -L` from elsewhere.
 - **Values:** a value is sealed as it is saved, and never shown back, on the page or in a form it refuses.
 - **Other sites:** a `POST` is refused (`403`) when `Sec-Fetch-Site` says it came from another site, or, without it, when `Origin` names another host than the one asked, as Go's `http.CrossOriginProtection` does. No cookie or token is needed.
 - **Every answer** carries `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 
-Making a secret refuses a name that is saved already, so a typo never replaces another's value; replacing a value keeps the bindings. After a change the page sends the browser back to `/secrets` (`303`), so reloading never sends the form again.
+Making a secret refuses a variable that is saved already, so a typo never replaces another's value; replacing a value keeps who gets it. After a change the page sends the browser back to `/secrets` (`303`), so reloading never sends the form again.
 ## Terminals
 
 A terminal is a program on a PTY in the guest that outlives its clients: the [guest agent](guest-protocol.md#terminals) keeps it by name until its program exits or it is closed, and any number of clients attach to it at once, each getting the end of its output that it kept, and each able to type. Its WebSocket carries:
@@ -102,7 +102,6 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 | `image_in_use` | 409 | the image is kept: aliases point to it, or environments use it |
 | `profile_in_use` | 409 | the profile is kept: templates name it |
 | `profile_not_ready` | 409 | the profile has no revision whose drive is ready yet |
-| `binding_taken` | 409 | another of the caller's secrets has one of the bindings |
 | `environment_not_running` | 409 | the environment's VM isn't running, so its guest can't be reached |
 | `worker_failed` | 502 | the worker failed |
 | `guest_failed` | 502 | the environment's guest agent couldn't be reached, or failed |

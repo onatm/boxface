@@ -1,4 +1,4 @@
-//! The caller's secrets: their names and bindings. Values are entered on the secrets page,
+//! The caller's secrets: their variables and who gets each. Values are entered on the secrets page,
 //! never through the API.
 
 use axum::extract::rejection::JsonRejection;
@@ -7,17 +7,17 @@ use axum::http::StatusCode;
 
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
-use boxface_secrets::{SecretName, Secrets, SecretsError};
+use boxface_secrets::{Secrets, SecretsError, Variable};
 
 use super::Failure;
 use crate::Caller;
-use crate::wire::{ApiError, BindSecret, ErrorCode, SecretView};
+use crate::wire::{ApiError, ErrorCode, ScopeSecret, SecretView};
 
 pub(super) fn router(secrets: Secrets) -> Router {
     Router::new()
         .route("/v1/secrets", get(list))
-        .route("/v1/secrets/{name}", get(one).delete(remove))
-        .route("/v1/secrets/{name}/bindings", put(bind))
+        .route("/v1/secrets/{variable}", get(one).delete(remove))
+        .route("/v1/secrets/{variable}/scope", put(scope))
         .with_state(secrets)
 }
 
@@ -25,15 +25,14 @@ fn invalid(message: impl Into<String>) -> Failure {
     Failure(ApiError::new(ErrorCode::InvalidRequest, message))
 }
 
-fn in_path(raw: String) -> Result<SecretName, Failure> {
-    SecretName::try_from(raw).map_err(|e| invalid(e.to_string()))
+fn in_path(raw: String) -> Result<Variable, Failure> {
+    Variable::try_from(raw).map_err(|e| invalid(e.to_string()))
 }
 
 impl From<SecretsError> for Failure {
     fn from(error: SecretsError) -> Self {
         let code = match &error {
             SecretsError::NoSuchSecret(_) => ErrorCode::NotFound,
-            SecretsError::BindingTaken(_) => ErrorCode::BindingTaken,
             // The keeper's and the store's details stay in the server's log.
             _ => {
                 tracing::error!(%error, "a secrets request failed");
@@ -60,20 +59,22 @@ async fn one(
     Extension(caller): Extension<Caller>,
     Path(raw): Path<String>,
 ) -> Result<Json<SecretView>, Failure> {
-    let name = in_path(raw)?;
-    Ok(Json(secrets.secret(&caller.principal, &name).await?.into()))
+    let variable = in_path(raw)?;
+    Ok(Json(
+        secrets.secret(&caller.principal, &variable).await?.into(),
+    ))
 }
 
-async fn bind(
+async fn scope(
     State(secrets): State<Secrets>,
     Extension(caller): Extension<Caller>,
     Path(raw): Path<String>,
-    body: Result<Json<BindSecret>, JsonRejection>,
+    body: Result<Json<ScopeSecret>, JsonRejection>,
 ) -> Result<Json<SecretView>, Failure> {
-    let name = in_path(raw)?;
+    let variable = in_path(raw)?;
     let Json(body) = body.map_err(|e| invalid(e.body_text()))?;
     let secret = secrets
-        .bind(&caller.principal, &name, &body.bindings)
+        .scope(&caller.principal, &variable, &body.scope)
         .await?;
     Ok(Json(secret.into()))
 }
@@ -83,7 +84,7 @@ async fn remove(
     Extension(caller): Extension<Caller>,
     Path(raw): Path<String>,
 ) -> Result<StatusCode, Failure> {
-    let name = in_path(raw)?;
-    secrets.remove(&caller.principal, &name).await?;
+    let variable = in_path(raw)?;
+    secrets.remove(&caller.principal, &variable).await?;
     Ok(StatusCode::NO_CONTENT)
 }

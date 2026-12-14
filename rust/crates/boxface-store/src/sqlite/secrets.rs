@@ -1,105 +1,84 @@
 //! `SecretStore` for `SqliteStore`, on the same database as the lifecycle.
 
 use boxface_core::{OwnerId, StoreError, Timestamp, async_trait};
-use boxface_secrets::{
-    Binding, Bindings, Bound, Sealed, SealedSecret, Secret, SecretName, SecretStore, Stored, Taken,
-};
-use sqlx::{Sqlite, Transaction};
+use boxface_secrets::{Scope, Sealed, SealedSecret, Secret, SecretStore, Stored, Variable};
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Row, Sqlite, Transaction};
 
-use super::{SqliteStore, parse, timestamp};
+use super::{SqliteStore, from_json, json, parse, timestamp};
 
 #[async_trait]
 impl SecretStore for SqliteStore {
     async fn secrets(&self, owner: &OwnerId) -> Result<Vec<Secret>, StoreError> {
-        let mut tx = self.begin_tx().await?;
-        let names: Vec<SecretName> =
-            sqlx::query("SELECT name FROM secrets WHERE owner = ? ORDER BY name")
-                .bind(owner.as_str())
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(StoreError::backend)?
-                .iter()
-                .map(|row| parse(row, "name"))
-                .collect::<Result<_, _>>()?;
-        let mut secrets = Vec::with_capacity(names.len());
-        for name in &names {
-            if let Some(secret) = secret(&mut tx, owner, name).await? {
-                secrets.push(secret);
-            }
-        }
-        tx.commit().await.map_err(StoreError::backend)?;
-        Ok(secrets)
-    }
-
-    async fn bound_secrets(&self, owner: &OwnerId) -> Result<Vec<SealedSecret>, StoreError> {
-        let mut tx = self.begin_tx().await?;
         let rows = sqlx::query(
-            "SELECT name, sealed FROM secrets WHERE owner = ? AND EXISTS \
-             (SELECT 1 FROM secret_bindings b WHERE b.owner = secrets.owner \
-             AND b.secret = secrets.name) ORDER BY name",
+            "SELECT variable, scope, created_at, updated_at FROM secrets WHERE owner = ? \
+             ORDER BY variable",
         )
         .bind(owner.as_str())
-        .fetch_all(&mut *tx)
+        .fetch_all(&self.pool)
         .await
         .map_err(StoreError::backend)?;
-        let mut bound = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let name: SecretName = parse(row, "name")?;
-            let sealed: Vec<u8> = sqlx::Row::try_get(row, "sealed").map_err(StoreError::backend)?;
-            let Some(secret) = secret(&mut tx, owner, &name).await? else {
-                continue;
-            };
-            bound.push(SealedSecret {
-                name,
-                sealed: Sealed::from_bytes(sealed),
-                bindings: secret.bindings,
-            });
-        }
-        tx.commit().await.map_err(StoreError::backend)?;
-        Ok(bound)
+        rows.iter().map(secret).collect()
+    }
+
+    async fn sealed_secrets(&self, owner: &OwnerId) -> Result<Vec<SealedSecret>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT variable, sealed, scope FROM secrets WHERE owner = ? ORDER BY variable",
+        )
+        .bind(owner.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::backend)?;
+        rows.iter()
+            .map(|row| {
+                let sealed: Vec<u8> = row.try_get("sealed").map_err(StoreError::backend)?;
+                Ok(SealedSecret {
+                    variable: parse(row, "variable")?,
+                    sealed: Sealed::from_bytes(sealed),
+                    scope: from_json(row, "scope")?,
+                })
+            })
+            .collect()
     }
 
     async fn secret(
         &self,
         owner: &OwnerId,
-        name: &SecretName,
+        variable: &Variable,
     ) -> Result<Option<Secret>, StoreError> {
         let mut tx = self.begin_tx().await?;
-        let secret = secret(&mut tx, owner, name).await?;
+        let found = find(&mut tx, owner, variable).await?;
         tx.commit().await.map_err(StoreError::backend)?;
-        Ok(secret)
+        Ok(found)
     }
 
     async fn save_secret(
         &self,
         owner: &OwnerId,
-        name: &SecretName,
+        variable: &Variable,
         sealed: &Sealed,
-        bindings: &Bindings,
+        scope: &Scope,
         at: Timestamp,
     ) -> Result<Stored, StoreError> {
         let mut tx = self.begin_tx().await?;
-        if let Some(taken) = taken(&mut tx, owner, name, bindings).await? {
-            return Ok(Stored::Taken(taken));
-        }
-        let existed = secret(&mut tx, owner, name).await?.is_some();
+        let existed = find(&mut tx, owner, variable).await?.is_some();
         sqlx::query(
-            "INSERT INTO secrets (owner, name, sealed, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?) \
-             ON CONFLICT (owner, name) DO UPDATE SET sealed = excluded.sealed, \
-             updated_at = excluded.updated_at",
+            "INSERT INTO secrets (owner, variable, sealed, scope, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (owner, variable) DO UPDATE SET sealed = excluded.sealed, \
+             scope = excluded.scope, updated_at = excluded.updated_at",
         )
         .bind(owner.as_str())
-        .bind(name.as_str())
+        .bind(variable.as_str())
         .bind(sealed.as_bytes())
+        .bind(json(scope)?)
         .bind(at.as_microsecond())
         .bind(at.as_microsecond())
         .execute(&mut *tx)
         .await
         .map_err(StoreError::backend)?;
-        bind(&mut tx, owner, name, bindings).await?;
-        let saved = secret(&mut tx, owner, name).await?.ok_or_else(|| {
-            StoreError::Corrupt(format!("secret {name} vanished as it was saved"))
+        let saved = find(&mut tx, owner, variable).await?.ok_or_else(|| {
+            StoreError::Corrupt(format!("secret {variable} vanished as it was saved"))
         })?;
         tx.commit().await.map_err(StoreError::backend)?;
         Ok(if existed {
@@ -109,47 +88,41 @@ impl SecretStore for SqliteStore {
         })
     }
 
-    async fn bind_secret(
+    async fn scope_secret(
         &self,
         owner: &OwnerId,
-        name: &SecretName,
-        bindings: &Bindings,
+        variable: &Variable,
+        scope: &Scope,
         at: Timestamp,
-    ) -> Result<Bound, StoreError> {
+    ) -> Result<Option<Secret>, StoreError> {
         let mut tx = self.begin_tx().await?;
-        let updated = sqlx::query("UPDATE secrets SET updated_at = ? WHERE owner = ? AND name = ?")
-            .bind(at.as_microsecond())
-            .bind(owner.as_str())
-            .bind(name.as_str())
-            .execute(&mut *tx)
-            .await
-            .map_err(StoreError::backend)?;
-        if updated.rows_affected() == 0 {
-            return Ok(Bound::NotFound);
-        }
-        if let Some(taken) = taken(&mut tx, owner, name, bindings).await? {
-            return Ok(Bound::Taken(taken));
-        }
-        bind(&mut tx, owner, name, bindings).await?;
-        let bound = secret(&mut tx, owner, name).await?.ok_or_else(|| {
-            StoreError::Corrupt(format!("secret {name} vanished as it was bound"))
-        })?;
+        sqlx::query(
+            "UPDATE secrets SET scope = ?, updated_at = ? WHERE owner = ? AND variable = ?",
+        )
+        .bind(json(scope)?)
+        .bind(at.as_microsecond())
+        .bind(owner.as_str())
+        .bind(variable.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(StoreError::backend)?;
+        let scoped = find(&mut tx, owner, variable).await?;
         tx.commit().await.map_err(StoreError::backend)?;
-        Ok(Bound::Bound(bound))
+        Ok(scoped)
     }
 
     async fn remove_secret(
         &self,
         owner: &OwnerId,
-        name: &SecretName,
+        variable: &Variable,
     ) -> Result<Option<Secret>, StoreError> {
         let mut tx = self.begin_tx().await?;
-        let Some(removed) = secret(&mut tx, owner, name).await? else {
+        let Some(removed) = find(&mut tx, owner, variable).await? else {
             return Ok(None);
         };
-        sqlx::query("DELETE FROM secrets WHERE owner = ? AND name = ?")
+        sqlx::query("DELETE FROM secrets WHERE owner = ? AND variable = ?")
             .bind(owner.as_str())
-            .bind(name.as_str())
+            .bind(variable.as_str())
             .execute(&mut *tx)
             .await
             .map_err(StoreError::backend)?;
@@ -158,104 +131,31 @@ impl SecretStore for SqliteStore {
     }
 }
 
-/// The owner's secret of this name, with its bindings.
-async fn secret(
+/// The owner's secret for this variable.
+async fn find(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
-    name: &SecretName,
+    variable: &Variable,
 ) -> Result<Option<Secret>, StoreError> {
-    let Some(row) =
-        sqlx::query("SELECT created_at, updated_at FROM secrets WHERE owner = ? AND name = ?")
-            .bind(owner.as_str())
-            .bind(name.as_str())
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(StoreError::backend)?
-    else {
-        return Ok(None);
-    };
-    let bindings: Vec<Binding> = sqlx::query(
-        "SELECT consumer, variable FROM secret_bindings WHERE owner = ? AND secret = ? \
-         ORDER BY consumer, variable",
+    sqlx::query(
+        "SELECT variable, scope, created_at, updated_at FROM secrets \
+         WHERE owner = ? AND variable = ?",
     )
     .bind(owner.as_str())
-    .bind(name.as_str())
-    .fetch_all(&mut **tx)
+    .bind(variable.as_str())
+    .fetch_optional(&mut **tx)
     .await
     .map_err(StoreError::backend)?
-    .iter()
-    .map(|row| {
-        Ok(Binding {
-            consumer: parse(row, "consumer")?,
-            variable: parse(row, "variable")?,
-        })
+    .as_ref()
+    .map(secret)
+    .transpose()
+}
+
+fn secret(row: &SqliteRow) -> Result<Secret, StoreError> {
+    Ok(Secret {
+        variable: parse(row, "variable")?,
+        scope: from_json(row, "scope")?,
+        created_at: timestamp(row, "created_at")?,
+        updated_at: timestamp(row, "updated_at")?,
     })
-    .collect::<Result<_, StoreError>>()?;
-    let bindings = Bindings::try_from(bindings)
-        .map_err(|e| StoreError::Corrupt(format!("secret {name}'s bindings: {e}")))?;
-    Ok(Some(Secret {
-        name: name.clone(),
-        bindings,
-        created_at: timestamp(&row, "created_at")?,
-        updated_at: timestamp(&row, "updated_at")?,
-    }))
-}
-
-/// The first of `bindings` that another of the owner's secrets has.
-async fn taken(
-    tx: &mut Transaction<'_, Sqlite>,
-    owner: &OwnerId,
-    name: &SecretName,
-    bindings: &Bindings,
-) -> Result<Option<Taken>, StoreError> {
-    for binding in bindings {
-        let by: Option<String> = sqlx::query_scalar(
-            "SELECT secret FROM secret_bindings \
-             WHERE owner = ? AND consumer = ? AND variable = ? AND secret != ?",
-        )
-        .bind(owner.as_str())
-        .bind(binding.consumer.to_string())
-        .bind(binding.variable.as_str())
-        .bind(name.as_str())
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(StoreError::backend)?;
-        if let Some(by) = by {
-            let by = SecretName::try_from(by.as_str())
-                .map_err(|_| StoreError::Corrupt(format!("secret_bindings.secret: {by:?}")))?;
-            return Ok(Some(Taken {
-                binding: binding.clone(),
-                by,
-            }));
-        }
-    }
-    Ok(None)
-}
-
-/// Replaces the secret's bindings with `bindings`, which no other secret has.
-async fn bind(
-    tx: &mut Transaction<'_, Sqlite>,
-    owner: &OwnerId,
-    name: &SecretName,
-    bindings: &Bindings,
-) -> Result<(), StoreError> {
-    sqlx::query("DELETE FROM secret_bindings WHERE owner = ? AND secret = ?")
-        .bind(owner.as_str())
-        .bind(name.as_str())
-        .execute(&mut **tx)
-        .await
-        .map_err(StoreError::backend)?;
-    for binding in bindings {
-        sqlx::query(
-            "INSERT INTO secret_bindings (owner, secret, consumer, variable) VALUES (?, ?, ?, ?)",
-        )
-        .bind(owner.as_str())
-        .bind(name.as_str())
-        .bind(binding.consumer.to_string())
-        .bind(binding.variable.as_str())
-        .execute(&mut **tx)
-        .await
-        .map_err(StoreError::backend)?;
-    }
-    Ok(())
 }

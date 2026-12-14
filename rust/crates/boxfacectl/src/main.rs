@@ -19,7 +19,7 @@ use boxface_core::{
     DiskDisposal, DiskGib, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId, MemoryMib,
     ObservedState, OperationId, OperationState, Vcpus,
 };
-use boxface_secrets::{Binding, Bindings, SecretName};
+use boxface_secrets::{CommandName, Commands, Scope, Variable};
 use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
 
@@ -69,7 +69,7 @@ enum Command {
     /// Images on the host.
     #[command(subcommand)]
     Image(ImageCommand),
-    /// Your secrets: listed, bound and removed. Their values are entered on the server's
+    /// Your secrets: listed, scoped and removed. Their values are entered on the server's
     /// secrets page, at /secrets in a browser, never here.
     #[command(subcommand)]
     Secret(SecretCommand),
@@ -195,25 +195,44 @@ enum ImageCommand {
 
 #[derive(Subcommand)]
 enum SecretCommand {
-    /// Your secrets, with what each is bound to; never their values.
+    /// Your secrets, with who gets each; never their values.
     List,
-    /// Replace a secret's bindings, keeping its value.
-    Bind {
-        name: SecretName,
-        /// Each CONSUMER=VARIABLE: a command, such as gh=GH_TOKEN, or every program,
-        /// session=GITHUB_TOKEN.
-        #[arg(required = true)]
-        bindings: Vec<Binding>,
+    /// Replace who gets a secret, keeping its value.
+    Scope {
+        /// The secret's variable, such as GH_TOKEN.
+        variable: Variable,
+        #[command(flatten)]
+        who: Who,
     },
-    /// Bind a secret to nothing, keeping its value.
-    Unbind { name: SecretName },
-    /// Remove a secret, with its value and bindings.
+    /// Remove a secret, with its value.
     Remove {
-        name: SecretName,
-        /// Don't ask to type the name.
+        /// The secret's variable, such as GH_TOKEN.
+        variable: Variable,
+        /// Don't ask to type the variable.
         #[arg(long)]
         yes: bool,
     },
+}
+
+/// Who gets a secret: one of the two.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct Who {
+    /// Every program gets it.
+    #[arg(long)]
+    everywhere: bool,
+    /// Only these commands get it, by their programs' file names, such as gh git.
+    #[arg(long, num_args = 1.., value_name = "COMMAND")]
+    only: Option<Vec<CommandName>>,
+}
+
+impl Who {
+    fn scope(self) -> Result<Scope, Failure> {
+        Ok(match self.only {
+            Some(commands) => Scope::Only(Commands::try_from(commands)?),
+            None => Scope::Everywhere,
+        })
+    }
 }
 
 fn main() -> ExitCode {
@@ -638,54 +657,39 @@ async fn secret(client: &ApiClient, out: &Out, command: SecretCommand) -> Result
         SecretCommand::List => {
             let secrets = client.secrets().await?;
             out.print(&secrets, |w| {
-                let mut rows = vec![row(["NAME", "BINDINGS", "UPDATED"])];
+                let mut rows = vec![row(["VARIABLE", "GIVEN TO", "UPDATED"])];
                 for secret in &secrets {
                     rows.push(vec![
-                        secret.name.to_string(),
-                        typed(&secret.bindings),
+                        secret.variable.to_string(),
+                        secret.scope.to_string(),
                         secret.updated_at.to_string(),
                     ]);
                 }
                 table(w, &rows)
             })
         }
-        SecretCommand::Bind { name, bindings } => {
-            let secret = client
-                .bind_secret(&name, &Bindings::try_from(bindings)?)
-                .await?;
+        SecretCommand::Scope { variable, who } => {
+            let secret = client.scope_secret(&variable, &who.scope()?).await?;
             out.print(&secret, |w| {
-                writeln!(w, "{name}: {}", typed(&secret.bindings))
+                writeln!(w, "{variable}: given to {}", secret.scope)
             })
         }
-        SecretCommand::Unbind { name } => {
-            let secret = client.bind_secret(&name, &Bindings::default()).await?;
-            out.print(&secret, |w| writeln!(w, "{name} is bound to nothing"))
-        }
-        SecretCommand::Remove { name, yes } => {
+        SecretCommand::Remove { variable, yes } => {
             if !yes {
                 let typed = ask(&format!(
-                    "Removing {name} loses its value for good. Type its name to go on: "
+                    "Removing {variable} loses its value for good. Type it to go on: "
                 ))
                 .map_err(|e| format!("{e}; pass --yes to remove without asking"))?;
-                if typed != name.as_str() {
-                    return Err("the name didn't match; nothing was removed".into());
+                if typed != variable.as_str() {
+                    return Err("the variable didn't match; nothing was removed".into());
                 }
             }
-            client.remove_secret(&name).await?;
-            out.print(&serde_json::json!({ "removed": name }), |w| {
-                writeln!(w, "removed {name}")
+            client.remove_secret(&variable).await?;
+            out.print(&serde_json::json!({ "removed": variable }), |w| {
+                writeln!(w, "removed {variable}")
             })
         }
     }
-}
-
-/// Bindings as they are typed: `CONSUMER=VARIABLE`, comma-separated.
-fn typed(bindings: &Bindings) -> String {
-    bindings
-        .iter()
-        .map(|b| format!("{}={}", b.consumer, b.variable))
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 async fn image(client: &ApiClient, out: &Out, command: ImageCommand) -> Result<Outcome, Failure> {

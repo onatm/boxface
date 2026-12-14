@@ -98,7 +98,7 @@ impl Page {
         self.send(request).await
     }
 
-    /// What alice's programs get: `VARIABLE=value` for each command's and the session's.
+    /// What alice's programs get: `VARIABLE=value` for each command's and every program's.
     async fn given(&self) -> Vec<String> {
         let opened = self.secrets.opened(&alice()).await.unwrap();
         let mut given: Vec<String> = opened
@@ -110,9 +110,9 @@ impl Page {
             })
             .chain(
                 opened
-                    .session
+                    .everywhere
                     .iter()
-                    .map(|g| format!("session: {}={}", g.variable, g.value.expose())),
+                    .map(|g| format!("everywhere: {}={}", g.variable, g.value.expose())),
             )
             .collect();
         given.sort();
@@ -121,7 +121,7 @@ impl Page {
 }
 
 #[tokio::test]
-async fn a_secret_is_made_replaced_bound_and_removed_and_its_value_never_shown() {
+async fn a_secret_is_made_replaced_scoped_and_removed_and_its_value_never_shown() {
     let page = page().await;
     let empty = page.get().await;
     assert_eq!(empty.status, StatusCode::OK);
@@ -130,74 +130,87 @@ async fn a_secret_is_made_replaced_bound_and_removed_and_its_value_never_shown()
     let made = page
         .post(
             "/secrets",
-            "name=github&value=ghp_first-0001&bindings=gh%3DGH_TOKEN%0D%0Asession%3DGITHUB_TOKEN",
+            "variable=GH_TOKEN&value=ghp_first-0001&given=only&commands=gh+git",
         )
         .await;
     assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
     assert_eq!(
         made.location.as_deref(),
-        Some("/secrets?done=saved&secret=github")
+        Some("/secrets?done=saved&secret=GH_TOKEN")
     );
     assert_eq!(
         page.given().await,
         [
             "gh: GH_TOKEN=ghp_first-0001",
-            "session: GITHUB_TOKEN=ghp_first-0001"
+            "git: GH_TOKEN=ghp_first-0001"
         ]
     );
     let shown = page
         .send(
-            Request::get("/secrets?done=saved&secret=github")
+            Request::get("/secrets?done=saved&secret=GH_TOKEN")
                 .body(Body::empty())
                 .unwrap(),
         )
         .await;
-    assert!(shown.body.contains("Saved github."), "{}", shown.body);
-    assert!(shown.body.contains("session=GITHUB_TOKEN\ngh=GH_TOKEN"));
+    assert!(shown.body.contains("Saved GH_TOKEN."), "{}", shown.body);
+    assert!(shown.body.contains("Only gh git"), "{}", shown.body);
+    assert!(shown.body.contains(r#"name="commands" value="gh git""#));
     assert!(!shown.body.contains("ghp_first"));
 
-    // The same name again is refused, keeping what was typed but the value.
+    // The same variable again is refused, keeping what was typed but the value.
     let again = page
-        .post("/secrets", "name=github&value=ghp_other-0002&bindings=")
+        .post(
+            "/secrets",
+            "variable=GH_TOKEN&value=ghp_other-0002&given=everywhere&commands=",
+        )
         .await;
     assert_eq!(again.status, StatusCode::CONFLICT);
-    assert!(again.body.contains("github is saved already"));
+    assert!(again.body.contains("GH_TOKEN is saved already"));
     assert!(!again.body.contains("ghp_other"));
     assert!(page.given().await[0].ends_with("ghp_first-0001"));
 
+    // No choice of who gets it is refused.
+    let unchosen = page
+        .post("/secrets", "variable=NPM_TOKEN&value=npm_1&commands=npm")
+        .await;
+    assert_eq!(unchosen.status, StatusCode::BAD_REQUEST);
+    assert!(
+        unchosen.body.contains("Choose who gets it"),
+        "{}",
+        unchosen.body
+    );
+    assert!(unchosen.body.contains(r#"value="NPM_TOKEN""#));
+
     let replaced = page
-        .post("/secrets/github/value", "value=ghp_second-0003")
+        .post("/secrets/GH_TOKEN/value", "value=ghp_second-0003")
         .await;
     assert_eq!(replaced.status, StatusCode::SEE_OTHER);
     assert_eq!(
         page.given().await,
         [
             "gh: GH_TOKEN=ghp_second-0003",
-            "session: GITHUB_TOKEN=ghp_second-0003"
+            "git: GH_TOKEN=ghp_second-0003"
         ]
     );
 
     let bad = page
-        .post(
-            "/secrets/github/bindings",
-            "bindings=gh%3DGH_TOKEN%0Agh+GH_TOKEN",
-        )
+        .post("/secrets/GH_TOKEN/scope", "given=only&commands=gh+Gh")
         .await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
-    assert!(bad.body.contains("Bindings, line 2:"), "{}", bad.body);
-    let bound = page
-        .post("/secrets/github/bindings", "bindings=git%3DGH_TOKEN")
+    assert!(bad.body.contains("Only these commands:"), "{}", bad.body);
+    let scoped = page
+        .post("/secrets/GH_TOKEN/scope", "given=everywhere&commands=gh")
         .await;
-    assert_eq!(bound.status, StatusCode::SEE_OTHER);
-    assert_eq!(page.given().await, ["git: GH_TOKEN=ghp_second-0003"]);
+    assert_eq!(scoped.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.given().await, ["everywhere: GH_TOKEN=ghp_second-0003"]);
 
-    let unticked = page.post("/secrets/github/remove", "").await;
+    let unticked = page.post("/secrets/GH_TOKEN/remove", "").await;
     assert_eq!(unticked.status, StatusCode::BAD_REQUEST);
     assert!(unticked.body.contains("Tick the box"));
-    let removed = page.post("/secrets/github/remove", "confirm=on").await;
+    let removed = page.post("/secrets/GH_TOKEN/remove", "confirm=on").await;
     assert_eq!(removed.status, StatusCode::SEE_OTHER);
     assert!(page.given().await.is_empty());
-    let missing = page.post("/secrets/github/value", "value=x").await;
+    let missing = page.post("/secrets/GH_TOKEN/value", "value=x").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
 
@@ -206,7 +219,11 @@ async fn a_form_from_another_site_changes_nothing() {
     let page = page().await;
     for site in ["cross-site", "same-site"] {
         let answer = page
-            .post_from("/secrets", "name=github&value=stolen&bindings=", site)
+            .post_from(
+                "/secrets",
+                "variable=GH_TOKEN&value=stolen&given=everywhere&commands=",
+                site,
+            )
             .await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{site}");
     }
@@ -214,7 +231,9 @@ async fn a_form_from_another_site_changes_nothing() {
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(header::HOST, "box.example.ts.net")
         .header(header::ORIGIN, "https://evil.example")
-        .body(Body::from("name=github&value=stolen&bindings="))
+        .body(Body::from(
+            "variable=GH_TOKEN&value=stolen&given=everywhere&commands=",
+        ))
         .unwrap();
     assert_eq!(page.send(by_origin).await.status, StatusCode::FORBIDDEN);
     assert!(page.secrets.secrets(&alice()).await.unwrap().is_empty());
@@ -226,7 +245,7 @@ async fn what_is_typed_is_escaped_and_the_page_loads_nothing_from_elsewhere() {
     let answer = page
         .post(
             "/secrets",
-            "name=%3Cscript%3Ealert(1)%3C%2Fscript%3E&value=v&bindings=",
+            "variable=%3Cscript%3Ealert(1)%3C%2Fscript%3E&value=v&given=only&commands=%3Cb%3E",
         )
         .await;
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);

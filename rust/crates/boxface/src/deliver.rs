@@ -25,7 +25,7 @@ enum Wake {
     Newcomers,
 }
 
-/// Gives each running environment its owner's bound secrets: when it is first seen running
+/// Gives each running environment its owner's secrets: when it is first seen running
 /// (an operation ended), to every one when secrets change, and to every one every `every`. An
 /// environment whose guest agent can't be reached is tried again at each of these.
 pub async fn deliver(boxface: Boxface, secrets: Secrets, guests: Arc<dyn Guests>, every: Duration) {
@@ -84,17 +84,20 @@ pub async fn deliver(boxface: Boxface, secrets: Secrets, guests: Arc<dyn Guests>
     }
 }
 
-/// The owner's bound secrets, opened, as the guest protocol gives them.
+/// The owner's secrets, opened, as the guest protocol gives them.
 async fn open(secrets: &Secrets, owner: &OwnerId) -> Result<Delivery, String> {
     let principal = Principal {
         owner: owner.clone(),
     };
-    let Opened { session, commands } = secrets
+    let Opened {
+        everywhere,
+        commands,
+    } = secrets
         .opened(&principal)
         .await
         .map_err(|e| format!("opening the owner's secrets: {e}"))?;
     let mut delivery = Delivery {
-        session: variables(session)?,
+        session: variables(everywhere)?,
         ..Delivery::default()
     };
     for (command, given) in commands {

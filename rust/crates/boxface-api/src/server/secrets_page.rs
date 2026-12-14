@@ -1,5 +1,6 @@
-//! The secrets page: where the caller enters their secrets' values, in a browser, and binds
-//! and removes them. Plain HTML forms and no JavaScript; a value is never shown back.
+//! The secrets page: where the caller enters their secrets' values, in a browser, says who
+//! gets each, and removes them. Plain HTML forms and no JavaScript; a value is never shown
+//! back.
 
 use askama::Template;
 use axum::extract::rejection::FormRejection;
@@ -9,7 +10,7 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
-use boxface_secrets::{Binding, Bindings, Secret, SecretName, SecretValue, Secrets, SecretsError};
+use boxface_secrets::{Commands, Scope, Secret, SecretValue, Secrets, SecretsError, Variable};
 use serde::Deserialize;
 
 use crate::Caller;
@@ -18,9 +19,9 @@ pub(super) fn router(secrets: Secrets) -> Router {
     Router::new()
         .route("/secrets", get(page).post(create))
         .route("/secrets/page.css", get(stylesheet))
-        .route("/secrets/{name}/value", post(replace))
-        .route("/secrets/{name}/bindings", post(bind))
-        .route("/secrets/{name}/remove", post(remove))
+        .route("/secrets/{variable}/value", post(replace))
+        .route("/secrets/{variable}/scope", post(scope))
+        .route("/secrets/{variable}/remove", post(remove))
         .with_state(secrets)
         .layer(middleware::from_fn(same_origin))
         .layer(middleware::from_fn(protect))
@@ -40,37 +41,50 @@ struct Page {
 /// What the new-secret form keeps after a refusal: never the value.
 #[derive(Default)]
 struct Draft {
-    name: String,
-    bindings: String,
+    variable: String,
+    given: Option<Given>,
+    commands: String,
+}
+
+impl Draft {
+    fn everywhere(&self) -> bool {
+        self.given == Some(Given::Everywhere)
+    }
+
+    fn only(&self) -> bool {
+        self.given == Some(Given::Only)
+    }
 }
 
 /// A saved secret, as the page shows it.
 struct Shown {
-    name: String,
+    variable: String,
     updated: String,
-    bindings: String,
-    rows: usize,
+    scope: Scope,
 }
 
-impl From<Secret> for Shown {
-    fn from(secret: Secret) -> Self {
-        let bindings = typed(&secret.bindings);
-        Self {
-            rows: secret.bindings.len().clamp(1, 8),
-            name: secret.name.to_string(),
-            updated: secret.updated_at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
-            bindings,
+impl Shown {
+    fn everywhere(&self) -> bool {
+        self.scope == Scope::Everywhere
+    }
+
+    /// The commands it is given to only, as they are typed; empty when every program gets it.
+    fn commands(&self) -> String {
+        match &self.scope {
+            Scope::Everywhere => String::new(),
+            Scope::Only(commands) => commands.to_string(),
         }
     }
 }
 
-/// Bindings as they are typed: one `CONSUMER=VARIABLE` a line.
-fn typed(bindings: &Bindings) -> String {
-    bindings
-        .iter()
-        .map(|b| format!("{}={}", b.consumer, b.variable))
-        .collect::<Vec<_>>()
-        .join("\n")
+impl From<Secret> for Shown {
+    fn from(secret: Secret) -> Self {
+        Self {
+            variable: secret.variable.to_string(),
+            updated: secret.updated_at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
+            scope: secret.scope,
+        }
+    }
 }
 
 /// What was just done, said once the page is loaded again.
@@ -79,7 +93,7 @@ fn typed(bindings: &Bindings) -> String {
 enum Done {
     Saved,
     Replaced,
-    Bound,
+    Scoped,
     Removed,
 }
 
@@ -89,11 +103,21 @@ struct Said {
     secret: Option<String>,
 }
 
+/// Who gets a secret, as the form's choice says it; with [`Given::Only`], the commands are
+/// typed beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Given {
+    Everywhere,
+    Only,
+}
+
 #[derive(Deserialize)]
 struct NewSecret {
-    name: String,
+    variable: String,
     value: String,
-    bindings: String,
+    given: Option<Given>,
+    commands: String,
 }
 
 #[derive(Deserialize)]
@@ -102,8 +126,9 @@ struct NewValue {
 }
 
 #[derive(Deserialize)]
-struct NewBindings {
-    bindings: String,
+struct NewScope {
+    given: Option<Given>,
+    commands: String,
 }
 
 #[derive(Deserialize)]
@@ -131,7 +156,6 @@ impl From<SecretsError> for Refusal {
     fn from(error: SecretsError) -> Self {
         let status = match &error {
             SecretsError::NoSuchSecret(_) => StatusCode::NOT_FOUND,
-            SecretsError::BindingTaken(_) => StatusCode::CONFLICT,
             // The keeper's and the store's details stay in the server's log.
             _ => {
                 tracing::error!(%error, "a secrets page request failed");
@@ -159,12 +183,12 @@ async fn page(
     Extension(caller): Extension<Caller>,
     Query(said): Query<Said>,
 ) -> Response {
-    let notice = match (said.done, said.secret.map(SecretName::try_from)) {
-        (Some(done), Some(Ok(name))) => Some(match done {
-            Done::Saved => format!("Saved {name}."),
-            Done::Replaced => format!("Replaced {name}'s value."),
-            Done::Bound => format!("Saved {name}'s bindings."),
-            Done::Removed => format!("Removed {name}."),
+    let notice = match (said.done, said.secret.map(Variable::try_from)) {
+        (Some(done), Some(Ok(variable))) => Some(match done {
+            Done::Saved => format!("Saved {variable}."),
+            Done::Replaced => format!("Replaced {variable}'s value."),
+            Done::Scoped => format!("Saved who gets {variable}."),
+            Done::Removed => format!("Removed {variable}."),
         }),
         _ => None,
     };
@@ -200,36 +224,37 @@ async fn create(
         }
     };
     let draft = Draft {
-        name: form.name.clone(),
-        bindings: form.bindings.clone(),
+        variable: form.variable.clone(),
+        given: form.given,
+        commands: form.commands.clone(),
     };
     match made(&secrets, &caller, form).await {
-        Ok(name) => done(Done::Saved, &name),
+        Ok(variable) => done(Done::Saved, &variable),
         Err(refusal) => refused(&secrets, &caller, refusal, draft).await,
     }
 }
 
-async fn made(secrets: &Secrets, caller: &Caller, form: NewSecret) -> Result<SecretName, Refusal> {
-    let name = SecretName::try_from(form.name).map_err(|e| Refusal::bad(e.to_string()))?;
+async fn made(secrets: &Secrets, caller: &Caller, form: NewSecret) -> Result<Variable, Refusal> {
+    let variable = Variable::try_from(form.variable).map_err(|e| Refusal::bad(e.to_string()))?;
     let value = SecretValue::try_from(form.value).map_err(|e| Refusal::bad(e.to_string()))?;
-    let bindings = parsed(&form.bindings)?;
-    match secrets.secret(&caller.principal, &name).await {
+    let scope = chosen(form.given, &form.commands)?;
+    match secrets.secret(&caller.principal, &variable).await {
         Ok(_) => {
             return Err(Refusal {
                 status: StatusCode::CONFLICT,
-                message: format!("{name} is saved already: replace its value below."),
+                message: format!("{variable} is saved already: replace its value below."),
             });
         }
         Err(SecretsError::NoSuchSecret(_)) => {}
         Err(error) => return Err(error.into()),
     }
     secrets
-        .save(&caller.principal, &name, &value, &bindings)
+        .save(&caller.principal, &variable, &value, &scope)
         .await?;
-    Ok(name)
+    Ok(variable)
 }
 
-/// Replaces a secret's value, keeping its bindings.
+/// Replaces a secret's value, keeping who gets it.
 async fn replace(
     State(secrets): State<Secrets>,
     Extension(caller): Extension<Caller>,
@@ -237,37 +262,37 @@ async fn replace(
     form: Result<Form<NewValue>, FormRejection>,
 ) -> Response {
     let replaced = async {
-        let name = named(raw)?;
+        let variable = named(raw)?;
         let Form(form) = form?;
         let value = SecretValue::try_from(form.value).map_err(|e| Refusal::bad(e.to_string()))?;
-        let secret = secrets.secret(&caller.principal, &name).await?;
+        let secret = secrets.secret(&caller.principal, &variable).await?;
         secrets
-            .save(&caller.principal, &name, &value, &secret.bindings)
+            .save(&caller.principal, &variable, &value, &secret.scope)
             .await?;
-        Ok::<_, Refusal>(name)
+        Ok::<_, Refusal>(variable)
     };
     match replaced.await {
-        Ok(name) => done(Done::Replaced, &name),
+        Ok(variable) => done(Done::Replaced, &variable),
         Err(refusal) => refused(&secrets, &caller, refusal, Draft::default()).await,
     }
 }
 
-/// Replaces a secret's bindings, keeping its value.
-async fn bind(
+/// Replaces who gets a secret, keeping its value.
+async fn scope(
     State(secrets): State<Secrets>,
     Extension(caller): Extension<Caller>,
     Path(raw): Path<String>,
-    form: Result<Form<NewBindings>, FormRejection>,
+    form: Result<Form<NewScope>, FormRejection>,
 ) -> Response {
-    let bound = async {
-        let name = named(raw)?;
+    let scoped = async {
+        let variable = named(raw)?;
         let Form(form) = form?;
-        let bindings = parsed(&form.bindings)?;
-        secrets.bind(&caller.principal, &name, &bindings).await?;
-        Ok::<_, Refusal>(name)
+        let scope = chosen(form.given, &form.commands)?;
+        secrets.scope(&caller.principal, &variable, &scope).await?;
+        Ok::<_, Refusal>(variable)
     };
-    match bound.await {
-        Ok(name) => done(Done::Bound, &name),
+    match scoped.await {
+        Ok(variable) => done(Done::Scoped, &variable),
         Err(refusal) => refused(&secrets, &caller, refusal, Draft::default()).await,
     }
 }
@@ -280,52 +305,51 @@ async fn remove(
     form: Result<Form<Removal>, FormRejection>,
 ) -> Response {
     let removed = async {
-        let name = named(raw)?;
+        let variable = named(raw)?;
         let Form(form) = form?;
         if form.confirm.is_none() {
-            return Err(Refusal::bad(format!("Tick the box to remove {name}.")));
+            return Err(Refusal::bad(format!("Tick the box to remove {variable}.")));
         }
-        secrets.remove(&caller.principal, &name).await?;
-        Ok(name)
+        secrets.remove(&caller.principal, &variable).await?;
+        Ok(variable)
     };
     match removed.await {
-        Ok(name) => done(Done::Removed, &name),
+        Ok(variable) => done(Done::Removed, &variable),
         Err(refusal) => refused(&secrets, &caller, refusal, Draft::default()).await,
     }
 }
 
-fn named(raw: String) -> Result<SecretName, Refusal> {
-    SecretName::try_from(raw).map_err(|e| Refusal {
+fn named(raw: String) -> Result<Variable, Refusal> {
+    Variable::try_from(raw).map_err(|e| Refusal {
         status: StatusCode::NOT_FOUND,
         message: e.to_string(),
     })
 }
 
-/// Bindings typed one a line; blank lines are skipped.
-fn parsed(text: &str) -> Result<Bindings, Refusal> {
-    let mut list = Vec::new();
-    for (n, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let binding: Binding = line
-            .parse()
-            .map_err(|e| Refusal::bad(format!("Bindings, line {}: {e}", n + 1)))?;
-        list.push(binding);
+/// The scope the form chose: every program, or only the commands typed, separated by spaces
+/// or commas. The commands are read only with [`Given::Only`].
+fn chosen(given: Option<Given>, commands: &str) -> Result<Scope, Refusal> {
+    match given {
+        None => Err(Refusal::bad(
+            "Choose who gets it: every program, or only the commands named.",
+        )),
+        Some(Given::Everywhere) => Ok(Scope::Everywhere),
+        Some(Given::Only) => commands
+            .parse::<Commands>()
+            .map(Scope::Only)
+            .map_err(|e| Refusal::bad(format!("Only these commands: {e}"))),
     }
-    Bindings::try_from(list).map_err(|e| Refusal::bad(format!("Bindings: {e}")))
 }
 
 /// Back to the page, saying what was done: a reload never sends the form again.
-fn done(done: Done, name: &SecretName) -> Response {
+fn done(done: Done, variable: &Variable) -> Response {
     let done = match done {
         Done::Saved => "saved",
         Done::Replaced => "replaced",
-        Done::Bound => "bound",
+        Done::Scoped => "scoped",
         Done::Removed => "removed",
     };
-    Redirect::to(&format!("/secrets?done={done}&secret={name}")).into_response()
+    Redirect::to(&format!("/secrets?done={done}&secret={variable}")).into_response()
 }
 
 async fn refused(secrets: &Secrets, caller: &Caller, refusal: Refusal, draft: Draft) -> Response {
@@ -479,16 +503,19 @@ mod tests {
     }
 
     #[test]
-    fn bindings_are_typed_one_a_line() {
-        let bindings = parsed("gh=GH_TOKEN\n\n  session = GITHUB_TOKEN  \n").unwrap();
-        assert_eq!(typed(&bindings), "session=GITHUB_TOKEN\ngh=GH_TOKEN");
-        assert!(parsed("").unwrap().is_empty());
-        let refused = parsed("gh=GH_TOKEN\ngh GH_TOKEN").unwrap_err();
+    fn the_form_chooses_every_program_or_only_the_commands_typed() {
+        assert_eq!(
+            chosen(Some(Given::Everywhere), "ignored").unwrap(),
+            Scope::Everywhere
+        );
+        let only = chosen(Some(Given::Only), "gh, git").unwrap();
+        assert_eq!(only.to_string(), "only gh git");
+        let refused = chosen(Some(Given::Only), "  ").unwrap_err();
         assert!(
-            refused.message.starts_with("Bindings, line 2:"),
+            refused.message.starts_with("Only these commands:"),
             "{}",
             refused.message
         );
-        assert!(parsed("gh=GH_TOKEN\ngh=GH_TOKEN").is_err());
+        assert!(chosen(None, "gh").is_err());
     }
 }

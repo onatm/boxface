@@ -64,11 +64,11 @@ pub fn catalog(catalog: Catalog) -> Router {
     guarded(catalog::router(catalog))
 }
 
-/// The caller's own secrets, by name and bindings; their values are entered on the
-/// [`secrets_page`], never through the API:
+/// The caller's own secrets, by variable, with who gets each; their values are entered on
+/// the [`secrets_page`], never through the API:
 ///
-/// - `GET /v1/secrets`, and `GET` and `DELETE /v1/secrets/{name}`;
-/// - `PUT /v1/secrets/{name}/bindings`.
+/// - `GET /v1/secrets`, and `GET` and `DELETE /v1/secrets/{variable}`;
+/// - `PUT /v1/secrets/{variable}/scope`.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called.
 pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
@@ -76,7 +76,7 @@ pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
 }
 
 /// The secrets page, for a browser: `GET /secrets` lists the caller's secrets with forms to
-/// make one, replace a value, replace the bindings and remove one, each a `POST` under
+/// make one, replace a value, change who gets one and remove one, each a `POST` under
 /// `/secrets`. It is plain HTML, with no JavaScript, and is served at the root of its
 /// origin.
 ///
