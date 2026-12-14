@@ -24,6 +24,10 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **An agent in a VM.** `boxface-manifatura`'s `VmEnv` is manifatura's `Env` on a VM, through its guest agent: an agent's file tools and commands work in the VM while the agent and its keys stay outside. It passes manifatura's `EnvChecks` with every check on, in CI and against a real VM (`env_checks`).
 - **Guest agent in images.** `task rust:guest` builds the guest agent as a static Linux binary, and image builds add it, with its systemd unit and `guest.toml`, when `BOXFACE_GUEST` names it. The ready signal then waits for the guest agent too, and the image contract checks its pieces. Images built without it are unchanged.
 
+### Fixed
+
+- **Stopping a VM.** The worker reads Firecracker's answer to its shutdown request: a refusal, a broken answer or none at all is logged with why, where before a refusal looked like success.
+
 ## [0.1.0] - 2026-10-12
 
 The first release: persistent development environments in Firecracker microVMs on a single KVM host, for one owner.

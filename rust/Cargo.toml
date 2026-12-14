@@ -28,6 +28,7 @@ axum = { version = "0.8.9", default-features = false }
 bytes = "1.11.1"
 futures-util = { version = "0.3", default-features = false }
 http = "1"
+http-body-util = "0.1.5"
 hyper = "1.13.1"
 hyper-util = "0.1.22"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
