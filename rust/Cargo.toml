@@ -17,6 +17,7 @@ boxface-guest = { path = "crates/boxface-guest" }
 boxface-proto = { path = "crates/boxface-proto" }
 boxface-store = { path = "crates/boxface-store" }
 boxface-testing = { path = "crates/boxface-testing" }
+boxface-worker = { path = "crates/boxface-worker" }
 async-trait = "0.1.92"
 bytes = "1.11.1"
 hyper-util = "0.1.22"

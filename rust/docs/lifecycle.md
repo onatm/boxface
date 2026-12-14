@@ -104,6 +104,6 @@ let operation = boxface.create(&principal, request).await?;
 
 ### The worker
 
-A `Worker` runs one `Step` for an environment and says which VMs are running. Every step must be safe to run again. `WorkerError::Unavailable` says the worker couldn't be reached, which `retry_every` tries again; `Failed` fails the step.
+A `Worker` runs one `Step` for an environment and says which VMs are running. Every step must be safe to run again. `boxface-worker`'s `WorkerClient` is the one a host uses ([the worker](worker.md)). `WorkerError::Unavailable` says the worker couldn't be reached, which `retry_every` tries again; `Failed` fails the step.
 
 `boxface-testing`'s `FakeWorker` runs nothing: it records the steps it is asked to run and keeps a set of running VMs. It can fail a step, be unavailable for a number of calls, hold a step until it is released, and lose a VM, which is how the runner's tests cover order, failures, restarts and reconcile without KVM.

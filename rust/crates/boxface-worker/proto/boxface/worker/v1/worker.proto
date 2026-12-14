@@ -1,0 +1,72 @@
+// The worker's protocol: what Boxface asks of the root process that runs VMs, networks and
+// disks, over a Unix socket. Ids are UUIDs in their hyphenated text form.
+syntax = "proto3";
+
+package boxface.worker.v1;
+
+service Worker {
+  // Creates a data disk, empty and formatted. Done already if the disk exists.
+  rpc CreateDisk(CreateDiskRequest) returns (Done);
+  // Removes a data disk. Done already if it is gone.
+  rpc RemoveDisk(DiskRequest) returns (Done);
+  // Gives an environment its network: an address pair and a tap device. Done already if it has one.
+  rpc CreateNetwork(EnvironmentRequest) returns (Done);
+  // Removes an environment's network and what the worker keeps for it. Fails while its VM runs.
+  rpc RemoveNetwork(EnvironmentRequest) returns (Done);
+  // Starts an environment's VM. Done already if it is running.
+  rpc StartVm(StartVmRequest) returns (Done);
+  // Waits until the guest in an environment's VM says it is ready, or the VM exits.
+  rpc WaitReady(EnvironmentRequest) returns (Done);
+  // Shuts an environment's VM down, and stops it if it doesn't. Done already if it is stopped.
+  rpc StopVm(EnvironmentRequest) returns (Done);
+  // What the worker has: networks, VMs and data disks.
+  rpc Inventory(InventoryRequest) returns (InventoryResponse);
+}
+
+message Done {}
+
+message CreateDiskRequest {
+  string disk = 1;
+  uint32 size_gib = 2;
+}
+
+message DiskRequest {
+  string disk = 1;
+}
+
+message EnvironmentRequest {
+  string environment = 1;
+}
+
+message StartVmRequest {
+  string environment = 1;
+  string disk = 2;
+  string image = 3;
+  // The profile drive to attach, if the environment has one.
+  optional string profile = 4;
+  uint32 vcpus = 5;
+  uint32 memory_mib = 6;
+}
+
+message InventoryRequest {}
+
+enum VmState {
+  VM_STATE_UNSPECIFIED = 0;
+  // Running, and the guest hasn't said it is ready yet.
+  VM_STATE_BOOTING = 1;
+  // Running, and the guest said it is ready.
+  VM_STATE_READY = 2;
+}
+
+message Vm {
+  string environment = 1;
+  VmState state = 2;
+}
+
+message InventoryResponse {
+  // Environments with a network.
+  repeated string networks = 1;
+  // Running VMs.
+  repeated Vm vms = 2;
+  repeated string disks = 3;
+}

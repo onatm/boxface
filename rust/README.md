@@ -17,7 +17,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-store`](crates/boxface-store) | Store backends: SQLite and Postgres | built in part: SQLite |
 | `boxface-identity` | Who sent a request: local, Tailscale, an auth server's tokens; grants | planned |
 | `boxface-secrets` | Encrypted secrets and their bindings | planned |
-| `boxface-worker` | The root process: Firecracker, networks, disks, builds | planned |
+| [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built in part: the protocol, server and client |
 | `boxface-api` | HTTP routes as a library, for an app to mount | planned |
 | `boxface-api-client` | A typed client of the API | planned |
 | `boxface` | The server: reads its configuration and composes the pieces | planned |
@@ -31,6 +31,7 @@ Each crate is added in the phase that builds it.
 - [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
 - [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, commands, background processes, files and ports
 - [Environments and operations](docs/lifecycle.md): environments, their states, operations and their steps, idempotency and access
+- [The worker](docs/worker.md): the root process's calls, who may make them, and the client the lifecycle runs steps through
 - [An agent in a VM](docs/manifatura.md): manifatura's `Env` on a VM, with `boxface-manifatura`
 - [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent
 
