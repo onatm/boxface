@@ -1,6 +1,7 @@
 //! `Firecracker`: the backend for KVM hosts. Each VM is a Firecracker process in a transient
 //! systemd unit, run as an unprivileged user, with a tap device on a /30 of its own.
 
+mod build;
 mod command;
 mod disk;
 mod network;
@@ -11,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use boxface_core::{DiskGib, DiskId, EnvironmentId};
+use boxface_core::{DiskGib, DiskId, EnvironmentId, OwnerId, ProfileRevisionId};
 use tokio::task::JoinHandle;
 
 pub use network::{NftTable, Pool, TapPrefix};
 
-use crate::{Backend, BackendError, Inventory, VmSpec, VmState};
+use crate::{Backend, BackendError, BuildSpec, BuildState, Inventory, Storage, VmSpec, VmState};
 use command::{Link, Unit};
 
 /// What the Firecracker backend needs to know. Every value is stated: nothing is assumed.
@@ -50,6 +51,24 @@ pub struct FirecrackerConfig {
     pub nft_table: NftTable,
     /// The vsock port the guest says it is ready on.
     pub ready_port: u32,
+    /// Profile builds.
+    pub builds: BuildsConfig,
+}
+
+/// What profile builds need. Every value is stated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildsConfig {
+    /// The builder image: a directory with `vmlinux` and `rootfs.ext4`.
+    pub image: PathBuf,
+    /// The size of each owner's Nix store cache, in GiB.
+    pub cache_gib: u64,
+    /// The most a profile drive may hold, in GiB.
+    pub output_gib: u64,
+    /// The free space a build must leave on the state directory's filesystem, in GiB, beyond
+    /// its drive.
+    pub min_free_gib: u64,
+    /// How many lines of the builder VM's console to keep when it leaves no result.
+    pub log_lines: u32,
 }
 
 /// The Firecracker backend. Linux only: it runs `ip`, `nft`, `systemd-run` and `mkfs.ext4`, as
@@ -61,6 +80,8 @@ pub struct Firecracker {
     vm_gid: u32,
     /// Held while a network slot is picked, so two environments don't get the same one.
     allocating: tokio::sync::Mutex<()>,
+    /// Held while a build is started, read or its cache removed: one build runs at a time.
+    building: tokio::sync::Mutex<()>,
     /// The ready listener of each environment with a running VM.
     listeners: std::sync::Mutex<HashMap<EnvironmentId, JoinHandle<()>>>,
 }
@@ -78,12 +99,14 @@ impl Firecracker {
             vm_gid: user.gid.as_raw(),
             config,
             allocating: tokio::sync::Mutex::new(()),
+            building: tokio::sync::Mutex::new(()),
             listeners: std::sync::Mutex::new(HashMap::new()),
         };
         for dir in [
             backend.environments_dir(),
             backend.disks_dir(),
             backend.profiles_dir(),
+            backend.config.state.join("builds"),
         ] {
             tokio::fs::create_dir_all(&dir)
                 .await
@@ -222,6 +245,30 @@ impl Backend for Firecracker {
             }
         }
         Ok(inventory)
+    }
+
+    async fn start_build(&self, build: &BuildSpec) -> Result<(), BackendError> {
+        self.start_build(build).await
+    }
+
+    async fn build_status(&self, profile: ProfileRevisionId) -> Result<BuildState, BackendError> {
+        self.build_status(profile).await
+    }
+
+    async fn profile_drives(&self) -> Result<BTreeSet<ProfileRevisionId>, BackendError> {
+        self.profile_drives().await
+    }
+
+    async fn remove_profile_drive(&self, profile: ProfileRevisionId) -> Result<(), BackendError> {
+        self.remove_profile_drive(profile).await
+    }
+
+    async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError> {
+        self.remove_build_cache(owner).await
+    }
+
+    async fn storage(&self) -> Result<Storage, BackendError> {
+        self.storage().await
     }
 }
 

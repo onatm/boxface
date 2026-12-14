@@ -337,10 +337,18 @@ mod tests {
                 tap_prefix: "bfx".parse().unwrap(),
                 nft_table: "boxface".parse().unwrap(),
                 ready_port: 1024,
+                builds: crate::firecracker::BuildsConfig {
+                    image: "/var/lib/boxface/images/builder".into(),
+                    cache_gib: 40,
+                    output_gib: 16,
+                    min_free_gib: 10,
+                    log_lines: 200,
+                },
             },
             vm_uid: 990,
             vm_gid: 990,
             allocating: tokio::sync::Mutex::new(()),
+            building: tokio::sync::Mutex::new(()),
             listeners: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }

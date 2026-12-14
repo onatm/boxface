@@ -124,8 +124,12 @@ nft_table = "boxface"
 ready_port = 1024
 # broker_port = 1025                   # Phase 5
 
-# [builds]                             # 3b, with profile builds
-# image = "/var/lib/boxface/images/builder"
+[builds]
+image = "/var/lib/boxface/images/builder"
+cache_gib = 40
+output_gib = 16
+min_free_gib = 10
+log_lines = 200
 ```
 
 | Key | Meaning |
@@ -143,6 +147,10 @@ ready_port = 1024
 | `network.pool`, `network.tap_prefix` | the address range each environment gets a `/30` from (the last is kept for builds), and the one to three characters tap device names start with |
 | `network.nft_table` | the nftables table the worker replaces at start with its ruleset; nothing else may use it |
 | `guest.ready_port` | the vsock port the guest says it is ready on, which must match the image's ready unit |
+| `builds.image` | the builder image: a directory with `vmlinux` and `rootfs.ext4` |
+| `builds.cache_gib`, `builds.output_gib` | the size of each owner's Nix store cache, and the most a profile drive may hold |
+| `builds.min_free_gib` | the free space a build must leave beyond its drive |
+| `builds.log_lines` | how many lines of the builder's console to keep when it leaves no result |
 
 Durations are written as a number and a unit: `ms`, `s`, `m` or `h`.
 

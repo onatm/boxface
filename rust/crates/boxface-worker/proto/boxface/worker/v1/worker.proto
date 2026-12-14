@@ -21,6 +21,20 @@ service Worker {
   rpc StopVm(EnvironmentRequest) returns (Done);
   // What the worker has: networks, VMs and data disks.
   rpc Inventory(InventoryRequest) returns (InventoryResponse);
+  // Starts building a profile drive in a builder VM. Done already if the drive exists or its
+  // build is running; fails if another build is running.
+  rpc StartBuild(StartBuildRequest) returns (Done);
+  // How a profile's build is going. Once it has ended, the worker cleans up after it and keeps
+  // its outcome.
+  rpc BuildStatus(ProfileRequest) returns (BuildStatusResponse);
+  // The profile drives the worker has.
+  rpc ProfileDrives(ProfileDrivesRequest) returns (ProfileDrivesResponse);
+  // Removes a profile drive and its build's record. Fails while a running VM has it attached.
+  rpc RemoveProfileDrive(ProfileRequest) returns (Done);
+  // Removes an owner's build cache. Fails while a build is running.
+  rpc RemoveBuildCache(OwnerRequest) returns (Done);
+  // How the state directory's filesystem is used.
+  rpc Storage(StorageRequest) returns (StorageResponse);
 }
 
 message Done {}
@@ -69,4 +83,77 @@ message InventoryResponse {
   // Running VMs.
   repeated Vm vms = 2;
   repeated string disks = 3;
+}
+
+message StartBuildRequest {
+  // The profile revision the drive is for.
+  string profile = 1;
+  // Whose build cache to use.
+  string owner = 2;
+  string flake_nix = 3;
+  string flake_lock = 4;
+  optional string user_nix = 5;
+  optional Dotfiles dotfiles = 6;
+  uint32 vcpus = 7;
+  uint32 memory_mib = 8;
+  uint64 timeout_secs = 9;
+}
+
+message Dotfiles {
+  string repository = 1;
+  string reference = 2;
+}
+
+message ProfileRequest {
+  string profile = 1;
+}
+
+message BuildStatusResponse {
+  oneof state {
+    // The worker knows nothing of this build.
+    Unknown unknown = 1;
+    Running running = 2;
+    BuildReport ready = 3;
+    BuildFailure failed = 4;
+  }
+}
+
+message Unknown {}
+
+message Running {}
+
+message BuildReport {
+  // Home Manager's generation in the drive.
+  string home_path = 1;
+  uint64 closure_mib = 2;
+  optional string dotfiles_commit = 3;
+  string log_tail = 4;
+}
+
+message BuildFailure {
+  string error = 1;
+  string log_tail = 2;
+  optional string dotfiles_commit = 3;
+}
+
+message ProfileDrivesRequest {}
+
+message ProfileDrivesResponse {
+  repeated string profiles = 1;
+}
+
+message OwnerRequest {
+  string owner = 1;
+}
+
+message StorageRequest {}
+
+// Bytes.
+message StorageResponse {
+  uint64 total = 1;
+  uint64 free = 2;
+  uint64 images = 3;
+  uint64 profile_drives = 4;
+  uint64 build_caches = 5;
+  uint64 data_disks = 6;
 }

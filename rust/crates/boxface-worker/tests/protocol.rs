@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests may fail by panicking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,8 @@ use boxface_core::{
     WorkerError, async_trait,
 };
 use boxface_worker::{
-    Backend, BackendError, Inventory, Peers, VmSpec, VmState, WorkerClient, WorkerServer,
+    Backend, BackendError, BuildFailure, BuildReport, BuildSpec, BuildState, Dotfiles, Flake,
+    Inventory, Peers, Storage, VmSpec, VmState, WorkerClient, WorkerServer,
 };
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
@@ -30,12 +31,16 @@ enum Call {
     StartVm(VmSpec),
     WaitReady(EnvironmentId),
     StopVm(EnvironmentId),
+    StartBuild(BuildSpec),
+    RemoveProfileDrive(ProfileRevisionId),
+    RemoveBuildCache(OwnerId),
 }
 
 #[derive(Clone, Default)]
 struct Fake {
     calls: Arc<Mutex<Vec<Call>>>,
     inventory: Arc<Mutex<Inventory>>,
+    build: Arc<Mutex<Option<BuildState>>>,
     failing: Arc<Mutex<Option<String>>>,
 }
 
@@ -78,6 +83,43 @@ impl Backend for Fake {
     }
     async fn inventory(&self) -> Result<Inventory, BackendError> {
         Ok(self.inventory.lock().unwrap().clone())
+    }
+    async fn start_build(&self, build: &BuildSpec) -> Result<(), BackendError> {
+        self.record(Call::StartBuild(build.clone()))
+    }
+    async fn build_status(&self, _: ProfileRevisionId) -> Result<BuildState, BackendError> {
+        Ok(self
+            .build
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(BuildState::Unknown))
+    }
+    async fn profile_drives(&self) -> Result<BTreeSet<ProfileRevisionId>, BackendError> {
+        let calls = self.calls();
+        Ok(calls
+            .iter()
+            .filter_map(|call| match call {
+                Call::StartBuild(build) => Some(build.profile),
+                _ => None,
+            })
+            .collect())
+    }
+    async fn remove_profile_drive(&self, profile: ProfileRevisionId) -> Result<(), BackendError> {
+        self.record(Call::RemoveProfileDrive(profile))
+    }
+    async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError> {
+        self.record(Call::RemoveBuildCache(owner.clone()))
+    }
+    async fn storage(&self) -> Result<Storage, BackendError> {
+        Ok(Storage {
+            total: 80 << 30,
+            free: 30 << 30,
+            images: 3 << 30,
+            profile_drives: 1 << 30,
+            build_caches: 5 << 30,
+            data_disks: 2 << 30,
+        })
     }
 }
 
@@ -243,4 +285,118 @@ async fn a_worker_that_isnt_up_is_unavailable_until_it_is() {
     let _stop = serve_at(&socket, &fake, Peers::uids([own_uid(dir.path())]));
     worker.run(Step::CreateNetwork, &environment).await.unwrap();
     assert_eq!(fake.calls(), [Call::CreateNetwork(environment.id)]);
+}
+
+fn build(dotfiles: Option<Dotfiles>) -> BuildSpec {
+    BuildSpec {
+        profile: ProfileRevisionId::new(),
+        owner: OwnerId::try_from("alice@example.com").unwrap(),
+        flake: Flake {
+            nix: "{ outputs = _: { }; }".into(),
+            lock: "{}".into(),
+            user: Some("{ }".into()),
+        },
+        dotfiles,
+        vcpus: 2.try_into().unwrap(),
+        memory: 2048.try_into().unwrap(),
+        timeout: Duration::from_secs(1800),
+    }
+}
+
+#[tokio::test]
+async fn builds_and_their_states_come_through_whole() {
+    let served = serve(|uid| Peers::uids([uid]));
+    let worker = client(&served.socket);
+    let spec = build(Some(Dotfiles {
+        repository: "https://example.com/dotfiles.git".into(),
+        reference: "main".into(),
+    }));
+    worker.start_build(&spec).await.unwrap();
+    assert_eq!(served.fake.calls(), [Call::StartBuild(spec.clone())]);
+    assert_eq!(
+        worker.profile_drives().await.unwrap(),
+        [spec.profile].into()
+    );
+
+    for state in [
+        BuildState::Unknown,
+        BuildState::Running,
+        BuildState::Ready(BuildReport {
+            home_path: "/nix/store/abc-home-manager-path".into(),
+            closure_mib: 412,
+            dotfiles_commit: Some("0123abcd".into()),
+            log_tail: "== packing the profile drive".into(),
+        }),
+        BuildState::Failed(BuildFailure {
+            error: "nix build failed".into(),
+            log_tail: "error: attribute missing".into(),
+            dotfiles_commit: None,
+        }),
+    ] {
+        *served.fake.build.lock().unwrap() = Some(state.clone());
+        assert_eq!(worker.build_status(spec.profile).await.unwrap(), state);
+    }
+
+    worker.remove_profile_drive(spec.profile).await.unwrap();
+    worker.remove_build_cache(&spec.owner).await.unwrap();
+    assert_eq!(
+        served.fake.calls()[1..],
+        [
+            Call::RemoveProfileDrive(spec.profile),
+            Call::RemoveBuildCache(spec.owner.clone())
+        ]
+    );
+    assert_eq!(worker.storage().await.unwrap().build_caches, 5 << 30);
+}
+
+#[tokio::test]
+async fn a_build_with_a_dotfiles_value_of_several_lines_is_refused() {
+    let served = serve(|uid| Peers::uids([uid]));
+    let spec = build(Some(Dotfiles {
+        repository: "https://example.com/dotfiles.git\nextra".into(),
+        reference: "main".into(),
+    }));
+    let result = client(&served.socket).start_build(&spec).await;
+    let Err(WorkerError::Failed(message)) = result else {
+        panic!("expected a refusal, got {result:?}");
+    };
+    assert!(message.contains("dotfiles.repository"), "{message}");
+    assert!(served.fake.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutting_down_doesnt_wait_for_a_client_that_stopped_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("worker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let uid = own_uid(dir.path());
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(
+        WorkerServer::new(Fake::default(), Peers::uids([uid])).serve(listener, async {
+            let _ = stopped.await;
+        }),
+    );
+    // A client on its own runtime calls once, keeping its connection open, then stops running.
+    let (called, wait_called) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let client_thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let worker = runtime.block_on(async {
+            let worker = client(&socket);
+            worker.inventory().await.unwrap();
+            worker
+        });
+        called.send(()).unwrap();
+        let _ = released.recv();
+        drop(worker);
+    });
+    wait_called.recv().unwrap();
+    stop.send(()).unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), server).await;
+    release.send(()).unwrap();
+    client_thread.join().unwrap();
+    stopped.expect("the server stopped").unwrap().unwrap();
 }

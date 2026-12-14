@@ -17,7 +17,11 @@ impl Firecracker {
         if exists(&path).await? {
             return Ok(());
         }
-        self.require_free(u64::from(size.get()))?;
+        self.require_free(
+            "a data disk",
+            u64::from(size.get()),
+            self.config.min_free_gib,
+        )?;
         // Made under another name and renamed when done, so a disk that exists is whole.
         let partial = path.with_extension("ext4.partial");
         remove_file(&partial).await?;
@@ -57,19 +61,31 @@ impl Firecracker {
         remove_file(&path).await
     }
 
-    /// Fails unless a disk of `gib` would leave the configured free space.
-    fn require_free(&self, gib: u64) -> Result<(), BackendError> {
+    /// The filesystem of the state directory: its size, and what is free, in bytes.
+    pub(super) fn filesystem(&self) -> Result<(u64, u64), BackendError> {
         let stat = nix::sys::statvfs::statvfs(&self.config.state)
             .map_err(|e| BackendError::new(format!("{}: {e}", self.config.state.display())))?;
-        // The block count is a u64 on Linux and narrower elsewhere.
+        // The block counts are u64 on Linux and narrower elsewhere.
         #[allow(clippy::useless_conversion)]
-        let free = u64::from(stat.blocks_available()) * stat.fragment_size();
-        let needed = (gib + self.config.min_free_gib) << 30;
-        if free < needed {
+        let (total, free) = (
+            u64::from(stat.blocks()) * stat.fragment_size(),
+            u64::from(stat.blocks_available()) * stat.fragment_size(),
+        );
+        Ok((total, free))
+    }
+
+    /// Fails unless `gib` more for `what` would leave `min_free_gib` free.
+    pub(super) fn require_free(
+        &self,
+        what: &str,
+        gib: u64,
+        min_free_gib: u64,
+    ) -> Result<(), BackendError> {
+        let (_, free) = self.filesystem()?;
+        if free < (gib + min_free_gib) << 30 {
             return Err(BackendError::new(format!(
-                "not enough free space for a {gib} GiB disk: {} GiB free, and {} GiB must stay free",
-                free >> 30,
-                self.config.min_free_gib
+                "not enough free space for {what} of {gib} GiB: {} GiB free, and {min_free_gib} GiB must stay free",
+                free >> 30
             )));
         }
         Ok(())
