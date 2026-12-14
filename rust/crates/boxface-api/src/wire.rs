@@ -14,7 +14,7 @@ use boxface_core::{
     OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention, Role, Step,
     Timestamp, Vcpus,
 };
-use boxface_secrets::{Bindings, Secret, SecretName};
+use boxface_secrets::{Scope, Secret, Variable};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -554,37 +554,37 @@ impl ApiError {
     }
 }
 
-/// A secret as it is shown: its name and bindings, never its value.
+/// A secret as it is shown: its variable and who gets it, never its value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretView {
-    /// Its name.
-    pub name: SecretName,
-    /// What it is given to, as which variable.
-    pub bindings: Bindings,
+    /// The environment variable it is, which names it.
+    pub variable: Variable,
+    /// Who gets it: `"everywhere"`, or `{"only": ["gh", "git"]}`.
+    pub scope: Scope,
     /// When it was made.
     pub created_at: Timestamp,
-    /// When its value or bindings last changed.
+    /// When its value or scope last changed.
     pub updated_at: Timestamp,
 }
 
 impl From<Secret> for SecretView {
     fn from(secret: Secret) -> Self {
         Self {
-            name: secret.name,
-            bindings: secret.bindings,
+            variable: secret.variable,
+            scope: secret.scope,
             created_at: secret.created_at,
             updated_at: secret.updated_at,
         }
     }
 }
 
-/// `PUT /v1/secrets/{name}/bindings`: a secret's bindings, replacing them all; its value is
+/// `PUT /v1/secrets/{variable}/scope`: who gets a secret, replacing who did; its value is
 /// kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BindSecret {
-    /// What it is given to.
-    pub bindings: Bindings,
+pub struct ScopeSecret {
+    /// Who gets it.
+    pub scope: Scope,
 }
 
 /// A terminal's window, in characters.
@@ -733,8 +733,6 @@ pub enum ErrorCode {
     ProfileInUse,
     /// `409`: the profile has no revision whose drive is ready yet.
     ProfileNotReady,
-    /// `409`: another of the caller's secrets has one of the bindings.
-    BindingTaken,
     /// `409`: the environment's VM isn't running, so its guest can't be reached.
     EnvironmentNotRunning,
     /// `502`: the worker failed.
@@ -763,7 +761,6 @@ impl ErrorCode {
             | Self::ImageInUse
             | Self::ProfileInUse
             | Self::ProfileNotReady
-            | Self::BindingTaken
             | Self::EnvironmentNotRunning => StatusCode::CONFLICT,
             Self::WorkerFailed | Self::GuestFailed => StatusCode::BAD_GATEWAY,
             Self::WorkerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -791,7 +788,6 @@ impl std::fmt::Display for ErrorCode {
             Self::ImageInUse => "image_in_use",
             Self::ProfileInUse => "profile_in_use",
             Self::ProfileNotReady => "profile_not_ready",
-            Self::BindingTaken => "binding_taken",
             Self::EnvironmentNotRunning => "environment_not_running",
             Self::WorkerFailed => "worker_failed",
             Self::GuestFailed => "guest_failed",

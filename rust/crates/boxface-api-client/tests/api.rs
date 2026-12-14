@@ -27,7 +27,7 @@ use boxface_core::{
     async_trait,
 };
 use boxface_identity::Local;
-use boxface_secrets::{Bindings, KeyFile, SecretName, SecretValue, Secrets};
+use boxface_secrets::{KeyFile, Scope, SecretValue, Secrets, Variable};
 use boxface_store::SqliteStore;
 use boxface_testing::{FakeWorker, GuestHarness, flake_lock, image_id};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -847,42 +847,42 @@ async fn the_admin_sees_the_hosts_storage() {
 }
 
 #[tokio::test]
-async fn secrets_are_listed_bound_and_removed_through_the_api_and_never_shown() {
+async fn secrets_are_listed_scoped_and_removed_through_the_api_and_never_shown() {
     let served = local().await;
     let client = &served.client;
-    let github = SecretName::try_from("github").unwrap();
-    let gh: Bindings =
-        serde_json::from_str(r#"[{"consumer": "gh", "variable": "GH_TOKEN"}]"#).unwrap();
+    let gh_token = Variable::try_from("GH_TOKEN").unwrap();
+    let only_gh = Scope::Only("gh".parse().unwrap());
     // Values are entered on the secrets page; the API has no route that takes one.
     served
         .secrets
         .save(
             &Principal { owner: me() },
-            &github,
+            &gh_token,
             &SecretValue::try_from("ghp_never-shown").unwrap(),
-            &gh,
+            &only_gh,
         )
         .await
         .unwrap();
-    assert_eq!(client.secret(&github).await.unwrap().bindings, gh);
+    assert_eq!(client.secret(&gh_token).await.unwrap().scope, only_gh);
 
-    let session: Bindings =
-        serde_json::from_str(r#"[{"consumer": "session", "variable": "GITHUB_TOKEN"}]"#).unwrap();
-    let bound = client.bind_secret(&github, &session).await.unwrap();
-    assert_eq!(bound.bindings, session);
+    let scoped = client
+        .scope_secret(&gh_token, &Scope::Everywhere)
+        .await
+        .unwrap();
+    assert_eq!(scoped.scope, Scope::Everywhere);
     let listed = client.secrets().await.unwrap();
-    assert_eq!(listed, vec![bound.clone()]);
-    assert_eq!(client.secret(&github).await.unwrap(), bound);
+    assert_eq!(listed, vec![scoped.clone()]);
+    assert_eq!(client.secret(&gh_token).await.unwrap(), scoped);
     let shown = serde_json::to_string(&listed).unwrap();
     assert!(
         !shown.contains("ghp_never-shown") && !shown.contains("value"),
         "{shown}"
     );
 
-    client.remove_secret(&github).await.unwrap();
-    assert_eq!(code(client.secret(&github).await), ErrorCode::NotFound);
+    client.remove_secret(&gh_token).await.unwrap();
+    assert_eq!(code(client.secret(&gh_token).await), ErrorCode::NotFound);
     assert_eq!(
-        code(client.remove_secret(&github).await),
+        code(client.remove_secret(&gh_token).await),
         ErrorCode::NotFound
     );
     served.stop().await.unwrap();

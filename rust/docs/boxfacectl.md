@@ -60,10 +60,9 @@ Every command takes `--config`, and `--json` to print what it returns as the API
 | `start NAME`, `stop NAME` | starts or stops one |
 | `delete NAME [--purge-data] [--yes]` | deletes one, keeping its data disk unless `--purge-data`; asks to type its name unless `--yes` |
 | `operation ID [--follow]` | an operation, or its steps until it ends |
-| `secret list` | your secrets, with what each is bound to; never their values |
-| `secret bind NAME CONSUMER=VARIABLE...` | replaces a secret's bindings, such as `gh=GH_TOKEN` or `session=GITHUB_TOKEN`, keeping its value |
-| `secret unbind NAME` | binds a secret to nothing, keeping its value |
-| `secret remove NAME [--yes]` | removes a secret; asks to type its name unless `--yes` |
+| `secret list` | your secrets, with who gets each; never their values |
+| `secret scope VARIABLE --everywhere \| --only COMMAND...` | replaces who gets a secret, such as `secret scope GH_TOKEN --only gh git`, keeping its value |
+| `secret remove VARIABLE [--yes]` | removes a secret; asks to type its variable unless `--yes` |
 
 A secret's value is never sent from here: it is entered on the server's [secrets page](api.md#the-secrets-page), at `/secrets` in a browser.
 

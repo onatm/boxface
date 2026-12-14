@@ -8,24 +8,22 @@ use boxface_core::{OwnerId, Principal, StoreError, Timestamp};
 use tokio::sync::watch;
 
 use crate::{
-    Bindings, Bound, CommandName, Consumer, Keeper, KeeperError, Secret, SecretName, SecretStore,
-    SecretValue, Stored, Taken, Variable,
+    CommandName, Keeper, KeeperError, Scope, Secret, SecretStore, SecretValue, Stored, Variable,
 };
 
 /// Each owner's secrets: values sealed by a [`Keeper`] and kept by a [`SecretStore`], never
-/// shown again, each with the variables it is given as.
+/// shown again, each a variable with who gets it.
 ///
 /// ```no_run
-/// # use boxface_secrets::{Bindings, KeyFile, SecretStore, Secrets};
+/// # use boxface_secrets::{KeyFile, Scope, SecretStore, Secrets};
 /// # async fn save(
 /// #     store: impl SecretStore + 'static,
 /// #     principal: boxface_core::Principal,
 /// # ) -> Result<(), Box<dyn std::error::Error>> {
 /// let secrets = Secrets::new(store, KeyFile::open("/var/lib/boxface/secrets.key".as_ref())?);
-/// let bindings: Bindings =
-///     serde_json::from_str(r#"[{"consumer": "gh", "variable": "GH_TOKEN"}]"#)?;
+/// let only_gh = Scope::Only("gh".parse()?);
 /// secrets
-///     .save(&principal, &"github".try_into()?, &"ghp_...".try_into()?, &bindings)
+///     .save(&principal, &"GH_TOKEN".try_into()?, &"ghp_...".try_into()?, &only_gh)
 ///     .await?;
 /// # Ok(())
 /// # }
@@ -34,7 +32,7 @@ use crate::{
 pub struct Secrets {
     store: Arc<dyn SecretStore>,
     keeper: Arc<dyn Keeper>,
-    /// Bumped each time a secret is saved, bound or removed, for [`Secrets::changes`].
+    /// Bumped each time a secret is saved, scoped or removed, for [`Secrets::changes`].
     changes: Arc<watch::Sender<u64>>,
 }
 
@@ -49,21 +47,21 @@ impl fmt::Debug for Secrets {
 pub enum Saved {
     /// The secret is new.
     New(Secret),
-    /// The secret was there, and its value and bindings are replaced.
+    /// The secret was there, and its value and scope are replaced.
     Replaced(Secret),
 }
 
-/// An owner's secrets opened, as their programs get them: the variables every program in a
-/// session gets, and those each command gets besides.
+/// An owner's secrets opened, as their programs get them: those every program gets, and
+/// those each command gets besides.
 #[derive(Debug, Default)]
 pub struct Opened {
     /// What every program gets.
-    pub session: Vec<Given>,
+    pub everywhere: Vec<Given>,
     /// What each command gets besides, by name.
     pub commands: BTreeMap<CommandName, Vec<Given>>,
 }
 
-/// A variable a secret is given as, and the secret's value.
+/// A secret's variable and its value.
 #[derive(Debug)]
 pub struct Given {
     /// The variable.
@@ -76,13 +74,10 @@ pub struct Given {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SecretsError {
-    /// The owner has no secret of the name.
-    #[error("no secret is named {0}")]
-    NoSuchSecret(SecretName),
-    /// Another of the owner's secrets has one of the bindings.
-    #[error("{} is bound by secret {}; unbind it there first", .0.binding, .0.by)]
-    BindingTaken(Taken),
-    /// The keeper didn't seal the value.
+    /// The owner has no secret for the variable.
+    #[error("no secret is {0}")]
+    NoSuchSecret(Variable),
+    /// The keeper didn't seal or open the value.
     #[error(transparent)]
     Keeper(#[from] KeeperError),
     /// The store failed.
@@ -100,41 +95,45 @@ impl Secrets {
         }
     }
 
-    /// Changes as they come: the receiver wakes after any owner's secret is saved, bound or
+    /// Changes as they come: the receiver wakes after any owner's secret is saved, scoped or
     /// removed through these `Secrets`, so whoever gives them out opens them again. Changes
     /// made by another process aren't seen.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
     }
 
-    /// The principal's bound secrets, opened: what their programs get. A value the keeper
-    /// can't open fails the whole of it.
+    /// The principal's secrets, opened: what their programs get. A value the keeper can't
+    /// open fails the whole of it.
     pub async fn opened(&self, principal: &Principal) -> Result<Opened, SecretsError> {
         let owner = &principal.owner;
         let mut opened = Opened::default();
-        for secret in self.store.bound_secrets(owner).await? {
+        for secret in self.store.sealed_secrets(owner).await? {
             let bytes = self
                 .keeper
-                .open(&secret.sealed, &bound_to(owner, &secret.name))
+                .open(&secret.sealed, &bound_to(owner, &secret.variable))
                 .await?;
             let value = std::str::from_utf8(&bytes)
                 .ok()
                 .and_then(|text| SecretValue::try_from(text.to_owned()).ok())
                 .ok_or_else(|| {
-                    StoreError::Corrupt(format!("secret {}'s value isn't one", secret.name))
+                    StoreError::Corrupt(format!("secret {}'s value isn't one", secret.variable))
                 })?;
-            for binding in &secret.bindings {
-                let given = Given {
-                    variable: binding.variable.clone(),
-                    value: value.clone(),
-                };
-                match &binding.consumer {
-                    Consumer::Session => opened.session.push(given),
-                    Consumer::Command(command) => opened
-                        .commands
-                        .entry(command.clone())
-                        .or_default()
-                        .push(given),
+            match &secret.scope {
+                Scope::Everywhere => opened.everywhere.push(Given {
+                    variable: secret.variable,
+                    value,
+                }),
+                Scope::Only(commands) => {
+                    for command in commands {
+                        opened
+                            .commands
+                            .entry(command.clone())
+                            .or_default()
+                            .push(Given {
+                                variable: secret.variable.clone(),
+                                value: value.clone(),
+                            });
+                    }
                 }
             }
         }
@@ -146,7 +145,7 @@ impl Secrets {
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
-    /// The principal's secrets, by name.
+    /// The principal's secrets, by variable.
     pub async fn secrets(&self, principal: &Principal) -> Result<Vec<Secret>, SecretsError> {
         Ok(self.store.secrets(&principal.owner).await?)
     }
@@ -155,88 +154,81 @@ impl Secrets {
     pub async fn secret(
         &self,
         principal: &Principal,
-        name: &SecretName,
+        variable: &Variable,
     ) -> Result<Secret, SecretsError> {
         self.store
-            .secret(&principal.owner, name)
+            .secret(&principal.owner, variable)
             .await?
-            .ok_or_else(|| SecretsError::NoSuchSecret(name.clone()))
+            .ok_or_else(|| SecretsError::NoSuchSecret(variable.clone()))
     }
 
     /// Saves one of the principal's secrets, made or replaced: its value, sealed bound to the
-    /// owner and the name, and its bindings.
+    /// owner and the variable, and who gets it.
     pub async fn save(
         &self,
         principal: &Principal,
-        name: &SecretName,
+        variable: &Variable,
         value: &SecretValue,
-        bindings: &Bindings,
+        scope: &Scope,
     ) -> Result<Saved, SecretsError> {
         let owner = &principal.owner;
         let sealed = self
             .keeper
-            .seal(value.expose().as_bytes(), &bound_to(owner, name))
+            .seal(value.expose().as_bytes(), &bound_to(owner, variable))
             .await?;
         let stored = self
             .store
-            .save_secret(owner, name, &sealed, bindings, Timestamp::now())
+            .save_secret(owner, variable, &sealed, scope, Timestamp::now())
             .await?;
-        let saved = match stored {
+        tracing::info!(%owner, secret = %variable, %scope, "a secret was saved");
+        self.changed();
+        Ok(match stored {
             Stored::New(secret) => Saved::New(secret),
             Stored::Replaced(secret) => Saved::Replaced(secret),
-            Stored::Taken(taken) => return Err(SecretsError::BindingTaken(taken)),
-        };
-        tracing::info!(%owner, secret = %name, bindings = bindings.len(), "a secret was saved");
-        self.changed();
-        Ok(saved)
+        })
     }
 
-    /// Replaces the bindings of one of the principal's secrets, keeping its value.
-    pub async fn bind(
+    /// Replaces who gets one of the principal's secrets, keeping its value.
+    pub async fn scope(
         &self,
         principal: &Principal,
-        name: &SecretName,
-        bindings: &Bindings,
+        variable: &Variable,
+        scope: &Scope,
     ) -> Result<Secret, SecretsError> {
         let owner = &principal.owner;
-        match self
+        let secret = self
             .store
-            .bind_secret(owner, name, bindings, Timestamp::now())
+            .scope_secret(owner, variable, scope, Timestamp::now())
             .await?
-        {
-            Bound::Bound(secret) => {
-                tracing::info!(%owner, secret = %name, bindings = bindings.len(), "a secret was bound");
-                self.changed();
-                Ok(secret)
-            }
-            Bound::NotFound => Err(SecretsError::NoSuchSecret(name.clone())),
-            Bound::Taken(taken) => Err(SecretsError::BindingTaken(taken)),
-        }
+            .ok_or_else(|| SecretsError::NoSuchSecret(variable.clone()))?;
+        tracing::info!(%owner, secret = %variable, %scope, "a secret's scope was changed");
+        self.changed();
+        Ok(secret)
     }
 
-    /// Removes one of the principal's secrets, with its value and bindings.
+    /// Removes one of the principal's secrets, with its value.
     pub async fn remove(
         &self,
         principal: &Principal,
-        name: &SecretName,
+        variable: &Variable,
     ) -> Result<(), SecretsError> {
         let owner = &principal.owner;
-        match self.store.remove_secret(owner, name).await? {
+        match self.store.remove_secret(owner, variable).await? {
             Some(_) => {
-                tracing::info!(%owner, secret = %name, "a secret was removed");
+                tracing::info!(%owner, secret = %variable, "a secret was removed");
                 self.changed();
                 Ok(())
             }
-            None => Err(SecretsError::NoSuchSecret(name.clone())),
+            None => Err(SecretsError::NoSuchSecret(variable.clone())),
         }
     }
 }
 
-/// What a value is sealed bound to: its owner and its secret's name, each with its length, so
-/// no two pairs run together the same.
-pub(crate) fn bound_to(owner: &OwnerId, name: &SecretName) -> Vec<u8> {
+/// What a value is sealed bound to: its owner and its secret's variable, each with its
+/// length, so no two pairs run together the same.
+pub(crate) fn bound_to(owner: &OwnerId, variable: &Variable) -> Vec<u8> {
     let mut bytes = b"boxface secret".to_vec();
-    for part in [owner.as_str(), name.as_str()] {
+    for part in [owner.as_str(), variable.as_str()] {
         bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
         bytes.extend_from_slice(part.as_bytes());
     }

@@ -19,14 +19,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use boxface_api::wire::{
-    ApiError, BindSecret, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
+    ApiError, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
     IDEMPOTENCY_KEY, ImageView, ImportImage, ListeningPortView, OperationEvent, OperationView,
-    PointAlias, ProfileHistory, ProfileView, SecretView, StagedImageView, StepDone, StorageView,
-    TemplateView, TerminalOpen, TerminalSize, TerminalView,
+    PointAlias, ProfileHistory, ProfileView, ScopeSecret, SecretView, StagedImageView, StepDone,
+    StorageView, TemplateView, TerminalOpen, TerminalSize, TerminalView,
 };
 use boxface_catalog::{ImageAlias, ImportSource, ProfileName, ProfileSpec, Template, TemplateName};
 use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
-use boxface_secrets::{Bindings, SecretName};
+use boxface_secrets::{Scope, Variable};
 use reqwest::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 
@@ -335,34 +335,34 @@ impl ApiClient {
         Ok(())
     }
 
-    /// The caller's secrets, by name, without their values.
+    /// The caller's secrets, by variable, without their values.
     pub async fn secrets(&self) -> Result<Vec<SecretView>, ClientError> {
         json(self.request(Method::GET, "/v1/secrets")?).await
     }
 
     /// One of the caller's secrets, without its value.
-    pub async fn secret(&self, name: &SecretName) -> Result<SecretView, ClientError> {
-        json(self.request(Method::GET, &format!("/v1/secrets/{name}"))?).await
+    pub async fn secret(&self, variable: &Variable) -> Result<SecretView, ClientError> {
+        json(self.request(Method::GET, &format!("/v1/secrets/{variable}"))?).await
     }
 
-    /// Replaces the bindings of one of the caller's secrets, keeping its value.
-    pub async fn bind_secret(
+    /// Replaces who gets one of the caller's secrets, keeping its value.
+    pub async fn scope_secret(
         &self,
-        name: &SecretName,
-        bindings: &Bindings,
+        variable: &Variable,
+        scope: &Scope,
     ) -> Result<SecretView, ClientError> {
-        let body = BindSecret {
-            bindings: bindings.clone(),
+        let body = ScopeSecret {
+            scope: scope.clone(),
         };
         let request = self
-            .request(Method::PUT, &format!("/v1/secrets/{name}/bindings"))?
+            .request(Method::PUT, &format!("/v1/secrets/{variable}/scope"))?
             .json(&body);
         json(request).await
     }
 
-    /// Removes one of the caller's secrets, with its value and bindings.
-    pub async fn remove_secret(&self, name: &SecretName) -> Result<(), ClientError> {
-        send(self.request(Method::DELETE, &format!("/v1/secrets/{name}"))?).await?;
+    /// Removes one of the caller's secrets, with its value.
+    pub async fn remove_secret(&self, variable: &Variable) -> Result<(), ClientError> {
+        send(self.request(Method::DELETE, &format!("/v1/secrets/{variable}"))?).await?;
         Ok(())
     }
 
