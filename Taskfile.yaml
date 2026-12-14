@@ -1,9 +1,8 @@
 version: "3"
 
 tasks:
-  rust:lint:
-    desc: Check the Rust workspace's formatting, run clippy, and build its docs, with warnings as errors
-    dir: rust
+  lint:
+    desc: Check the workspace's formatting, run clippy, and build its docs, with warnings as errors
     env:
       RUSTDOCFLAGS: -D warnings
     cmds:
@@ -11,16 +10,14 @@ tasks:
       - cargo clippy --workspace --all-targets --all-features -- -D warnings
       - cargo doc --workspace --no-deps --all-features
 
-  rust:guest:
+  guest:
     desc: Build the guest agent as a static Linux binary at bin/linux-amd64/boxface-guest, for images (BOXFACE_GUEST)
-    dir: rust
     cmds:
       - cargo build --release --locked --target x86_64-unknown-linux-musl -p boxface-guest
-      - mkdir -p ../bin/linux-amd64
-      - cp target/x86_64-unknown-linux-musl/release/boxface-guest ../bin/linux-amd64/boxface-guest
+      - mkdir -p bin/linux-amd64
+      - cp target/x86_64-unknown-linux-musl/release/boxface-guest bin/linux-amd64/boxface-guest
 
-  rust:test:
-    desc: Run the Rust workspace's tests
-    dir: rust
+  test:
+    desc: Run the workspace's tests
     cmds:
       - cargo test --workspace --all-features
