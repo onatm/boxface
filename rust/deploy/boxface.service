@@ -1,7 +1,7 @@
 [Unit]
 Description=Boxface server
 After=boxface-worker.service
-Requires=boxface-worker.service
+Wants=boxface-worker.service
 
 [Service]
 Type=notify
