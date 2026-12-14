@@ -8,6 +8,7 @@
 let app = axum::Router::new()
     .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
     .merge(boxface_api::catalog(catalog))
+    .merge(boxface_api::secrets(secrets))
     .merge(boxface_api::host(limits));
 let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
 serve(app, listeners, Duration::from_secs(10), shutdown).await?;
@@ -40,6 +41,11 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/profiles/{name}` | removes one of the caller's profiles and its revisions; `409 profile_in_use` names the templates that name it |
 | `GET /v1/storage` | how the worker's storage is used, in bytes: `total`, `free`, `images`, `profile_drives`, `build_caches`, `data_disks`. Admin |
 | `DELETE /v1/storage/build-cache` | removes the caller's own build cache, which their next build fills again; `502` while a build runs |
+| `GET /v1/secrets` | the caller's [secrets](secrets.md), by name: each with its `bindings` and times, never its value |
+| `GET /v1/secrets/{name}` | one |
+| `PUT /v1/secrets/{name}` | saves one of the caller's secrets, made or replaced: `{"value", "bindings": [{"consumer", "variable"}, ...]}`, both always given. `consumer` is a command's name or `"session"`. `201` new, `200` replaced; `409 binding_taken` names the secret that has one of the bindings |
+| `PUT /v1/secrets/{name}/bindings` | replaces a secret's bindings, `{"bindings": [...]}`, keeping its value |
+| `DELETE /v1/secrets/{name}` | removes one of the caller's secrets, with its value and bindings |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
@@ -62,6 +68,7 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 | `image_in_use` | 409 | the image is kept: aliases point to it, or environments use it |
 | `profile_in_use` | 409 | the profile is kept: templates name it |
 | `profile_not_ready` | 409 | the profile has no revision whose drive is ready yet |
+| `binding_taken` | 409 | another of the caller's secrets has one of the bindings |
 | `worker_failed` | 502 | the worker failed |
 | `worker_unavailable` | 503 | the worker didn't answer; `retryable` |
 | `internal` | 500 | the store or the identity failed; the server's log says why, the response doesn't |

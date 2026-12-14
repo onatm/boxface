@@ -1,0 +1,28 @@
+[package]
+name = "boxface-secrets"
+description = "Each owner's secrets for Boxface environments, encrypted, and the variables they are bound to"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+boxface-core.workspace = true
+chacha20poly1305 = { workspace = true, features = ["alloc", "getrandom", "zeroize"] }
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+boxface-store = { workspace = true, features = ["sqlite"] }
+boxface-testing.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

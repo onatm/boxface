@@ -15,6 +15,7 @@ workspace = true
 boxface-api.workspace = true
 boxface-catalog.workspace = true
 boxface-core.workspace = true
+boxface-secrets.workspace = true
 reqwest = { workspace = true, features = ["http2", "json", "rustls"] }
 serde.workspace = true
 serde_json.workspace = true

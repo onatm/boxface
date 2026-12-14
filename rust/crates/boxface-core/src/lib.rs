@@ -20,6 +20,7 @@ mod id;
 mod operation;
 mod resources;
 mod store;
+mod text;
 mod watch;
 mod worker;
 

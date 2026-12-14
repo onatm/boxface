@@ -1,8 +1,9 @@
 //! Test helpers for Boxface.
 //!
 //! [`StoreChecks`] runs the checks every `LifecycleStore` must pass against a backend, each on
-//! a fresh store, and [`CatalogChecks`] those every `CatalogStore` must. [`FakeWorker`] is a
-//! `Worker` and an `ImageWorker` that runs nothing, for testing what drives one.
+//! a fresh store; [`CatalogChecks`] those every `CatalogStore` must, and [`SecretChecks`]
+//! those every `SecretStore` must. [`FakeWorker`] is a `Worker` and a `CatalogWorker` that
+//! runs nothing, for testing what drives one.
 //!
 //! [`GuestHarness`] serves the guest agent on a Unix socket in a temporary directory and
 //! connects a [`Guest`] to it, so code that talks to a guest agent is tested on any machine,
@@ -20,10 +21,12 @@
 //! ```
 
 mod catalog;
+mod secrets;
 mod store;
 mod worker;
 
 pub use catalog::CatalogChecks;
+pub use secrets::SecretChecks;
 
 /// A `flake.lock` that pins nixpkgs and Home Manager to made-up commits: enough to generate a
 /// profile's flake, not to build it.
