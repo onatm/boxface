@@ -4,7 +4,6 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/.." && pwd)"
 work="${WORK:-/var/tmp/boxface-images/profiles}"
 out="$work/out"
 kernel="${KERNEL_WORK:-/var/tmp/boxface-images/kernel}"
