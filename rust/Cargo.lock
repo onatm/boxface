@@ -363,8 +363,10 @@ dependencies = [
 name = "boxface-guest"
 version = "0.0.0"
 dependencies = [
+ "boxface-client",
  "boxface-proto",
  "nix 0.32.0",
+ "prost",
  "pty-process",
  "serde",
  "tempfile",

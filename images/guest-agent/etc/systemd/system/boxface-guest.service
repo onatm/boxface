@@ -12,6 +12,10 @@ WorkingDirectory=~
 # What a login session gets from PAM: PATH with the toolset, DOCKER_HOST, LANG.
 EnvironmentFile=/etc/environment
 Environment=XDG_RUNTIME_DIR=/run/user/1000
+# The shims' directory, guest.toml's shims: a tmpfs, the guest user's alone, there before the
+# guest agent starts and gone when it stops.
+RuntimeDirectory=boxface-guest
+RuntimeDirectoryMode=0700
 ExecStart=/usr/local/bin/boxface-guest /etc/boxface/guest.toml
 # Stopping the guest agent stops every command and background process it started.
 KillMode=control-group

@@ -1,11 +1,41 @@
 //! `boxface-guest <config>`: serves the guest protocol on vsock, as the user it runs as. Once
 //! it listens, it tells systemd (`Type=notify`), so units ordered after it, such as the one
 //! that tells the host the VM is ready, start only when the guest agent can be reached.
+//!
+//! `boxface-guest run <shims> <command> <args>…` is what a shim runs: the command, with the
+//! credentials delivered for it.
 
 use std::process::ExitCode;
 
+fn main() -> ExitCode {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == "run") {
+        return shim(&args[2..]);
+    }
+    serve()
+}
+
+/// `run <shims> <command> <args>…`: replaces this process with the command, or says why not.
+fn shim(args: &[std::ffi::OsString]) -> ExitCode {
+    let [dir, command, rest @ ..] = args else {
+        eprintln!("usage: boxface-guest run <shims> <command> <args>…");
+        return ExitCode::from(2);
+    };
+    let Some(command) = command.to_str() else {
+        eprintln!("boxface: {command:?} is not a command name");
+        return ExitCode::from(2);
+    };
+    match boxface_guest::run(std::path::Path::new(dir), command, rest) {
+        Ok(never) => match never {},
+        Err(e) => {
+            eprintln!("boxface: {e}; {command} was not run");
+            ExitCode::from(127)
+        }
+    }
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn serve() -> ExitCode {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_target(false)
@@ -21,13 +51,16 @@ async fn main() -> ExitCode {
 
 #[cfg(target_os = "linux")]
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    use boxface_guest::{Config, Guest, vsock};
+    use boxface_guest::{Config, Guest, Shims, vsock};
 
     let path = std::env::args_os()
         .nth(1)
         .ok_or("usage: boxface-guest <config>")?;
     let config = Config::load(std::path::Path::new(&path))?;
-    let guest = Guest::new()?;
+    // Shims are made before the host is told the guest agent serves, so a failure stops it.
+    let shims = Shims::prepare(&config.shims, std::env::current_exe()?)
+        .map_err(|e| format!("shims in {}: {e}", config.shims.display()))?;
+    let guest = Guest::new()?.shims(shims);
     let incoming = vsock::incoming(config.port)?;
     systemd::notify_ready()?;
     tracing::info!(port = config.port, "serving");

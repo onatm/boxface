@@ -1,5 +1,6 @@
 //! Values checked where they are read, so a request can't hold an invalid one.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,13 @@ pub enum InvalidValue {
     /// letters, digits, `-`, `_` and `.`.
     #[error("{0:?}: not a terminal name")]
     TerminalName(String),
+    /// A command name that isn't a lowercase letter or digit, then up to 63 lowercase
+    /// letters, digits, `.`, `_`, `+` and `-`.
+    #[error("{0:?}: not a command name")]
+    CommandName(String),
+    /// A delivery naming a command twice.
+    #[error("{0} is delivered twice")]
+    DeliveredTwice(String),
     /// A scrollback of no bytes, or of more than [`MAX_SCROLLBACK`](crate::MAX_SCROLLBACK).
     #[error("{0}: scrollback must be 1 to {max} bytes", max = crate::MAX_SCROLLBACK)]
     Scrollback(u64),
@@ -325,4 +333,95 @@ impl From<InvalidValue> for tonic::Status {
     fn from(e: InvalidValue) -> Self {
         Self::invalid_argument(e.to_string())
     }
+}
+
+/// A command credentials are delivered for, by its program's file name, such as `gh`: a
+/// lowercase letter or digit, then up to 63 lowercase letters, digits, `.`, `_`, `+` and `-`.
+/// It names a file, the shim, so it holds no `/` and never starts with `.` or `-`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CommandName(String);
+
+impl CommandName {
+    /// The name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for CommandName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for CommandName {
+    type Error = InvalidValue;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let mut bytes = s.bytes();
+        let starts = bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        let rest = bytes.all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'+' | b'-')
+        });
+        if !starts || !rest || s.len() > 64 {
+            return Err(InvalidValue::CommandName(s));
+        }
+        Ok(Self(s))
+    }
+}
+
+impl TryFrom<&str> for CommandName {
+    type Error = InvalidValue;
+
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        Self::try_from(s.to_owned())
+    }
+}
+
+/// Credentials as delivered: the variables every program gets, and each command's besides.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Delivery {
+    /// What every program gets.
+    pub session: Vec<Variable>,
+    /// What each command gets besides, after the session's.
+    pub commands: BTreeMap<CommandName, Vec<Variable>>,
+}
+
+impl TryFrom<crate::v1::Delivery> for Delivery {
+    type Error = InvalidValue;
+
+    fn try_from(delivery: crate::v1::Delivery) -> Result<Self, Self::Error> {
+        let session = variables(delivery.session)?;
+        let mut commands = BTreeMap::new();
+        for command in delivery.commands {
+            let name = CommandName::try_from(command.command)?;
+            let variables = variables(command.variables)?;
+            if commands.insert(name.clone(), variables).is_some() {
+                return Err(InvalidValue::DeliveredTwice(name.0));
+            }
+        }
+        Ok(Self { session, commands })
+    }
+}
+
+impl From<Delivery> for crate::v1::Delivery {
+    fn from(delivery: Delivery) -> Self {
+        Self {
+            session: delivery.session.into_iter().map(Into::into).collect(),
+            commands: delivery
+                .commands
+                .into_iter()
+                .map(|(name, variables)| crate::v1::CommandCredentials {
+                    command: name.0,
+                    variables: variables.into_iter().map(Into::into).collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn variables(variables: Vec<crate::v1::Variable>) -> Result<Vec<Variable>, InvalidValue> {
+    variables.into_iter().map(Variable::try_from).collect()
 }

@@ -8,7 +8,7 @@
 //! | Item | What it is |
 //! | --- | --- |
 //! | [`v1`] | The messages, the clients (`v1::agent_client::AgentClient`, …) and the servers (`v1::agent_server::AgentServer`, …) |
-//! | [`GuestPath`], [`Argv`], [`Variable`], [`Port`], [`ProcessName`], [`TerminalName`], [`Scrollback`] | Values checked as they come off the wire, so the guest agent never acts on an invalid one |
+//! | [`GuestPath`], [`Argv`], [`Variable`], [`Port`], [`ProcessName`], [`TerminalName`], [`Scrollback`], [`CommandName`], [`Delivery`] | Values checked as they come off the wire, so the guest agent never acts on an invalid one |
 //! | [`REVISION`], [`MAX_CHUNK`], [`MAX_MESSAGE`], [`MAX_SCROLLBACK`] | The protocol's revision and size limits |
 //!
 //! A checked value converts from what a message carries, and an invalid one becomes an
@@ -25,7 +25,8 @@
 mod value;
 
 pub use value::{
-    Argv, GuestPath, InvalidValue, Port, ProcessName, Scrollback, TerminalName, Variable,
+    Argv, CommandName, Delivery, GuestPath, InvalidValue, Port, ProcessName, Scrollback,
+    TerminalName, Variable,
 };
 
 /// The generated code for `boxface.guest.v1`.
@@ -47,7 +48,7 @@ pub mod v1 {
 }
 
 /// The protocol revision within v1 that this crate speaks. Each additive change raises it.
-pub const REVISION: u32 = 2;
+pub const REVISION: u32 = 3;
 
 /// The most bytes a chunk of file contents, output or a port stream may hold.
 pub const MAX_CHUNK: usize = 256 * 1024;

@@ -75,6 +75,34 @@ message InfoResponse {
   string home = 4;
 }
 
+// Credentials the host delivers, which the guest agent keeps in memory only and gives to the
+// programs it starts.
+service Credentials {
+  // Replaces what was delivered before; an empty delivery clears it.
+  rpc Deliver(Delivery) returns (Delivered);
+}
+
+// What every program gets, and what each command gets besides.
+message Delivery {
+  repeated Variable session = 1;
+  repeated CommandCredentials commands = 2;
+}
+
+// The variables a command gets, by its program's file name.
+message CommandCredentials {
+  string command = 1;
+  repeated Variable variables = 2;
+}
+
+message Delivered {}
+
+// A shim's question on the guest agent's local socket: the variables of a command, which come
+// back as a CommandCredentials with none when it has none. Each message is a 4-byte big-endian
+// length, then the message.
+message Lookup {
+  string command = 1;
+}
+
 // A variable added to a process's environment. Never written to disk.
 message Variable {
   string name = 1;

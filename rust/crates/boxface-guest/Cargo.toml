@@ -15,6 +15,7 @@ workspace = true
 boxface-proto.workspace = true
 nix = { workspace = true, features = ["process", "signal", "user"] }
 pty-process = { workspace = true, features = ["async"] }
+prost.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
@@ -24,6 +25,10 @@ toml.workspace = true
 tonic.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+boxface-client.workspace = true
+tokio-stream = { workspace = true, features = ["net"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tokio-vsock.workspace = true

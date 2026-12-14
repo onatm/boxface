@@ -1,6 +1,6 @@
 //! The guest agent's configuration file, `guest.toml`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -9,6 +9,10 @@ use serde::Deserialize;
 pub struct Config {
     /// The vsock port the guest agent serves gRPC on.
     pub port: u32,
+    /// The directory for the shims of commands credentials are delivered for, and the socket
+    /// they ask: on a tmpfs, such as the user's runtime directory, so nothing in it reaches a
+    /// disk.
+    pub shims: PathBuf,
 }
 
 /// Why a configuration couldn't be read.
@@ -34,6 +38,7 @@ pub enum ConfigError {
 #[serde(deny_unknown_fields)]
 struct File {
     port: Option<u32>,
+    shims: Option<PathBuf>,
 }
 
 impl Config {
@@ -52,9 +57,14 @@ impl std::str::FromStr for Config {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let file: File = toml::from_str(text)?;
-        match file.port {
-            Some(port) => Ok(Self { port }),
-            None => Err(ConfigError::Missing(vec!["port"])),
+        match (file.port, file.shims) {
+            (Some(port), Some(shims)) => Ok(Self { port, shims }),
+            (port, shims) => Err(ConfigError::Missing(
+                [("port", port.is_none()), ("shims", shims.is_none())]
+                    .into_iter()
+                    .filter_map(|(key, missing)| missing.then_some(key))
+                    .collect(),
+            )),
         }
     }
 }
@@ -65,17 +75,25 @@ mod tests {
 
     #[test]
     fn a_complete_file() {
-        let config: Config = "port = 1026\n".parse().unwrap();
-        assert_eq!(config, Config { port: 1026 });
+        let config: Config = "port = 1026\nshims = \"/run/boxface-guest\"\n"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            config,
+            Config {
+                port: 1026,
+                shims: "/run/boxface-guest".into()
+            }
+        );
     }
 
     #[test]
     fn missing_and_unknown_keys_are_refused() {
         let err = "".parse::<Config>().unwrap_err();
-        assert_eq!(err.to_string(), "missing keys: port");
+        assert_eq!(err.to_string(), "missing keys: port, shims");
         for unknown in [
-            "port = 1026\nuser = \"dev\"\n",
-            "port = 1026\nready_port = 1024\n",
+            "port = 1026\nshims = \"/s\"\nuser = \"dev\"\n",
+            "port = 1026\nshims = \"/s\"\nready_port = 1024\n",
         ] {
             assert!(matches!(
                 unknown.parse::<Config>(),

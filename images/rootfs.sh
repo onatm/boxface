@@ -73,6 +73,9 @@ if [ -e "$tree/usr/local/bin/boxface-guest" ]; then
   grep -qx 'After=boxface-guest.service' "$tree/etc/systemd/system/boxface-ready.service.d/guest-agent.conf" 2>/dev/null \
     || contract "boxface-ready.service must wait for the guest agent"
   grep -qE '^port = [0-9]+$' "$tree/etc/boxface/guest.toml" 2>/dev/null || contract "/etc/boxface/guest.toml must set port"
+  grep -qx 'shims = "/run/boxface-guest"' "$tree/etc/boxface/guest.toml" 2>/dev/null || contract "/etc/boxface/guest.toml must keep shims in /run/boxface-guest"
+  grep -qx 'RuntimeDirectory=boxface-guest' "$unit" 2>/dev/null || contract "the guest agent's unit must make /run/boxface-guest (RuntimeDirectory=)"
+  grep -q '/run/boxface-guest/bin' "$tree/etc/profile.d/zz-boxface-shims.sh" 2>/dev/null || contract "a login shell must put the shims first on PATH"
 fi
 sshd_conf="$tree/etc/ssh/sshd_config.d/boxface.conf"
 grep -qx 'HostKey /var/lib/boxface/ssh/ssh_host_ed25519_key' "$sshd_conf" 2>/dev/null || contract "sshd must use the host key from the data disk"
