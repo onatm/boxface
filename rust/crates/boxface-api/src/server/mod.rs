@@ -2,6 +2,7 @@
 
 mod catalog;
 mod environments;
+mod guests;
 mod secrets;
 mod serve;
 
@@ -17,6 +18,7 @@ use boxface_core::{Error, Limits, Refusal, WorkerError};
 use crate::Identity;
 use crate::wire::{ApiError, Capabilities, ErrorBody, ErrorCode, LimitsView};
 
+pub use guests::{GuestError, Guests};
 pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 
 /// Environments and their operations, over `boxface`, with `catalog` filling in what a create
@@ -30,6 +32,19 @@ pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 /// Every route asks the request's [`ListenerIdentity`] who called.
 pub fn environments(boxface: boxface_core::Boxface, catalog: Catalog) -> Router {
     guarded(environments::router(boxface, catalog))
+}
+
+/// Terminals and ports in each running environment's guest, which `guests` reaches, for a
+/// caller who may use the environment:
+///
+/// - `GET /v1/environments/{id}/terminals`; `GET /v1/environments/{id}/terminals/{name}`, a
+///   WebSocket attached to a terminal, and `DELETE` to close it;
+/// - `GET /v1/environments/{id}/ports`, the ports something listens on; and
+///   `GET /v1/environments/{id}/ports/{port}`, a WebSocket connected to the port.
+///
+/// Every route asks the request's [`ListenerIdentity`] who called.
+pub fn guests(boxface: boxface_core::Boxface, guests: Arc<dyn Guests>) -> Router {
+    guarded(guests::router(boxface, guests))
 }
 
 /// The catalog: images and aliases, which anyone may list and only an admin may change; the

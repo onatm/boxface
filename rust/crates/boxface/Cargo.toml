@@ -15,6 +15,7 @@ workspace = true
 axum.workspace = true
 boxface-api = { workspace = true, features = ["server"] }
 boxface-catalog.workspace = true
+boxface-client.workspace = true
 boxface-core.workspace = true
 boxface-identity.workspace = true
 boxface-identity-tailscale.workspace = true

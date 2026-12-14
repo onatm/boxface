@@ -5,9 +5,16 @@
 
 use std::time::Duration;
 
-use boxface_api::wire::{BuildView, CreateEnvironment, ErrorCode, OperationEvent, StepDone};
-use boxface_api::{Authority, Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
-use boxface_api_client::{ApiClient, ClientError, Endpoint, Imported, SavedProfile, SavedSecret};
+use boxface_api::wire::{
+    Attachment, BuildView, CreateEnvironment, ErrorCode, OperationEvent, StepDone, TerminalOpen,
+    TerminalSize, close,
+};
+use boxface_api::{
+    Authority, Caller, GuestError, Guests, Identity, IdentityError, Listener, Tls, Transport, serve,
+};
+use boxface_api_client::{
+    ApiClient, ClientError, Endpoint, Imported, SavedProfile, SavedSecret, Terminal, TerminalEvent,
+};
 use boxface_catalog::{
     Added, Admin, BuildLimits, BuildReport, BuildState, BuildStep, Builder, Catalog, Home,
     ImageAlias, ImageRef, ImportSource, Packages, ProfileChoice, ProfileName, ProfileSpec, Storage,
@@ -21,7 +28,8 @@ use boxface_core::{
 use boxface_identity::Local;
 use boxface_secrets::{Bindings, KeyFile, SecretName, SecretValue, Secrets};
 use boxface_store::SqliteStore;
-use boxface_testing::{FakeWorker, flake_lock, image_id};
+use boxface_testing::{FakeWorker, GuestHarness, flake_lock, image_id};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 /// A server on a Unix socket, stopped when dropped.
@@ -29,6 +37,8 @@ struct Served {
     client: ApiClient,
     worker: FakeWorker,
     builder: Builder,
+    /// The guest agent every environment's guest is, served in a temporary directory.
+    _guest: GuestHarness,
     stop: Option<oneshot::Sender<()>>,
     server: tokio::task::JoinHandle<Result<(), boxface_api::ServeError>>,
     _dir: tempfile::TempDir,
@@ -43,7 +53,17 @@ impl Served {
     }
 }
 
-async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder) {
+/// One guest agent, for every environment.
+struct HarnessGuests(boxface_client::Guest);
+
+#[async_trait]
+impl Guests for HarnessGuests {
+    async fn guest(&self, _: EnvironmentId) -> Result<boxface_client::Guest, GuestError> {
+        Ok(self.0.clone())
+    }
+}
+
+async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder, GuestHarness) {
     let worker = FakeWorker::new();
     let store = SqliteStore::memory().await.unwrap();
     let catalog = Catalog::new(store.clone(), worker.clone(), flake_lock());
@@ -69,19 +89,22 @@ async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder) {
     let boxface = Boxface::builder(store, worker.clone(), NoSharing)
         .limits(limits)
         .build();
+    let guest = GuestHarness::start().await.unwrap();
+    let guests = std::sync::Arc::new(HarnessGuests(guest.guest().clone()));
     let app = axum::Router::new()
-        .merge(boxface_api::environments(boxface, catalog.clone()))
+        .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
+        .merge(boxface_api::guests(boxface, guests))
         .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::secrets(secrets))
         .merge(boxface_api::host(limits));
-    (app, worker, builder)
+    (app, worker, builder, guest)
 }
 
 async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("api.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let (app, worker, builder) = app(limits).await;
+    let (app, worker, builder, guest) = app(limits).await;
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(serve(
         app,
@@ -98,6 +121,7 @@ async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Ser
         client,
         worker,
         builder,
+        _guest: guest,
         stop: Some(stop),
         server,
         _dir: dir,
@@ -378,7 +402,7 @@ async fn the_api_is_served_over_tls_to_a_client_that_trusts_the_certificate() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (app, _worker, _builder) = app(Limits::default()).await;
+    let (app, _worker, _builder, _guest) = app(Limits::default()).await;
     let server = tokio::spawn(serve(
         app,
         vec![Listener::new(
@@ -419,7 +443,7 @@ async fn each_listener_judges_its_requests_by_its_own_identity() {
     // One server, two sockets: the host's with `Local`, the other recognising no one.
     let dir = tempfile::tempdir().unwrap();
     let (host, closed) = (dir.path().join("host.sock"), dir.path().join("closed.sock"));
-    let (app, _worker, _builder) = app(Limits::default()).await;
+    let (app, _worker, _builder, _guest) = app(Limits::default()).await;
     let listeners = vec![
         Listener::new(
             Transport::Unix(tokio::net::UnixListener::bind(&host).unwrap()),
@@ -452,7 +476,7 @@ async fn each_listener_judges_its_requests_by_its_own_identity() {
 #[tokio::test]
 async fn routes_served_without_a_listener_identity_are_unauthorized() {
     use tower::ServiceExt;
-    let (app, _worker, _builder) = app(Limits::default()).await;
+    let (app, _worker, _builder, _guest) = app(Limits::default()).await;
     let request = axum::http::Request::get("/v1/environments")
         .body(axum::body::Body::empty())
         .unwrap();
@@ -850,4 +874,199 @@ async fn a_secret_is_written_through_the_api_and_never_read_back() {
         ErrorCode::NotFound
     );
     served.stop().await.unwrap();
+}
+
+/// A running environment, made through the API.
+async fn running(served: &Served, name: &str) -> EnvironmentId {
+    let created = served
+        .client
+        .create(&environment(name), None)
+        .await
+        .unwrap();
+    served.client.wait(created.id).await.unwrap();
+    created.environment
+}
+
+fn shell(script: &str) -> TerminalOpen {
+    TerminalOpen {
+        argv: vec!["sh".into(), "-c".into(), script.into()],
+        cwd: None,
+        env: [("GREETING".to_owned(), "hello".to_owned())].into(),
+        scrollback: 4096,
+    }
+}
+
+const WINDOW: TerminalSize = TerminalSize { rows: 24, cols: 80 };
+
+/// Reads a terminal's output until it holds `needle`.
+async fn until_output(terminal: &mut Terminal, needle: &str) -> String {
+    let mut seen = String::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !seen.contains(needle) {
+            match terminal.next().await.unwrap() {
+                Some(TerminalEvent::Output(bytes)) => {
+                    seen.push_str(&String::from_utf8_lossy(&bytes))
+                }
+                other => panic!("expected output holding {needle:?}, got {other:?} after {seen:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no {needle:?} in {seen:?}"));
+    seen
+}
+
+#[tokio::test]
+async fn a_terminal_is_opened_shared_and_closed_through_the_api() {
+    let served = local().await;
+    let client = &served.client;
+    let id = running(&served, "dev").await;
+
+    let mut first = client
+        .attach(id, "main", WINDOW, Some(shell("echo $GREETING; exec cat")))
+        .await
+        .unwrap();
+    assert_eq!(first.attachment(), Attachment::Opened);
+    until_output(&mut first, "hello").await;
+
+    // Another client joins it, with what it kept, and types into it.
+    let mut second = client.attach(id, "main", WINDOW, None).await.unwrap();
+    assert_eq!(second.attachment(), Attachment::Joined);
+    until_output(&mut second, "hello").await;
+    second.stdin(b"typed\n").await.unwrap();
+    until_output(&mut first, "typed").await;
+
+    let wide = TerminalSize {
+        rows: 30,
+        cols: 120,
+    };
+    second.resize(wide).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let terminals = client.terminals(id).await.unwrap();
+            if terminals[0].size == wide && terminals[0].clients == 2 {
+                assert_eq!(terminals[0].name, "main");
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    client.close_terminal(id, "main").await.unwrap();
+    let (_, mut output) = first.split();
+    loop {
+        match output.next().await.unwrap() {
+            Some(TerminalEvent::Output(_)) => {}
+            Some(TerminalEvent::Exited(code)) => {
+                assert_eq!(code, 128 + 9);
+                break;
+            }
+            None => panic!("ended without exited"),
+        }
+    }
+    assert_eq!(output.next().await.unwrap(), None);
+    assert!(client.terminals(id).await.unwrap().is_empty());
+    assert_eq!(
+        code(client.close_terminal(id, "main").await),
+        ErrorCode::NotFound
+    );
+}
+
+#[tokio::test]
+async fn attaching_to_a_terminal_that_isnt_open_closes_with_not_found() {
+    let served = local().await;
+    let id = running(&served, "dev").await;
+    let error = served
+        .client
+        .attach(id, "main", WINDOW, None)
+        .await
+        .unwrap_err();
+    let ClientError::Closed { code, reason } = error else {
+        panic!("expected a close, got {error}");
+    };
+    assert_eq!(code, close::NOT_FOUND, "{reason}");
+
+    let mut bad = shell("exec cat");
+    bad.scrollback = 0;
+    let error = served
+        .client
+        .attach(id, "main", WINDOW, Some(bad))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ClientError::Closed {
+                code: close::INVALID,
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn guests_are_reached_only_in_a_running_environment_the_caller_may_use() {
+    let served = local().await;
+    let client = &served.client;
+    assert_eq!(
+        code(client.terminals(EnvironmentId::new()).await),
+        ErrorCode::NotFound
+    );
+    let id = running(&served, "dev").await;
+    let stopped = client.stop(id, None).await.unwrap();
+    client.wait(stopped.id).await.unwrap();
+    assert_eq!(
+        code(client.terminals(id).await),
+        ErrorCode::EnvironmentNotRunning
+    );
+    assert_eq!(
+        code(client.attach(id, "main", WINDOW, None).await),
+        ErrorCode::EnvironmentNotRunning
+    );
+    assert_eq!(
+        code(client.port(id, 8080).await),
+        ErrorCode::EnvironmentNotRunning
+    );
+}
+
+#[tokio::test]
+async fn a_port_is_relayed_through_the_api() {
+    let served = local().await;
+    let client = &served.client;
+    let id = running(&served, "dev").await;
+
+    // Something in the guest listens on 127.0.0.1, and answers what it reads in capitals.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        let mut line = [0; 5];
+        connection.read_exact(&mut line).await.unwrap();
+        connection
+            .write_all(&line.to_ascii_uppercase())
+            .await
+            .unwrap();
+    });
+    let listening = client.listening(id).await;
+    // `listening` reads /proc, so it needs a Linux guest.
+    if cfg!(target_os = "linux") {
+        assert!(listening.unwrap().iter().any(|p| p.port == port));
+    }
+
+    let stream = client.port(id, port).await.unwrap();
+    let (mut local, remote) = tokio::io::duplex(1024);
+    let relay = tokio::spawn(stream.relay(remote));
+    local.write_all(b"hello").await.unwrap();
+    let mut answer = Vec::new();
+    local.read_to_end(&mut answer).await.unwrap();
+    assert_eq!(answer, b"HELLO");
+    relay.await.unwrap().unwrap();
+
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let nothing = closed.local_addr().unwrap().port();
+    drop(closed);
+    assert_eq!(code(client.port(id, nothing).await), ErrorCode::NotFound);
 }

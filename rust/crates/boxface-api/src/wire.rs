@@ -15,6 +15,8 @@ use boxface_core::{
     Timestamp, Vcpus,
 };
 use boxface_secrets::{Bindings, Secret, SecretName, SecretValue};
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A field that is there, even as `null`: `Some`, so `null` and leaving the field out differ.
@@ -602,6 +604,125 @@ pub struct BindSecret {
     pub bindings: Bindings,
 }
 
+/// A terminal's window, in characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSize {
+    /// Rows.
+    pub rows: u16,
+    /// Columns.
+    pub cols: u16,
+}
+
+/// A terminal open in an environment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalView {
+    /// Its name.
+    pub name: String,
+    /// Its program's process id in the guest.
+    pub pid: u32,
+    /// Its program and arguments.
+    pub argv: Vec<String>,
+    /// When it was opened.
+    pub started_at: Timestamp,
+    /// How many clients are attached.
+    pub clients: u32,
+    /// Its window.
+    pub size: TerminalSize,
+}
+
+/// What a terminal runs, when an attach opens it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalOpen {
+    /// Program and arguments; never empty. No shell runs unless the program is one.
+    pub argv: Vec<String>,
+    /// Where it runs: absolute; the guest user's home when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Variables added to its environment, such as `TERM`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    /// How many bytes of its latest output it keeps for clients that attach: 1 to 4 MiB.
+    pub scrollback: u32,
+}
+
+/// What a client sends on a terminal's WebSocket, as text. What it types goes as binary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TerminalRequest {
+    /// The first message: this client's window, and how to open the terminal if it isn't
+    /// open. Without `open`, a terminal that isn't open closes the WebSocket with `4404`.
+    Attach {
+        /// This client's window.
+        size: TerminalSize,
+        /// What to run if the terminal isn't open.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        open: Option<TerminalOpen>,
+    },
+    /// This client's window changed.
+    Resize {
+        /// Its size now.
+        size: TerminalSize,
+    },
+}
+
+/// How an attach found its terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Attachment {
+    /// It opened it.
+    Opened,
+    /// It was open already.
+    Joined,
+}
+
+/// What the server sends on a terminal's WebSocket, as text. What the program writes comes as
+/// binary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TerminalReply {
+    /// The first message, once attached: then comes what the terminal kept.
+    Attached {
+        /// Whether this attach opened it.
+        attachment: Attachment,
+        /// Its program's process id in the guest.
+        pid: u32,
+    },
+    /// Its program exited, or the terminal was closed. The server closes the WebSocket next.
+    Exited {
+        /// The exit code: `128 + n` when signal `n` ended it.
+        code: i32,
+    },
+}
+
+/// The close codes of a terminal's or a port's WebSocket, past the handshake: `4000` and the
+/// HTTP status the failure would have had.
+pub mod close {
+    /// The first message wasn't an attach, or a message or value isn't valid.
+    pub const INVALID: u16 = 4400;
+    /// The terminal isn't open, and the attach didn't say how to open it; or the program to
+    /// open it with isn't there.
+    pub const NOT_FOUND: u16 = 4404;
+    /// The guest agent detached this client, which read too slowly; it may attach again.
+    pub const DETACHED: u16 = 4410;
+    /// The guest agent failed.
+    pub const GUEST_FAILED: u16 = 4502;
+}
+
+/// A TCP port something listens on in an environment's guest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListeningPortView {
+    /// The port.
+    pub port: u16,
+    /// The address it listens on, such as `0.0.0.0` or `127.0.0.1`.
+    pub address: std::net::IpAddr,
+    /// The process listening, when it is the guest user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// Its program's name, when it is the guest user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+}
+
 /// What kind of error, each with its HTTP status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -631,8 +752,12 @@ pub enum ErrorCode {
     ProfileNotReady,
     /// `409`: another of the caller's secrets has one of the bindings.
     BindingTaken,
+    /// `409`: the environment's VM isn't running, so its guest can't be reached.
+    EnvironmentNotRunning,
     /// `502`: the worker failed.
     WorkerFailed,
+    /// `502`: the environment's guest agent couldn't be reached, or failed.
+    GuestFailed,
     /// `503`: the worker didn't answer.
     WorkerUnavailable,
     /// `500`: something failed on the server.
@@ -655,8 +780,9 @@ impl ErrorCode {
             | Self::ImageInUse
             | Self::ProfileInUse
             | Self::ProfileNotReady
-            | Self::BindingTaken => StatusCode::CONFLICT,
-            Self::WorkerFailed => StatusCode::BAD_GATEWAY,
+            | Self::BindingTaken
+            | Self::EnvironmentNotRunning => StatusCode::CONFLICT,
+            Self::WorkerFailed | Self::GuestFailed => StatusCode::BAD_GATEWAY,
             Self::WorkerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -683,7 +809,9 @@ impl std::fmt::Display for ErrorCode {
             Self::ProfileInUse => "profile_in_use",
             Self::ProfileNotReady => "profile_not_ready",
             Self::BindingTaken => "binding_taken",
+            Self::EnvironmentNotRunning => "environment_not_running",
             Self::WorkerFailed => "worker_failed",
+            Self::GuestFailed => "guest_failed",
             Self::WorkerUnavailable => "worker_unavailable",
             Self::Internal => "internal",
         })

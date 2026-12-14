@@ -7,6 +7,7 @@
 ```rust
 let app = axum::Router::new()
     .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
+    .merge(boxface_api::guests(boxface, Arc::new(guests)))
     .merge(boxface_api::catalog(catalog))
     .merge(boxface_api::secrets(secrets))
     .merge(boxface_api::host(limits));
@@ -14,7 +15,7 @@ let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
 serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 ```
 
-- **The routers** are pieces of the API, and an app nests the ones it has, next to its own routes. `environments` takes the [catalog](catalog.md) a create is filled in from; a product that makes environments from a catalog of its own leaves out `catalog` and serves a create of its own.
+- **The routers** are pieces of the API, and an app nests the ones it has, next to its own routes. `environments` takes the [catalog](catalog.md) a create is filled in from; a product that makes environments from a catalog of its own leaves out `catalog` and serves a create of its own. `guests` takes a `Guests`, which reaches a running environment's [guest agent](guest-agent.md): Boxface's server asks the worker where it is (`GuestSocket`) and connects there; a test gives a `GuestHarness` of its own.
 - **`Listener::new`** pairs a transport with the identity that judges its requests. An app that serves the routers its own way puts a `ListenerIdentity` in each request; a request without one is `401`.
 - **`serve`** takes the app, the listeners, how long a client may take to send a request's headers (a TLS handshake included), and a future that ends it. Shutting down doesn't wait for requests in flight, since a stream of events would hold it up for as long as an operation runs: they are dropped, and a client sends them again.
 
@@ -28,6 +29,11 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/environments/{id}?disk=retain\|purge` | `202` with the operation. What happens to the disk is always stated: there is no default |
 | `GET /v1/operations/{id}` | an operation: its kind, `state` (`queued`, `running`, `succeeded`, or `failed` with its `error`), and its times |
 | `GET /v1/operations/{id}/events` | server-sent events: `step` for each step done, with its number as the event's id, then `finished` with the operation. With `Last-Event-ID: n`, only the steps after the `n`th |
+| `GET /v1/environments/{id}/terminals` | the terminals open in a running environment's guest: each with its `name`, `pid`, `argv`, `started_at`, how many `clients` are attached, and its window (`size`: `rows`, `cols`) |
+| `GET /v1/environments/{id}/terminals/{name}` | a WebSocket attached to a [terminal](#terminals), opening it first if asked to |
+| `DELETE /v1/environments/{id}/terminals/{name}` | kills a terminal's program; its clients see it exit. `204`, or `404` when it isn't open |
+| `GET /v1/environments/{id}/ports` | the TCP ports something listens on in the guest: each with its `port`, `address`, and the `pid` and `program` of the guest user's own. It reads `/proc`, so it needs a Linux guest |
+| `GET /v1/environments/{id}/ports/{port}` | a WebSocket connected to `port` on the guest's `127.0.0.1`: bytes both ways as binary messages, until either side closes. `404` when nothing listens there |
 | `GET /v1/images` | the host's images, oldest first, each with its `id`, which is its digest (`sha256:` and 64 hex digits), and its `aliases` |
 | `POST /v1/images` | imports the image staged in the worker's imports directory: `{"source"}`. `201` with a new image, or one removed before and back; `200` if the host has it. The staged directory is left. Admin |
 | `GET /v1/images/staged` | the images staged to import, with their size in `bytes`. Admin |
@@ -53,6 +59,22 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 - A mutation takes an `Idempotency-Key` header: sending the same request with the same key gets the same operation back, and another request with it is `409 idempotency_conflict`. A create is compared as the [catalog](catalog.md#templates) filled it in, so the same body sent again after a template or alias it uses changed is `409` too.
 - A body with a field the route doesn't know is `400`.
 - "Admin" routes need a caller whose authority is `Admin`; anyone else is `403`.
+- The terminal and port routes are for an environment the caller may use, whose VM runs: `409 environment_not_running` otherwise.
+
+## Terminals
+
+A terminal is a program on a PTY in the guest that outlives its clients: the [guest agent](guest-protocol.md#terminals) keeps it by name until its program exits or it is closed, and any number of clients attach to it at once, each getting the end of its output that it kept, and each able to type. Its WebSocket carries:
+
+| From | As | What |
+| --- | --- | --- |
+| the client, first | text | `{"type": "attach", "size": {"rows", "cols"}, "open"?: {"argv", "cwd"?, "env"?: {name: value}, "scrollback"}}`: this client's window, and what to run if the terminal isn't open, keeping `scrollback` bytes (1 to 4 MiB) of its output for clients that attach |
+| the server | text | `{"type": "attached", "attachment": "opened" \| "joined", "pid"}`, then what the terminal kept, then its output as it comes |
+| the server | binary | what the program writes |
+| the client | binary | what is typed |
+| the client | text | `{"type": "resize", "size": {"rows", "cols"}}` when its window changes |
+| the server, last | text | `{"type": "exited", "code"}` when the program exits or the terminal is closed, then a normal close |
+
+The window takes the size of the client that last attached, typed or resized. Closing the WebSocket detaches; the terminal runs on. Past the handshake, a failure closes the WebSocket with `4000` and the status it would have had (`boxface_api::wire::close`): `4400` for a message or value that isn't valid, `4404` for a terminal that isn't open with no `open`, or a program that isn't there, `4410` for a client the guest agent detached because it read too slowly, which may attach again, and `4502` for a guest agent that failed.
 
 ## Errors
 
@@ -69,7 +91,9 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 | `profile_in_use` | 409 | the profile is kept: templates name it |
 | `profile_not_ready` | 409 | the profile has no revision whose drive is ready yet |
 | `binding_taken` | 409 | another of the caller's secrets has one of the bindings |
+| `environment_not_running` | 409 | the environment's VM isn't running, so its guest can't be reached |
 | `worker_failed` | 502 | the worker failed |
+| `guest_failed` | 502 | the environment's guest agent couldn't be reached, or failed |
 | `worker_unavailable` | 503 | the worker didn't answer; `retryable` |
 | `internal` | 500 | the store or the identity failed; the server's log says why, the response doesn't |
 
@@ -102,6 +126,22 @@ let operation = client.create(&request, Some(&key)).await?;
 let operation = client.wait(operation.id).await?;
 ```
 
-`ApiClient::builder` takes where the API is (`Endpoint::Unix` or `Endpoint::Url`) and how long opening a connection may take; `root_certificate` trusts a certificate besides the system's. Each route has a method. `events` follows an operation, and `wait` waits for it to end. An error the API answered with is `ClientError::Api`, with its code; `Transport` is one that didn't reach it.
+`ApiClient::builder` takes where the API is (`Endpoint::Unix` or `Endpoint::Url`) and how long opening a connection may take; `root_certificate` trusts a certificate besides the system's. Each route has a method. `events` follows an operation, and `wait` waits for it to end. An error the API answered with is `ClientError::Api`, with its code; `Transport` is one that didn't reach it; `Closed` is a WebSocket the server closed for a reason, with its code.
+
+`attach` returns a `Terminal`, which types (`stdin`), resizes and reads (`next`, `Output` then `Exited`); `split` gives its input and output to two tasks. `port` returns a `PortStream`, whose `relay` relays a local connection until either side closes: a forward in the same-port form, as `ssh -L` or `kubectl port-forward`, is a local listener that relays each connection it accepts through a `port` of its own.
+
+```rust
+let mut terminal = client.attach(environment, "main", TerminalSize { rows: 24, cols: 80 }, Some(open)).await?;
+terminal.stdin(b"ls\n").await?;
+
+let listener = tokio::net::TcpListener::bind(("127.0.0.1", 3000)).await?;
+loop {
+    let (connection, _) = listener.accept().await?;
+    let stream = client.port(environment, 3000).await?;
+    tokio::spawn(stream.relay(connection));
+}
+```
+
+Upgrades go over HTTP/1.1, on a client of their own beside the one for every other route.
 
 The request and response types are in `boxface_api::wire`, shared by both sides; the client depends on `boxface-api` without its `server` feature, so it doesn't build the server.

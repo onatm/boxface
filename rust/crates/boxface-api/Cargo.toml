@@ -17,6 +17,9 @@ default = ["server"]
 # client or an identity.
 server = [
     "dep:axum",
+    "dep:boxface-client",
+    "dep:boxface-proto",
+    "dep:serde_json",
     "dep:futures-util",
     "dep:hyper",
     "dep:hyper-util",
@@ -37,13 +40,16 @@ http.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
-axum = { workspace = true, optional = true, features = ["http1", "http2", "json", "query", "tokio"] }
+axum = { workspace = true, optional = true, features = ["http1", "http2", "json", "query", "tokio", "ws"] }
+boxface-client = { workspace = true, optional = true }
+boxface-proto = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true, features = ["server", "http1", "http2"] }
 hyper-util = { workspace = true, optional = true, features = ["server-auto", "service", "tokio", "http1", "http2"] }
 rustls = { workspace = true, optional = true, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-pki-types = { workspace = true, optional = true, features = ["std"] }
-tokio = { workspace = true, optional = true, features = ["macros", "net", "rt", "time"] }
+tokio = { workspace = true, optional = true, features = ["io-util", "macros", "net", "rt", "time"] }
 tokio-rustls = { workspace = true, optional = true, features = ["aws_lc_rs", "tls12"] }
 tower = { workspace = true, optional = true, features = ["util"] }
 tracing = { workspace = true, optional = true }

@@ -17,6 +17,8 @@ pub struct Config {
     pub database: Database,
     /// The worker's socket, and how long connecting to it may take.
     pub worker: WorkerConfig,
+    /// How each environment's guest agent is connected to.
+    pub guest: GuestConfig,
     /// Where the API listens, each with the identity that says who calls.
     pub listeners: Vec<ListenerConfig>,
     /// How long a client may take to send a request's headers, a TLS handshake included.
@@ -47,6 +49,15 @@ pub struct WorkerConfig {
     pub socket: PathBuf,
     /// How long connecting to it may take.
     pub connect_timeout: Duration,
+}
+
+/// Connecting to guest agents, which the worker says where to find.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuestConfig {
+    /// How long connecting may take.
+    pub connect_timeout: Duration,
+    /// How often an idle connection is pinged.
+    pub keepalive: Duration,
 }
 
 /// Where the API listens, and who says who calls through it.
@@ -174,6 +185,8 @@ struct File {
     #[serde(default)]
     worker: RawWorker,
     #[serde(default)]
+    guest: RawGuest,
+    #[serde(default)]
     listeners: Vec<RawListener>,
     #[serde(default)]
     server: RawServer,
@@ -206,6 +219,13 @@ struct RawSqlite {
 struct RawWorker {
     socket: Option<PathBuf>,
     connect_timeout: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGuest {
+    connect_timeout: Option<String>,
+    keepalive: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -363,6 +383,14 @@ impl std::str::FromStr for Config {
             file.worker.connect_timeout,
             duration,
         )?;
+        let guest = (
+            keys.parse(
+                "guest.connect_timeout",
+                file.guest.connect_timeout,
+                duration,
+            )?,
+            keys.parse("guest.keepalive", file.guest.keepalive, duration)?,
+        );
         let header_timeout = keys.parse(
             "server.header_timeout",
             file.server.header_timeout,
@@ -416,6 +444,7 @@ impl std::str::FromStr for Config {
             database,
             worker_socket,
             connect_timeout,
+            guest,
             header_timeout,
             (retry_every, reconcile_every),
             limits,
@@ -428,6 +457,7 @@ impl std::str::FromStr for Config {
                 Some(database),
                 Some(socket),
                 Some(connect_timeout),
+                (Some(guest_connect_timeout), Some(keepalive)),
                 Some(header_timeout),
                 (Some(retry_every), Some(reconcile_every)),
                 (Some(environments), Some(vcpus), Some(memory_mib), Some(disk_gib)),
@@ -440,6 +470,10 @@ impl std::str::FromStr for Config {
                 worker: WorkerConfig {
                     socket,
                     connect_timeout,
+                },
+                guest: GuestConfig {
+                    connect_timeout: guest_connect_timeout,
+                    keepalive,
                 },
                 listeners,
                 header_timeout,
@@ -702,7 +736,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "missing keys: database.sqlite, worker.socket, worker.connect_timeout, \
-             server.header_timeout, lifecycle.retry_every, lifecycle.reconcile_every, \
+             guest.connect_timeout, guest.keepalive, server.header_timeout, lifecycle.retry_every, lifecycle.reconcile_every, \
              limits.environments, limits.vcpus, limits.memory_mib, limits.disk_gib, \
              catalog.flake_lock, builds.vcpus, builds.memory_mib, builds.timeout, \
              builds.check_every, builds.prune_every, builds.prune_grace, secrets.key_file, \
