@@ -21,12 +21,12 @@ use std::time::Duration;
 use boxface_api::wire::{
     ApiError, BindSecret, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
     IDEMPOTENCY_KEY, ImageView, ImportImage, ListeningPortView, OperationEvent, OperationView,
-    PointAlias, ProfileHistory, ProfileView, SaveSecret, SecretView, StagedImageView, StepDone,
-    StorageView, TemplateView, TerminalOpen, TerminalSize, TerminalView,
+    PointAlias, ProfileHistory, ProfileView, SecretView, StagedImageView, StepDone, StorageView,
+    TemplateView, TerminalOpen, TerminalSize, TerminalView,
 };
 use boxface_catalog::{ImageAlias, ImportSource, ProfileName, ProfileSpec, Template, TemplateName};
 use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
-use boxface_secrets::{Bindings, SecretName, SecretValue};
+use boxface_secrets::{Bindings, SecretName};
 use reqwest::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 
@@ -345,32 +345,6 @@ impl ApiClient {
         json(self.request(Method::GET, &format!("/v1/secrets/{name}"))?).await
     }
 
-    /// Saves one of the caller's secrets, made or replaced: its value and all its bindings.
-    pub async fn save_secret(
-        &self,
-        name: &SecretName,
-        value: &SecretValue,
-        bindings: &Bindings,
-    ) -> Result<SavedSecret, ClientError> {
-        let body = SaveSecret {
-            value: value.clone(),
-            bindings: bindings.clone(),
-        };
-        let request = self
-            .request(Method::PUT, &format!("/v1/secrets/{name}"))?
-            .json(&body);
-        let response = send(request).await?;
-        let created = response.status() == reqwest::StatusCode::CREATED;
-        let bytes = response.bytes().await.map_err(ClientError::Transport)?;
-        let secret =
-            serde_json::from_slice(&bytes).map_err(|e| ClientError::Decode(e.to_string()))?;
-        Ok(if created {
-            SavedSecret::New(secret)
-        } else {
-            SavedSecret::Replaced(secret)
-        })
-    }
-
     /// Replaces the bindings of one of the caller's secrets, keeping its value.
     pub async fn bind_secret(
         &self,
@@ -595,15 +569,6 @@ pub enum SavedProfile {
     New(ProfileView),
     /// The latest revision builds the same drive already: no new revision.
     Unchanged(ProfileView),
-}
-
-/// What [`ApiClient::save_secret`] did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SavedSecret {
-    /// The secret is new.
-    New(SecretView),
-    /// The secret was there, and its value and bindings are replaced.
-    Replaced(SecretView),
 }
 
 /// An operation's events, from [`ApiClient::events`].

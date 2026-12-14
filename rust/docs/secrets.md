@@ -32,6 +32,10 @@ secrets.remove(&principal, &name).await?;
 - `save` replaces a secret's value and all its bindings; `bind` replaces its bindings and keeps its value, which can't be read back to send again.
 - Each change is logged with the owner and the secret's name, never the value.
 
+## Entering them
+
+A value is entered in a browser, on the [secrets page](api.md#the-secrets-page) `boxface_api::secrets_page` serves at `/secrets`, never through the API or `boxfacectl`, so it passes through no shell's history, no script and no terminal. The API and `boxfacectl secret` list secrets, bind and unbind them, and remove them. A binding is typed `CONSUMER=VARIABLE`, such as `gh=GH_TOKEN` or `session=GITHUB_TOKEN`: `Binding` parses it.
+
 ## Giving them out
 
 `Secrets::opened(&principal)` opens the principal's bound secrets into an `Opened`: `session`, what every program gets, and `commands`, what each command gets besides, each a `Given` variable and value. A value the keeper can't open fails the whole of it. `Secrets::changes()` is a `tokio::sync::watch` receiver that wakes after any secret is saved, bound or removed through these `Secrets`, so the giver opens them again; changes made by another process aren't seen.
@@ -58,6 +62,5 @@ An environment whose guest agent can't be reached is tried again at each of thes
 
 ## Not yet
 
-- Entering a secret's value from a web page, in place of the API.
 - Secrets swapped into a program's requests on the host, so the guest never holds them.
 - Keepers backed by a key management service, and moving every value to a new key.

@@ -14,10 +14,10 @@ use boxface_core::{
     OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention, Role, Step,
     Timestamp, Vcpus,
 };
-use boxface_secrets::{Bindings, Secret, SecretName, SecretValue};
+use boxface_secrets::{Bindings, Secret, SecretName};
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// A field that is there, even as `null`: `Some`, so `null` and leaving the field out differ.
 fn given<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -576,23 +576,6 @@ impl From<Secret> for SecretView {
             updated_at: secret.updated_at,
         }
     }
-}
-
-/// `PUT /v1/secrets/{name}`: a secret's value and bindings, all of them. `bindings` may be
-/// empty, for a secret given to nothing yet.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SaveSecret {
-    /// The value, which is never shown again.
-    #[serde(serialize_with = "expose")]
-    pub value: SecretValue,
-    /// What it is given to.
-    pub bindings: Bindings,
-}
-
-/// A value as it is sent, by the client that sends it.
-fn expose<S: Serializer>(value: &SecretValue, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(value.expose())
 }
 
 /// `PUT /v1/secrets/{name}/bindings`: a secret's bindings, replacing them all; its value is

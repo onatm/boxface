@@ -60,6 +60,12 @@ Every command takes `--config`, and `--json` to print what it returns as the API
 | `start NAME`, `stop NAME` | starts or stops one |
 | `delete NAME [--purge-data] [--yes]` | deletes one, keeping its data disk unless `--purge-data`; asks to type its name unless `--yes` |
 | `operation ID [--follow]` | an operation, or its steps until it ends |
+| `secret list` | your secrets, with what each is bound to; never their values |
+| `secret bind NAME CONSUMER=VARIABLE...` | replaces a secret's bindings, such as `gh=GH_TOKEN` or `session=GITHUB_TOKEN`, keeping its value |
+| `secret unbind NAME` | binds a secret to nothing, keeping its value |
+| `secret remove NAME [--yes]` | removes a secret; asks to type its name unless `--yes` |
+
+A secret's value is never sent from here: it is entered on the server's [secrets page](api.md#the-secrets-page), at `/secrets` in a browser.
 
 A name or an environment's id names an environment; of several with one name, the one not deleted. A command that starts an operation follows it, printing each step as it is done, and prints the environment at the end; `--no-wait` returns once the operation is accepted. Ctrl-C stops following, and the operation goes on. Each operation is sent with a new idempotency key.
 

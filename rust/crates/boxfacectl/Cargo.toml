@@ -16,6 +16,7 @@ boxface-api.workspace = true
 boxface-api-client.workspace = true
 boxface-catalog.workspace = true
 boxface-core.workspace = true
+boxface-secrets.workspace = true
 clap = { workspace = true, features = ["derive", "std", "help", "usage", "error-context"] }
 crossterm = { workspace = true }
 futures-util.workspace = true

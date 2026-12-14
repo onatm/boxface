@@ -21,5 +21,5 @@ pub use identity::{Authority, Caller, Identity, IdentityError, Peer};
 #[cfg(feature = "server")]
 pub use server::{
     GuestConnection, GuestError, GuestStream, Guests, Listener, ListenerIdentity, ServeError, Tls,
-    TlsError, Transport, catalog, environments, guests, host, secrets, serve,
+    TlsError, Transport, catalog, environments, guests, host, secrets, secrets_page, serve,
 };
