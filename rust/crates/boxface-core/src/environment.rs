@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DiskGib, DiskId, EnvironmentId, EnvironmentName, ImageId, OwnerId, ProfileRevisionId, Resources,
+    DiskGib, DiskId, EnvironmentId, EnvironmentName, ImageId, OwnerId, ProfileDriveId, Resources,
 };
 
 /// A VM with a data disk of its own, as the store holds it.
@@ -19,7 +19,7 @@ pub struct Environment {
     /// The image it boots, resolved from an alias when it was created.
     pub image: ImageId,
     /// The profile revision applied to it, if any.
-    pub profile: Option<ProfileRevisionId>,
+    pub profile: Option<ProfileDriveId>,
     /// What it is given.
     pub resources: Resources,
     /// Its data disk.

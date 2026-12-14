@@ -5,8 +5,13 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use boxface_catalog::{
+    BuildInputs, BuildLimits, BuildSpec, BuildState, Dotfiles, Flake, GitRef, ImportSource,
+    Repository,
+};
 use boxface_core::{
-    DiskGib, DiskId, EnvironmentId, ImageId, MemoryMib, OwnerId, ProfileRevisionId, Vcpus,
+    DiskGib, DiskId, EnvironmentId, ImageId, InvalidValue, MemoryMib, OwnerId, ProfileDriveId,
+    Vcpus,
 };
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -14,9 +19,7 @@ use tonic::transport::server::UdsConnectInfo;
 use tonic::{Request, Response, Status};
 
 use crate::v1::worker_server::{self, WorkerServer as Generated};
-use boxface_catalog::ImportSource;
-
-use crate::{Backend, BackendError, BuildSpec, BuildState, Dotfiles, Flake, VmSpec, VmState, v1};
+use crate::{Backend, BackendError, VmSpec, VmState, v1};
 
 /// The users allowed to call a worker, by uid. Nobody is allowed unless named, root included.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,15 +123,6 @@ fn amount<T: TryFrom<u32>>(field: &str, value: u32) -> Result<T, Status> {
 }
 
 /// A line of text that the worker writes into a file the builder reads line by line.
-fn line(field: &str, value: String) -> Result<String, Status> {
-    if value.is_empty() || value.contains(['\0', '\r', '\n']) {
-        return Err(Status::invalid_argument(format!(
-            "{field}: must be one line, not empty"
-        )));
-    }
-    Ok(value)
-}
-
 fn internal(error: BackendError) -> Status {
     Status::internal(error.to_string())
 }
@@ -187,7 +181,7 @@ impl<B: Backend> worker_server::Worker for Service<B> {
             profile: request
                 .profile
                 .as_deref()
-                .map(|profile| id::<ProfileRevisionId>("profile", profile))
+                .map(|profile| id::<ProfileDriveId>("profile", profile))
                 .transpose()?,
             vcpus: amount::<Vcpus>("vcpus", request.vcpus)?,
             memory: amount::<MemoryMib>("memory_mib", request.memory_mib)?,
@@ -248,31 +242,48 @@ impl<B: Backend> worker_server::Worker for Service<B> {
                 "timeout_secs: must be more than 0",
             ));
         }
+        let value =
+            |field: &str, e: InvalidValue| Status::invalid_argument(format!("{field}: {e}"));
         let build = BuildSpec {
-            profile: id::<ProfileRevisionId>("profile", &request.profile)?,
-            owner: OwnerId::try_from(request.owner)
-                .map_err(|e| Status::invalid_argument(format!("owner: {e}")))?,
-            flake: Flake {
-                nix: request.flake_nix,
-                lock: request.flake_lock,
-                user: request.user_nix,
-            },
-            dotfiles: request
-                .dotfiles
-                .map(|dotfiles| {
-                    Ok::<_, Status>(Dotfiles {
-                        repository: line("dotfiles.repository", dotfiles.repository)?,
-                        reference: line("dotfiles.reference", dotfiles.reference)?,
+            drive: id::<ProfileDriveId>("drive", &request.drive)?,
+            inputs: BuildInputs {
+                owner: OwnerId::try_from(request.owner).map_err(|e| value("owner", e))?,
+                flake: Flake {
+                    nix: request.flake_nix,
+                    lock: request.flake_lock,
+                    user: request.user_nix,
+                },
+                dotfiles: request
+                    .dotfiles
+                    .map(|dotfiles| {
+                        Ok::<_, Status>(Dotfiles {
+                            repository: Repository::try_from(dotfiles.repository)
+                                .map_err(|e| value("dotfiles.repository", e))?,
+                            reference: dotfiles
+                                .reference
+                                .map(GitRef::try_from)
+                                .transpose()
+                                .map_err(|e| value("dotfiles.reference", e))?,
+                        })
                     })
-                })
-                .transpose()?,
-            vcpus: amount::<Vcpus>("vcpus", request.vcpus)?,
-            memory: amount::<MemoryMib>("memory_mib", request.memory_mib)?,
-            timeout: Duration::from_secs(request.timeout_secs),
+                    .transpose()?,
+            },
+            limits: BuildLimits {
+                vcpus: amount::<Vcpus>("vcpus", request.vcpus)?,
+                memory: amount::<MemoryMib>("memory_mib", request.memory_mib)?,
+                timeout: Duration::from_secs(request.timeout_secs),
+            },
         };
-        if build.flake.nix.is_empty() || build.flake.lock.is_empty() {
+        if build.inputs.flake.nix.is_empty() || build.inputs.flake.lock.is_empty() {
             return Err(Status::invalid_argument(
                 "a build needs flake_nix and flake_lock",
+            ));
+        }
+        // The drive is named by what it is built from, so a drive's file is what its name says.
+        if build.inputs.drive() != build.drive {
+            return Err(Status::invalid_argument(
+                "drive: isn't the hash of what it is built from; the catalog and the worker \
+                 hash it differently, so one of them is another version",
             ));
         }
         done(self.backend.start_build(&build).await)
@@ -280,11 +291,11 @@ impl<B: Backend> worker_server::Worker for Service<B> {
 
     async fn build_status(
         &self,
-        request: Request<v1::ProfileRequest>,
+        request: Request<v1::DriveRequest>,
     ) -> Result<Response<v1::BuildStatusResponse>, Status> {
-        let profile = id("profile", &request.into_inner().profile)?;
+        let drive = id("drive", &request.into_inner().drive)?;
         use v1::build_status_response::State;
-        let state = match self.backend.build_status(profile).await.map_err(internal)? {
+        let state = match self.backend.build_status(&drive).await.map_err(internal)? {
             BuildState::Unknown => State::Unknown(v1::Unknown {}),
             BuildState::Running => State::Running(v1::Running {}),
             BuildState::Ready(report) => State::Ready(v1::BuildReport {
@@ -308,18 +319,18 @@ impl<B: Backend> worker_server::Worker for Service<B> {
         &self,
         _: Request<v1::ProfileDrivesRequest>,
     ) -> Result<Response<v1::ProfileDrivesResponse>, Status> {
-        let profiles = self.backend.profile_drives().await.map_err(internal)?;
+        let drives = self.backend.profile_drives().await.map_err(internal)?;
         Ok(Response::new(v1::ProfileDrivesResponse {
-            profiles: profiles.iter().map(ToString::to_string).collect(),
+            drives: drives.iter().map(ToString::to_string).collect(),
         }))
     }
 
     async fn remove_profile_drive(
         &self,
-        request: Request<v1::ProfileRequest>,
+        request: Request<v1::DriveRequest>,
     ) -> Result<Response<v1::Done>, Status> {
-        let profile = id("profile", &request.into_inner().profile)?;
-        done(self.backend.remove_profile_drive(profile).await)
+        let drive = id("drive", &request.into_inner().drive)?;
+        done(self.backend.remove_profile_drive(&drive).await)
     }
 
     async fn remove_build_cache(

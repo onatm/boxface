@@ -104,11 +104,8 @@ impl Firecracker {
             },
             Drive::read_only("keys", dir.join(KEYS)),
         ];
-        if let Some(profile) = vm.profile {
-            drives.push(Drive::read_only(
-                "profile",
-                self.profiles_dir().join(format!("{profile}.img")),
-            ));
+        if let Some(profile) = &vm.profile {
+            drives.push(Drive::read_only("profile", self.profile_path(profile)));
         }
         Config {
             boot_source: BootSource {
@@ -318,7 +315,7 @@ mod tests {
 
     use super::*;
     use crate::firecracker::FirecrackerConfig;
-    use boxface_core::{DiskId, ImageId, ProfileRevisionId};
+    use boxface_core::{DiskId, ImageId, ProfileDriveId};
     use std::time::Duration;
 
     fn backend() -> Firecracker {
@@ -359,14 +356,14 @@ mod tests {
     fn a_vm_config_keeps_the_images_drive_order() {
         let backend = backend();
         let environment: EnvironmentId = "0190c6f0-1234-7abc-8def-0123456789ab".parse().unwrap();
-        let (disk, profile) = (DiskId::new(), ProfileRevisionId::new());
+        let (disk, profile) = (DiskId::new(), ProfileDriveId::from_sha256([0xcd; 32]));
         let image: ImageId = format!("sha256:{}", "ab".repeat(32)).parse().unwrap();
         let hex = image.hex().to_owned();
         let vm = VmSpec {
             environment,
             disk,
             image: image.clone(),
-            profile: Some(profile),
+            profile: Some(profile.clone()),
             vcpus: 2.try_into().unwrap(),
             memory: 2048.try_into().unwrap(),
         };
@@ -384,7 +381,7 @@ mod tests {
                     {"drive_id": "rootfs", "path_on_host": format!("/var/lib/boxface/images/{hex}/rootfs.ext4"), "is_root_device": true, "is_read_only": true},
                     {"drive_id": "data", "path_on_host": format!("/var/lib/boxface/worker/disks/{disk}.ext4"), "is_root_device": false, "is_read_only": false},
                     {"drive_id": "keys", "path_on_host": format!("{dir}/keys.img"), "is_root_device": false, "is_read_only": true},
-                    {"drive_id": "profile", "path_on_host": format!("/var/lib/boxface/worker/profiles/{profile}.img"), "is_root_device": false, "is_read_only": true},
+                    {"drive_id": "profile", "path_on_host": format!("/var/lib/boxface/worker/profiles/{}.img", profile.hex()), "is_root_device": false, "is_read_only": true},
                 ],
                 "machine-config": {"vcpu_count": 2, "mem_size_mib": 2048},
                 "network-interfaces": [{"iface_id": "eth0", "guest_mac": "06:00:ac:14:00:0e", "host_dev_name": "bfx0190c6f01234"}],

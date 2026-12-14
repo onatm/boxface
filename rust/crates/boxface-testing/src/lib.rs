@@ -25,6 +25,22 @@ mod worker;
 
 pub use catalog::CatalogChecks;
 
+/// A `flake.lock` that pins nixpkgs and Home Manager to made-up commits: enough to generate a
+/// profile's flake, not to build it.
+pub fn flake_lock() -> boxface_catalog::FlakeLock {
+    let pin = |owner: &str, repo: &str, rev: &str| {
+        format!(
+            r#"{{"locked": {{"owner": "{owner}", "repo": "{repo}", "rev": "{rev}", "type": "github"}}}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"nodes": {{"nixpkgs": {}, "home-manager": {}}}, "root": "root", "version": 7}}"#,
+        pin("NixOS", "nixpkgs", &"a".repeat(40)),
+        pin("nix-community", "home-manager", &"b".repeat(40)),
+    );
+    boxface_catalog::FlakeLock::parse(text).unwrap_or_else(|_| unreachable!("a valid lock"))
+}
+
 /// The `n`th of 256 image ids, for a test that needs images that differ: `sha256:` and `n` in
 /// hex, 32 times.
 pub fn image_id(n: u8) -> boxface_core::ImageId {

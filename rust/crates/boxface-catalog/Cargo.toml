@@ -1,6 +1,6 @@
 [package]
 name = "boxface-catalog"
-description = "What Boxface environments are made from: images, their aliases, and templates"
+description = "What Boxface environments are made from: images, their aliases, profiles, and templates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,11 +15,12 @@ workspace = true
 async-trait.workspace = true
 boxface-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 boxface-store = { workspace = true, features = ["sqlite"] }
 boxface-testing.workspace = true
-serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

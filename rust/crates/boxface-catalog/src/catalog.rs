@@ -1,36 +1,38 @@
-//! `Catalog`: images, aliases and templates, over a store and the worker, and what turns a
-//! create's choices into the parameters core takes.
+//! `Catalog`: images, aliases, profiles and templates, over a store and the worker, and what
+//! turns a create's choices into the parameters core takes.
 
 use std::fmt;
 use std::sync::Arc;
 
 use boxface_core::{
-    CreateParams, EnvironmentName, ImageId, Principal, ProfileRevisionId, Resources, StoreError,
+    CreateParams, EnvironmentName, ImageId, Principal, ProfileDriveId, Resources, StoreError,
     Timestamp, WorkerError,
 };
 
 use crate::{
-    Added, CatalogStore, Image, ImageAlias, ImageRef, ImageWorker, ImportSource, NamedTemplate,
-    Pointed, Removal, StagedImage, Template, TemplateName,
+    Added, BuildInputs, BuildLimits, Builder, CatalogStore, CatalogWorker, DriveState, FlakeLock,
+    Image, ImageAlias, ImageRef, ImportSource, NamedTemplate, Pointed, Profile, ProfileChoice,
+    ProfileName, ProfileRemoval, ProfileSpec, Removal, Revision, Saved, StagedImage, Storage,
+    Template, TemplateName,
 };
 
 /// What environments are made from: the host's images and their aliases, and each owner's
-/// templates.
+/// profiles and templates.
 ///
 /// ```no_run
-/// # use boxface_catalog::{Catalog, CatalogStore, Choice, ImageWorker, Template};
+/// # use boxface_catalog::{Catalog, CatalogStore, CatalogWorker, Choice, FlakeLock, Template};
 /// # async fn create(
 /// #     store: impl CatalogStore + 'static,
-/// #     worker: impl ImageWorker + 'static,
+/// #     worker: impl CatalogWorker + 'static,
+/// #     lock: FlakeLock,
 /// #     boxface: boxface_core::Boxface,
 /// #     principal: boxface_core::Principal,
 /// # ) -> Result<(), Box<dyn std::error::Error>> {
-/// let catalog = Catalog::new(store, worker);
+/// let catalog = Catalog::new(store, worker, lock);
 /// let choice = Choice {
 ///     name: "work".try_into()?,
 ///     template: None,
 ///     given: Template::default(),
-///     profile: None,
 /// };
 /// // What the request leaves out comes from the owner's `default` template.
 /// let params = catalog.resolve(&principal, choice).await?;
@@ -40,7 +42,8 @@ use crate::{
 #[derive(Clone)]
 pub struct Catalog {
     store: Arc<dyn CatalogStore>,
-    worker: Arc<dyn ImageWorker>,
+    worker: Arc<dyn CatalogWorker>,
+    lock: Arc<FlakeLock>,
 }
 
 impl fmt::Debug for Catalog {
@@ -79,8 +82,6 @@ pub struct Choice {
     pub template: Option<TemplateName>,
     /// What the request states itself.
     pub given: Template,
-    /// The profile revision, if any.
-    pub profile: Option<ProfileRevisionId>,
 }
 
 /// A field a create needs.
@@ -121,6 +122,18 @@ pub enum CatalogError {
     /// The owner has no template of the name.
     #[error("no template is named {0}")]
     NoSuchTemplate(TemplateName),
+    /// The owner has no profile of the name.
+    #[error("no profile is named {0}")]
+    NoSuchProfile(ProfileName),
+    /// The profile has no revision whose drive is ready.
+    #[error("profile {0} has no revision whose drive is ready yet")]
+    ProfileNotReady(ProfileName),
+    /// The profile is kept: templates name it.
+    #[error("the profile is in use: templates {} name it; change them first", list(.templates))]
+    ProfileInUse {
+        /// The templates.
+        templates: Vec<TemplateName>,
+    },
     /// The image is kept: aliases point to it, or environments use it.
     #[error("{}", in_use(.aliases, .environments))]
     ImageInUse {
@@ -135,6 +148,9 @@ pub enum CatalogError {
         names(.0)
     )]
     Missing(Vec<Field>),
+    /// A prune's grace reaches before the earliest time there is.
+    #[error("a grace of {0:?} reaches before the earliest time")]
+    GraceTooLong(std::time::Duration),
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -147,6 +163,14 @@ fn names(fields: &[Field]) -> String {
     fields
         .iter()
         .map(|field| field.name())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn list(templates: &[TemplateName]) -> String {
+    templates
+        .iter()
+        .map(TemplateName::as_str)
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -170,12 +194,23 @@ fn in_use(aliases: &[ImageAlias], environments: &[EnvironmentName]) -> String {
 }
 
 impl Catalog {
-    /// A catalog kept in `store`, with `worker` moving images in and out.
-    pub fn new(store: impl CatalogStore + 'static, worker: impl ImageWorker + 'static) -> Self {
+    /// A catalog kept in `store`, with `worker` moving images in and out and building drives,
+    /// and profiles' flakes pinned by `lock`.
+    pub fn new(
+        store: impl CatalogStore + 'static,
+        worker: impl CatalogWorker + 'static,
+        lock: FlakeLock,
+    ) -> Self {
         Self {
             store: Arc::new(store),
             worker: Arc::new(worker),
+            lock: Arc::new(lock),
         }
+    }
+
+    /// The builder of this catalog's drives, whose builder VMs get `limits`.
+    pub fn builder(&self, limits: BuildLimits) -> Builder {
+        Builder::new(self.store.clone(), self.worker.clone(), limits)
     }
 
     /// The host's images, oldest first. Anyone may see them.
@@ -258,6 +293,79 @@ impl Catalog {
         }
     }
 
+    /// The principal's profiles, by name, each with its latest revision.
+    pub async fn profiles(&self, principal: &Principal) -> Result<Vec<Profile>, CatalogError> {
+        Ok(self.store.profiles(&principal.owner).await?)
+    }
+
+    /// The principal's profile of this name, with its revisions, newest first.
+    pub async fn profile(
+        &self,
+        principal: &Principal,
+        name: &ProfileName,
+    ) -> Result<(Profile, Vec<Revision>), CatalogError> {
+        let missing = || CatalogError::NoSuchProfile(name.clone());
+        let profile = self
+            .store
+            .profile(&principal.owner, name)
+            .await?
+            .ok_or_else(missing)?;
+        let revisions = self
+            .store
+            .revisions(&principal.owner, name)
+            .await?
+            .ok_or_else(missing)?;
+        Ok((profile, revisions))
+    }
+
+    /// Saves a revision of one of the principal's profiles, made if it is new. Its drive is
+    /// built by the [`Builder`], unless a revision built it already: saving a spec again, or an
+    /// earlier one, is ready at once. If the latest revision builds the same drive, nothing is
+    /// added, and a drive that failed or was pruned is built again.
+    pub async fn save_profile(
+        &self,
+        principal: &Principal,
+        name: &ProfileName,
+        spec: &ProfileSpec,
+    ) -> Result<Saved, CatalogError> {
+        let inputs = BuildInputs {
+            owner: principal.owner.clone(),
+            flake: self.lock.flake(spec),
+            dotfiles: spec.dotfiles.clone(),
+        };
+        Ok(self
+            .store
+            .save_profile(&principal.owner, name, spec, &inputs, Timestamp::now())
+            .await?)
+    }
+
+    /// Removes one of the principal's profiles and its revisions, unless a template names it.
+    /// Environments made with it keep their drive.
+    pub async fn remove_profile(
+        &self,
+        principal: &Principal,
+        name: &ProfileName,
+    ) -> Result<(), CatalogError> {
+        match self.store.remove_profile(&principal.owner, name).await? {
+            ProfileRemoval::Removed => Ok(()),
+            ProfileRemoval::NotFound => Err(CatalogError::NoSuchProfile(name.clone())),
+            ProfileRemoval::InUse { templates } => Err(CatalogError::ProfileInUse { templates }),
+        }
+    }
+
+    /// How the worker's state directory's filesystem is used.
+    pub async fn storage(&self, _admin: &Admin) -> Result<Storage, CatalogError> {
+        Ok(self.worker.storage().await?)
+    }
+
+    /// Removes the principal's build cache, which their next build fills again. Fails while a
+    /// build is running.
+    pub async fn remove_build_cache(&self, principal: &Principal) -> Result<(), CatalogError> {
+        self.worker.remove_build_cache(&principal.owner).await?;
+        tracing::info!(owner = %principal.owner, "build cache removed");
+        Ok(())
+    }
+
     /// The principal's templates, by name.
     pub async fn templates(
         &self,
@@ -278,8 +386,9 @@ impl Catalog {
             .ok_or_else(|| CatalogError::NoSuchTemplate(name.clone()))
     }
 
-    /// Saves one of the principal's templates, made or replaced. The image it names must be
-    /// there now; an alias is looked up again at each create.
+    /// Saves one of the principal's templates, made or replaced. The image and profile it
+    /// names must be there now; an alias, and a profile's ready revision, are looked up again
+    /// at each create.
     pub async fn save_template(
         &self,
         principal: &Principal,
@@ -287,6 +396,11 @@ impl Catalog {
     ) -> Result<(), CatalogError> {
         if let Some(image) = &template.template.image {
             self.image_id(image).await?;
+        }
+        if let Some(ProfileChoice::Named(name)) = &template.template.profile
+            && self.store.profile(&principal.owner, name).await?.is_none()
+        {
+            return Err(CatalogError::NoSuchProfile(name.clone()));
         }
         Ok(self
             .store
@@ -308,8 +422,9 @@ impl Catalog {
 
     /// What core creates from `choice`: each field from the choice, then from the template it
     /// names, then from the owner's `default` if they saved one, with the image's alias looked
-    /// up. A field still missing is [`CatalogError::Missing`], naming every one. Nothing is
-    /// filled in that the owner didn't save.
+    /// up, and the profile's latest revision whose drive is ready. A field still missing is
+    /// [`CatalogError::Missing`], naming every one; a profile left out everywhere is none.
+    /// Nothing is filled in that the owner didn't save.
     pub async fn resolve(
         &self,
         principal: &Principal,
@@ -352,16 +467,36 @@ impl Catalog {
         ) else {
             return Err(CatalogError::Missing(missing));
         };
+        let profile = match template.profile {
+            Some(ProfileChoice::Named(name)) => Some(self.ready_drive(principal, name).await?),
+            Some(ProfileChoice::Without) | None => None,
+        };
         Ok(CreateParams {
             name: choice.name,
             image: self.image_id(&image).await?,
-            profile: choice.profile,
+            profile,
             resources: Resources {
                 vcpus,
                 memory,
                 disk,
             },
         })
+    }
+
+    /// The drive of the profile's latest revision whose drive is ready.
+    async fn ready_drive(
+        &self,
+        principal: &Principal,
+        name: ProfileName,
+    ) -> Result<ProfileDriveId, CatalogError> {
+        let Some(revisions) = self.store.revisions(&principal.owner, &name).await? else {
+            return Err(CatalogError::NoSuchProfile(name));
+        };
+        revisions
+            .into_iter()
+            .find(|revision| matches!(revision.drive.state, DriveState::Ready(_)))
+            .map(|revision| revision.drive.id)
+            .ok_or(CatalogError::ProfileNotReady(name))
     }
 
     /// The id of the image `image` names now.

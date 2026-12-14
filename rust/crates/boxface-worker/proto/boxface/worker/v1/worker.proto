@@ -1,6 +1,6 @@
 // The worker's protocol: what Boxface asks of the root process that runs VMs, networks and
-// disks, over a Unix socket. Ids are UUIDs in their hyphenated text form, except an image's,
-// which is its digest: sha256: and 64 lowercase hex digits.
+// disks, over a Unix socket. Ids are UUIDs in their hyphenated text form, except an image's and
+// a profile drive's, which are digests: sha256: and 64 lowercase hex digits.
 syntax = "proto3";
 
 package boxface.worker.v1;
@@ -27,11 +27,11 @@ service Worker {
   rpc StartBuild(StartBuildRequest) returns (Done);
   // How a profile's build is going. Once it has ended, the worker cleans up after it and keeps
   // its outcome.
-  rpc BuildStatus(ProfileRequest) returns (BuildStatusResponse);
+  rpc BuildStatus(DriveRequest) returns (BuildStatusResponse);
   // The profile drives the worker has.
   rpc ProfileDrives(ProfileDrivesRequest) returns (ProfileDrivesResponse);
   // Removes a profile drive and its build's record. Fails while a running VM has it attached.
-  rpc RemoveProfileDrive(ProfileRequest) returns (Done);
+  rpc RemoveProfileDrive(DriveRequest) returns (Done);
   // Removes an owner's build cache. Fails while a build is running.
   rpc RemoveBuildCache(OwnerRequest) returns (Done);
   // How the state directory's filesystem is used.
@@ -94,8 +94,8 @@ message InventoryResponse {
 }
 
 message StartBuildRequest {
-  // The profile revision the drive is for.
-  string profile = 1;
+  // The drive: the hash of what follows, which the worker checks.
+  string drive = 1;
   // Whose build cache to use.
   string owner = 2;
   string flake_nix = 3;
@@ -109,11 +109,12 @@ message StartBuildRequest {
 
 message Dotfiles {
   string repository = 1;
-  string reference = 2;
+  // The repository's default branch if left out.
+  optional string reference = 2;
 }
 
-message ProfileRequest {
-  string profile = 1;
+message DriveRequest {
+  string drive = 1;
 }
 
 message BuildStatusResponse {
@@ -147,7 +148,7 @@ message BuildFailure {
 message ProfileDrivesRequest {}
 
 message ProfileDrivesResponse {
-  repeated string profiles = 1;
+  repeated string drives = 1;
 }
 
 message OwnerRequest {

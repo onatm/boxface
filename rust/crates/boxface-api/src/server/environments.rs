@@ -98,8 +98,8 @@ async fn create(
             vcpus: body.vcpus,
             memory_mib: body.memory_mib,
             disk_gib: body.disk_gib,
+            profile: body.profile,
         },
-        profile: body.profile,
     };
     let params = catalog
         .resolve(&caller.principal, choice)

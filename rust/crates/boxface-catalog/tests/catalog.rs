@@ -8,7 +8,7 @@ use boxface_catalog::{
 };
 use boxface_core::{DiskGib, ImageId, MemoryMib, OwnerId, Principal, Vcpus};
 use boxface_store::SqliteStore;
-use boxface_testing::{FakeWorker, image_id};
+use boxface_testing::{FakeWorker, flake_lock, image_id};
 
 struct Host {
     catalog: Catalog,
@@ -23,7 +23,11 @@ async fn host() -> Host {
         owner: OwnerId::try_from("alice").unwrap(),
     };
     Host {
-        catalog: Catalog::new(SqliteStore::memory().await.unwrap(), worker.clone()),
+        catalog: Catalog::new(
+            SqliteStore::memory().await.unwrap(),
+            worker.clone(),
+            flake_lock(),
+        ),
         worker,
         admin: Admin::new(alice.clone()),
         alice,
@@ -65,7 +69,6 @@ fn choice(template: Option<&str>, given: Template) -> Choice {
         name: "work".try_into().unwrap(),
         template: template.map(|name| TemplateName::try_from(name).unwrap()),
         given,
-        profile: None,
     }
 }
 
@@ -75,6 +78,7 @@ fn sized(vcpus: u32, memory: u32, disk: u32) -> Template {
         vcpus: Some(Vcpus::try_from(vcpus).unwrap()),
         memory_mib: Some(MemoryMib::try_from(memory).unwrap()),
         disk_gib: Some(DiskGib::try_from(disk).unwrap()),
+        profile: None,
     }
 }
 

@@ -1,9 +1,12 @@
-//! `ImageWorker`: what the catalog asks of the worker, which owns the images directory.
+//! `CatalogWorker`: what the catalog asks of the worker, which owns the images directory,
+//! profile drives and build caches.
+
+use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use boxface_core::{ImageId, WorkerError};
+use boxface_core::{ImageId, OwnerId, ProfileDriveId, WorkerError};
 
-use crate::ImportSource;
+use crate::{BuildSpec, BuildState, ImportSource, Storage};
 
 /// An image staged in the worker's imports directory, ready to import.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,11 +17,11 @@ pub struct StagedImage {
     pub bytes: u64,
 }
 
-/// Moves images into the worker's images directory and out of it. The worker runs as root and
-/// owns that directory, so the catalog, which doesn't, asks it. `boxface_worker::WorkerClient`
-/// implements it; `boxface_testing::FakeWorker` fakes it.
+/// What the catalog asks of the worker, which runs as root and owns images, profile drives and
+/// build caches. `boxface_worker::WorkerClient` implements it; `boxface_testing::FakeWorker`
+/// fakes it.
 #[async_trait]
-pub trait ImageWorker: Send + Sync {
+pub trait CatalogWorker: Send + Sync {
     /// The complete images in the imports directory: directories with a `vmlinux` and a
     /// `rootfs.ext4`, both regular files.
     async fn staged_images(&self) -> Result<Vec<StagedImage>, WorkerError>;
@@ -30,4 +33,23 @@ pub trait ImageWorker: Send + Sync {
 
     /// Removes an image from the images directory. Done already if it is gone.
     async fn remove_image(&self, image: &ImageId) -> Result<(), WorkerError>;
+
+    /// Starts building a profile drive. Done already if the drive exists or its build is
+    /// running; fails if another build is running.
+    async fn start_build(&self, build: &BuildSpec) -> Result<(), WorkerError>;
+
+    /// How a drive's build is going.
+    async fn build_status(&self, drive: &ProfileDriveId) -> Result<BuildState, WorkerError>;
+
+    /// The profile drives the worker has.
+    async fn profile_drives(&self) -> Result<BTreeSet<ProfileDriveId>, WorkerError>;
+
+    /// Removes a profile drive and its build's record. Fails while a running VM has it.
+    async fn remove_profile_drive(&self, drive: &ProfileDriveId) -> Result<(), WorkerError>;
+
+    /// Removes an owner's build cache. Fails while a build is running.
+    async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), WorkerError>;
+
+    /// How the worker's state directory's filesystem is used.
+    async fn storage(&self) -> Result<Storage, WorkerError>;
 }

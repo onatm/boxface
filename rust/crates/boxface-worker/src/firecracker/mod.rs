@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use boxface_catalog::{ImportSource, StagedImage};
-use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, OwnerId, ProfileRevisionId};
+use boxface_catalog::{BuildSpec, BuildState, ImportSource, StagedImage, Storage};
+use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, OwnerId, ProfileDriveId};
 use tokio::task::JoinHandle;
 
 pub use network::{NftTable, Pool, TapPrefix};
 
-use crate::{Backend, BackendError, BuildSpec, BuildState, Inventory, Storage, VmSpec, VmState};
+use crate::{Backend, BackendError, Inventory, VmSpec, VmState};
 use command::{Link, Unit};
 
 /// What the Firecracker backend needs to know. Every value is stated: nothing is assumed.
@@ -258,16 +258,16 @@ impl Backend for Firecracker {
         self.start_build(build).await
     }
 
-    async fn build_status(&self, profile: ProfileRevisionId) -> Result<BuildState, BackendError> {
-        self.build_status(profile).await
+    async fn build_status(&self, drive: &ProfileDriveId) -> Result<BuildState, BackendError> {
+        self.build_status(drive).await
     }
 
-    async fn profile_drives(&self) -> Result<BTreeSet<ProfileRevisionId>, BackendError> {
+    async fn profile_drives(&self) -> Result<BTreeSet<ProfileDriveId>, BackendError> {
         self.profile_drives().await
     }
 
-    async fn remove_profile_drive(&self, profile: ProfileRevisionId) -> Result<(), BackendError> {
-        self.remove_profile_drive(profile).await
+    async fn remove_profile_drive(&self, drive: &ProfileDriveId) -> Result<(), BackendError> {
+        self.remove_profile_drive(drive).await
     }
 
     async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError> {

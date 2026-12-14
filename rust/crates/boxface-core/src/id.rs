@@ -74,68 +74,90 @@ uuid_id!(
     OperationId,
     "operation id"
 );
-uuid_id!(
-    /// A profile revision's id. Core takes it as given: profiles are the catalog's.
-    ProfileRevisionId,
-    "profile revision id"
+/// Whether `value` is `sha256:` and 64 lowercase hex digits.
+fn sha256(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+    })
+}
+
+macro_rules! digest_id {
+    ($(#[$doc:meta])* $name:ident, $what:literal) => {
+        $(#[$doc])*
+        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(String);
+
+        impl $name {
+            /// The id of a SHA-256 digest.
+            pub fn from_sha256(digest: [u8; 32]) -> Self {
+                let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+                Self(format!("sha256:{hex}"))
+            }
+
+            /// The id as text, `sha256:` and the hex digits.
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+
+            /// The 64 hex digits alone, which name its files.
+            pub fn hex(&self) -> &str {
+                self.0.get("sha256:".len()..).unwrap_or_default()
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = InvalidValue;
+
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                if !sha256(&value) {
+                    return Err(InvalidValue::new(
+                        $what,
+                        "must be sha256: and 64 lowercase hex digits",
+                    ));
+                }
+                Ok(Self(value))
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = InvalidValue;
+
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
+                Self::try_from(value.to_owned())
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(id: $name) -> Self {
+                id.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+digest_id!(
+    /// An image's id, which is what it holds: `sha256:` and 64 lowercase hex digits, the hash
+    /// of each of its files' names, a newline, and their contents, in order. Two images with
+    /// the same files are one image, so every host gives them one id. The hex digits name its
+    /// directory. Core takes it as given: images are the catalog's.
+    ImageId,
+    "image id"
 );
 
-/// An image's id, which is what it holds: `sha256:` and 64 lowercase hex digits, the hash of
-/// each of its files' names, a newline, and their contents, in order. Two images with the same
-/// files are one image, so every host gives them one id. Core takes it as given: images are
-/// the catalog's.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct ImageId(String);
-
-impl ImageId {
-    /// The id as text, `sha256:` and the hex digits.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The 64 hex digits alone: the name of the image's directory.
-    pub fn hex(&self) -> &str {
-        self.0.get("sha256:".len()..).unwrap_or_default()
-    }
-}
-
-impl TryFrom<String> for ImageId {
-    type Error = InvalidValue;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        let hex = value.strip_prefix("sha256:");
-        if !hex.is_some_and(|hex| {
-            hex.len() == 64 && hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
-        }) {
-            return Err(InvalidValue::new(
-                "image id",
-                "must be sha256: and 64 lowercase hex digits",
-            ));
-        }
-        Ok(Self(value))
-    }
-}
-
-impl FromStr for ImageId {
-    type Err = InvalidValue;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::try_from(value.to_owned())
-    }
-}
-
-impl From<ImageId> for String {
-    fn from(id: ImageId) -> Self {
-        id.0
-    }
-}
-
-impl fmt::Display for ImageId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+digest_id!(
+    /// A profile drive's id: `sha256:` and 64 lowercase hex digits, the hash of what its build
+    /// is made from, so two profiles that would build the same drive share one. The hex digits
+    /// name its file. Core takes it as given: profiles are the catalog's.
+    ProfileDriveId,
+    "profile drive id"
+);
 
 /// Whose a resource is. Core never looks an owner up: with no users there is one, with an OIDC
 /// identity it is the issuer and subject, and in an app it is whatever the app's identity says.
@@ -360,6 +382,13 @@ mod tests {
         assert!(ImageId::try_from(hex.clone()).is_err());
         assert!(ImageId::try_from(format!("sha256:{}", "0A".repeat(32))).is_err());
         assert!(ImageId::try_from(format!("sha256:{}", &hex[1..])).is_err());
+    }
+
+    #[test]
+    fn a_digest_id_is_made_from_its_digest() {
+        let id = ProfileDriveId::from_sha256([0xab; 32]);
+        assert_eq!(id.as_str(), format!("sha256:{}", "ab".repeat(32)));
+        assert_eq!(id.as_str().parse::<ProfileDriveId>().unwrap(), id);
     }
 
     #[test]

@@ -21,7 +21,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 | Route | What it does |
 | --- | --- |
-| `POST /v1/environments` | creates an environment: `{"name", "template"?, "image"?, "profile"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`. What it leaves out comes from the template it names, then the caller's `default`; a field still missing is `400`, naming every one. `image` is an id (`sha256:...`) or an alias, looked up now. `202` with the operation, and its URL in `Location` |
+| `POST /v1/environments` | creates an environment: `{"name", "template"?, "image"?, "profile"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`. What it leaves out comes from the template it names, then the caller's `default`; a field still missing is `400`, naming every one, and a profile left out everywhere is none. `image` is an id (`sha256:...`) or an alias, and `profile` a profile's name, or `null` for none, whose latest ready drive it gets: both looked up now, and `409 profile_not_ready` if the profile has no ready drive. `202` with the operation, and its URL in `Location` |
 | `GET /v1/environments`, `GET /v1/environments/{id}` | the caller's environments that aren't deleted; one, deleted or not, with the caller's `role` |
 | `POST /v1/environments/{id}/start`, `.../stop` | `202` with the operation |
 | `DELETE /v1/environments/{id}?disk=retain\|purge` | `202` with the operation. What happens to the disk is always stated: there is no default |
@@ -33,7 +33,13 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/images/{id}` | removes an image no alias points to and no environment that isn't deleted uses; `409 image_in_use` names them. Removing it again succeeds. Admin |
 | `PUT /v1/image-aliases/{name}`, `DELETE ...` | points an alias to `{"image"}`, made or moved, or removes it. Admin |
 | `GET /v1/templates`, `GET /v1/templates/{name}` | the caller's templates, by name; one |
-| `PUT /v1/templates/{name}`, `DELETE ...` | saves one of the caller's templates, `{"image"?, "vcpus"?, "memory_mib"?, "disk_gib"?}`, made or replaced; or removes it. Its image must be there now |
+| `PUT /v1/templates/{name}`, `DELETE ...` | saves one of the caller's templates, `{"image"?, "vcpus"?, "memory_mib"?, "disk_gib"?, "profile"?}`, made or replaced; or removes it. Its image and profile must be there now; `"profile": null` is none |
+| `GET /v1/profiles` | the caller's profiles, by name, each with its latest revision |
+| `GET /v1/profiles/{name}` | one, with its revisions, newest first: each with its `spec`, its `drive`, and its `build`: `{"state": "pending"}`, `"building"`, `"ready"` (with `closure_mib`, `dotfiles_commit` and `log_tail`), `"failed"` (with `error` and `log_tail`) or `"pruned"` |
+| `PUT /v1/profiles/{name}` | saves a spec to one of the caller's profiles, made if it is new: `{"home": {"packages": [...]} or {"module": "..."}, "unfree": "refused" or "allowed", "dotfiles"?: {"repository", "reference"?}}`. `201` with a new revision; `200` if the latest builds the same drive already, which is built again if it failed or was pruned |
+| `DELETE /v1/profiles/{name}` | removes one of the caller's profiles and its revisions; `409 profile_in_use` names the templates that name it |
+| `GET /v1/storage` | how the worker's storage is used, in bytes: `total`, `free`, `images`, `profile_drives`, `build_caches`, `data_disks`. Admin |
+| `DELETE /v1/storage/build-cache` | removes the caller's own build cache, which their next build fills again; `502` while a build runs |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
@@ -54,6 +60,8 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 | `not_found` | 404 | nothing the caller may see has that id or name; another owner's environment or template is not found, not forbidden |
 | `name_taken`, `environment_deleted`, `idempotency_conflict`, `capacity_exceeded` | 409 | the store refused the request |
 | `image_in_use` | 409 | the image is kept: aliases point to it, or environments use it |
+| `profile_in_use` | 409 | the profile is kept: templates name it |
+| `profile_not_ready` | 409 | the profile has no revision whose drive is ready yet |
 | `worker_failed` | 502 | the worker failed |
 | `worker_unavailable` | 503 | the worker didn't answer; `retryable` |
 | `internal` | 500 | the store or the identity failed; the server's log says why, the response doesn't |

@@ -17,7 +17,7 @@ async fn an_in_memory_store_passes_the_store_checks() {
 async fn an_in_memory_store_passes_the_catalog_checks() {
     let report = CatalogChecks::run(|| async { SqliteStore::memory().await.unwrap() }).await;
     report.assert_passed();
-    assert_eq!(report.passed().len(), 10);
+    assert_eq!(report.passed().len(), 17);
 }
 
 #[tokio::test]
