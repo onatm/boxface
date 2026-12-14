@@ -13,7 +13,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-proto`](crates/boxface-proto) | The [guest protocol](docs/guest-protocol.md): gRPC services over vsock, and checked values | built |
 | [`boxface-guest`](crates/boxface-guest) | The [guest agent](docs/guest-agent.md): a static binary in the image that runs commands, reads and writes files, and relays ports | built |
 | [`boxface-client`](crates/boxface-client) | The host's side of the guest protocol: a typed client | built |
-| `boxface-core` | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | planned |
+| [`boxface-core`](crates/boxface-core) | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | built in part: the types |
 | `boxface-store` | Store backends: SQLite and Postgres | planned |
 | `boxface-identity` | Who sent a request: local, Tailscale, an auth server's tokens; grants | planned |
 | `boxface-secrets` | Encrypted secrets and their bindings | planned |
@@ -30,6 +30,7 @@ Each crate is added in the phase that builds it.
 - [Philosophy](docs/philosophy.md): what Boxface is, what it leaves to apps, and how to tell where a change belongs
 - [Guest protocol](docs/guest-protocol.md): how the host talks to the guest agent in each VM
 - [Guest agent and client](docs/guest-agent.md): serving the guest agent, connecting to it, commands, background processes, files and ports
+- [Environments and operations](docs/lifecycle.md): environments, their states, operations and their steps, idempotency and access
 - [An agent in a VM](docs/manifatura.md): manifatura's `Env` on a VM, with `boxface-manifatura`
 - [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent
 
