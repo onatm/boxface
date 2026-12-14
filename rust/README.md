@@ -23,7 +23,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations, the catalog and secrets |
 | [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments, operations, the catalog and secrets |
 | [`boxface`](crates/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
-| `boxfacectl` | The CLI | planned |
+| [`boxfacectl`](crates/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built: Go's commands but `login`, and `setup` |
 | [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
 | [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store, catalog and secret checks (`StoreChecks`, `CatalogChecks`, `SecretChecks`), a fake worker (`FakeWorker`) | built in part |
 
@@ -39,6 +39,7 @@ Each crate is added in the phase that builds it.
 - [The worker](docs/worker.md): the root process's calls, who may make them, and the client the lifecycle runs steps through
 - [An agent in a VM](docs/manifatura.md): manifatura's `Env` on a VM, with `boxface-manifatura`
 - [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent
+- [boxfacectl](docs/boxfacectl.md): the command line, its configuration, and connecting to a terminal
 
 The Go version's [architecture](../docs/ARCHITECTURE.md), [design docs](../docs/designs/) and [research results](../docs/research/) still describe the system's behaviour and the evidence behind it.
 

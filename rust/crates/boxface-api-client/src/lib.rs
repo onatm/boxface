@@ -27,7 +27,7 @@ use boxface_api::wire::{
 use boxface_catalog::{ImageAlias, ImportSource, ProfileName, ProfileSpec, Template, TemplateName};
 use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
 use boxface_secrets::{Bindings, SecretName, SecretValue};
-use reqwest::{Method, RequestBuilder, Response, Url};
+use reqwest::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 
 mod guests;
@@ -35,6 +35,8 @@ mod guests;
 mod tunnel;
 
 pub use guests::{PortStream, Terminal, TerminalEvent, TerminalInput, TerminalOutput};
+/// The URL type [`Endpoint::Url`] takes.
+pub use reqwest::Url;
 
 /// Where the API is.
 #[derive(Clone, Debug, PartialEq, Eq)]
