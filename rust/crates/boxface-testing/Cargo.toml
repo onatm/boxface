@@ -18,7 +18,7 @@ boxface-guest.workspace = true
 boxface-proto.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "rt"] }
+tokio = { workspace = true, features = ["net", "rt", "sync"] }
 tokio-stream = { workspace = true, features = ["net"] }
 
 [dev-dependencies]

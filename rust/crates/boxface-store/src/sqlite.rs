@@ -4,10 +4,10 @@ use std::path::Path;
 use std::str::FromStr;
 
 use boxface_core::{
-    AuditAction, AuditEvent, DataDisk, DesiredState, Environment, EnvironmentId, Finish,
-    IdempotencyKey, LifecycleStore, ObservedState, Operation, OperationId, OperationKind,
-    OperationState, OwnerId, Refusal, RequestHash, Resources, Retention, Step, StopCause,
-    StoreError, Submission, Submitted, Timestamp, Usage, async_trait,
+    AuditAction, AuditEvent, DataDisk, DesiredState, DiskDisposal, Effects, Environment,
+    EnvironmentId, Failure, IdempotencyKey, LifecycleStore, ObservedState, Operation, OperationId,
+    OperationKind, OperationState, OwnerId, Refusal, RequestHash, Resources, Retention, Step,
+    StopCause, StoreError, Submission, SubmitError, Submitted, Timestamp, Usage, async_trait,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -87,16 +87,27 @@ macro_rules! unfinished {
 
 #[async_trait]
 impl LifecycleStore for SqliteStore {
-    async fn submit(&self, submission: Submission) -> Result<Submitted, StoreError> {
+    async fn submit(&self, submission: Submission) -> Result<Submitted, SubmitError> {
         let mut tx = self.begin_tx().await?;
+        // A refusal returns here, and dropping the transaction rolls it back.
         let submitted = submit(&mut tx, submission).await?;
         match submitted {
-            Submitted::New(_) => tx.commit().await.map_err(StoreError::backend)?,
-            Submitted::Existing(_) | Submitted::Refused(_) => {
-                tx.rollback().await.map_err(StoreError::backend)?;
-            }
+            Submitted::New(_) => tx.commit().await,
+            Submitted::Existing(_) => tx.rollback().await,
         }
+        .map_err(StoreError::backend)?;
         Ok(submitted)
+    }
+
+    async fn find_environment(&self, id: EnvironmentId) -> Result<Option<Environment>, StoreError> {
+        sqlx::query(concat!(environment_select!(), " WHERE e.id = ?"))
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(StoreError::backend)?
+            .as_ref()
+            .map(read_environment)
+            .transpose()
     }
 
     async fn environment(
@@ -208,12 +219,12 @@ impl LifecycleStore for SqliteStore {
     async fn finish(
         &self,
         id: OperationId,
-        finish: Finish,
+        outcome: Result<(), Failure>,
         at: Timestamp,
     ) -> Result<(), StoreError> {
         let mut tx = self.begin_tx().await?;
         let (target, kind) = target_and_kind(&mut tx, id, Needs::Running).await?;
-        let effects = finish.effects(&kind);
+        let effects = Effects::of(&kind, &outcome);
         sqlx::query("UPDATE operations SET state_name = ?, state = ?, updated_at = ? WHERE id = ?")
             .bind(name(&effects.operation)?)
             .bind(json(&effects.operation)?)
@@ -260,8 +271,13 @@ impl LifecycleStore for SqliteStore {
         .collect()
     }
 
-    async fn stop_lost(&self, id: EnvironmentId, at: Timestamp) -> Result<bool, StoreError> {
-        let stopped = ObservedState::Stopped {
+    async fn stop_lost(
+        &self,
+        id: EnvironmentId,
+        at: Timestamp,
+    ) -> Result<Option<Environment>, StoreError> {
+        let mut tx = self.begin_tx().await?;
+        let observed = ObservedState::Stopped {
             cause: Some(StopCause::VmLost),
         };
         let done = sqlx::query(concat!(
@@ -272,13 +288,26 @@ impl LifecycleStore for SqliteStore {
             unfinished!(),
             ")"
         ))
-        .bind(json(&stopped)?)
+        .bind(json(&observed)?)
         .bind(at.as_microsecond())
         .bind(id.to_string())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(StoreError::backend)?;
-        Ok(done.rows_affected() > 0)
+        let stopped = if done.rows_affected() == 0 {
+            None
+        } else {
+            sqlx::query(concat!(environment_select!(), " WHERE e.id = ?"))
+                .bind(id.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(StoreError::backend)?
+                .as_ref()
+                .map(read_environment)
+                .transpose()?
+        };
+        tx.commit().await.map_err(StoreError::backend)?;
+        Ok(stopped)
     }
 
     async fn audit(&self, owner: &OwnerId) -> Result<Vec<AuditEvent>, StoreError> {
@@ -305,7 +334,7 @@ impl LifecycleStore for SqliteStore {
     }
 }
 
-async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submitted, StoreError> {
+async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submitted, SubmitError> {
     if let Some(key) = &s.idempotency_key {
         let earlier = sqlx::query(concat!(
             operation_select!(),
@@ -319,11 +348,11 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
         .map_err(StoreError::backend)?;
         if let Some(row) = earlier {
             let earlier = read_operation(&row)?;
-            return Ok(if earlier.request_hash == s.request_hash {
-                Submitted::Existing(earlier)
+            return if earlier.request_hash == s.request_hash {
+                Ok(Submitted::Existing(earlier))
             } else {
-                Submitted::Refused(Refusal::KeyConflict)
-            });
+                Err(Refusal::KeyConflict.into())
+            };
         }
     }
 
@@ -340,7 +369,7 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
             .await
             .map_err(StoreError::backend)?;
             if taken.is_some() {
-                return Ok(Submitted::Refused(Refusal::NameTaken));
+                return Err(Refusal::NameTaken.into());
             }
             let added = Usage {
                 environments: 1,
@@ -349,7 +378,7 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
                 disk_gib: params.resources.disk.get().into(),
             };
             if let Err(refusal) = s.limits.check(usage(tx).await?, added) {
-                return Ok(Submitted::Refused(refusal));
+                return Err(refusal.into());
             }
             sqlx::query(
                 "INSERT INTO environments (id, owner, name, image, profile, vcpus, memory_mib, \
@@ -382,12 +411,16 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
         }
         kind => {
             let Some(environment) = environment(tx, &s.owner, s.target).await? else {
-                return Ok(Submitted::Refused(Refusal::NotFound));
+                return Err(Refusal::NotFound.into());
             };
-            let purging_retained = matches!(kind, OperationKind::Delete { purge: true })
-                && environment.disk.retention == Retention::Retained;
+            let purging_retained = matches!(
+                kind,
+                OperationKind::Delete {
+                    disk: DiskDisposal::Purge
+                }
+            ) && environment.disk.retention == Retention::Retained;
             if environment.desired == DesiredState::Deleted && !purging_retained {
-                return Ok(Submitted::Refused(Refusal::Deleted));
+                return Err(Refusal::Deleted.into());
             }
             let desired = match kind {
                 OperationKind::Stop => DesiredState::Stopped,

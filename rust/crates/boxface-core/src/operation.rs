@@ -46,9 +46,19 @@ pub enum OperationKind {
     Stop,
     /// Deletes it.
     Delete {
-        /// Removes its data disk too, instead of keeping it.
-        purge: bool,
+        /// What becomes of its data disk.
+        disk: DiskDisposal,
     },
+}
+
+/// What a delete does with the environment's data disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskDisposal {
+    /// Keeps it, retained, until it is purged.
+    Retain,
+    /// Removes it.
+    Purge,
 }
 
 /// What a new environment is made from.
@@ -83,7 +93,12 @@ impl OperationKind {
             Self::Create(_) => &[CreateDisk, CreateNetwork, StartVm, WaitReady],
             Self::Start => &[CreateNetwork, StartVm, WaitReady],
             Self::Stop => &[StopVm, RemoveNetwork],
-            Self::Delete { .. } => &[StopVm, RemoveNetwork, PurgeDisk],
+            Self::Delete {
+                disk: DiskDisposal::Retain,
+            } => &[StopVm, RemoveNetwork],
+            Self::Delete {
+                disk: DiskDisposal::Purge,
+            } => &[StopVm, RemoveNetwork, PurgeDisk],
         }
     }
 
@@ -129,7 +144,7 @@ pub enum Step {
     StopVm,
     /// Removes the VM's network.
     RemoveNetwork,
-    /// Removes the data disk, when the delete was asked to purge it.
+    /// Removes the data disk: a delete asked to purge it.
     PurgeDisk,
 }
 
@@ -228,7 +243,12 @@ mod tests {
 
     #[test]
     fn step_names_read_back() {
-        for kind in [OperationKind::Start, OperationKind::Delete { purge: true }] {
+        for kind in [
+            OperationKind::Start,
+            OperationKind::Delete {
+                disk: DiskDisposal::Purge,
+            },
+        ] {
             for step in kind.steps() {
                 assert_eq!(Step::from_name(step.name()), Some(*step));
             }

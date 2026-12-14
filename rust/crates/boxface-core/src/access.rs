@@ -9,8 +9,6 @@ use crate::{Environment, OwnerId};
 pub struct Principal {
     /// Whose resources a create makes, and whose limits apply.
     pub owner: OwnerId,
-    /// Whether they may manage images, profiles, templates and the host's limits.
-    pub admin: bool,
 }
 
 /// What a principal may do with an environment that isn't theirs.

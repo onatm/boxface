@@ -13,7 +13,7 @@ Each crate is added in the phase that builds it.
 | [`boxface-proto`](crates/boxface-proto) | The [guest protocol](docs/guest-protocol.md): gRPC services over vsock, and checked values | built |
 | [`boxface-guest`](crates/boxface-guest) | The [guest agent](docs/guest-agent.md): a static binary in the image that runs commands, reads and writes files, and relays ports | built |
 | [`boxface-client`](crates/boxface-client) | The host's side of the guest protocol: a typed client | built |
-| [`boxface-core`](crates/boxface-core) | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | built in part: the types and `LifecycleStore` |
+| [`boxface-core`](crates/boxface-core) | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | built in part: the lifecycle, without the catalog |
 | [`boxface-store`](crates/boxface-store) | Store backends: SQLite and Postgres | built in part: SQLite |
 | `boxface-identity` | Who sent a request: local, Tailscale, an auth server's tokens; grants | planned |
 | `boxface-secrets` | Encrypted secrets and their bindings | planned |
@@ -23,7 +23,7 @@ Each crate is added in the phase that builds it.
 | `boxface` | The server: reads its configuration and composes the pieces | planned |
 | `boxfacectl` | The CLI | planned |
 | [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
-| [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store checks (`StoreChecks`); a fake worker backend later | built in part |
+| [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store checks (`StoreChecks`), a fake worker (`FakeWorker`) | built in part |
 
 ## Documentation
 

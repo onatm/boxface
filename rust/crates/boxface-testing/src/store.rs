@@ -3,10 +3,11 @@
 use std::future::Future;
 
 use boxface_core::{
-    AuditAction, CreateParams, DesiredState, DiskGib, EnvironmentId, EnvironmentName, Finish,
-    IdempotencyKey, ImageId, LifecycleStore, Limits, MemoryMib, ObservedState, Operation,
-    OperationError, OperationKind, OperationState, OwnerId, Refusal, RequestHash, Resource,
-    Resources, Retention, Step, StopCause, StoreError, Submission, Submitted, Timestamp, Vcpus,
+    AuditAction, Cleanup, CreateParams, DesiredState, DiskDisposal, DiskGib, EnvironmentId,
+    EnvironmentName, Failure, IdempotencyKey, ImageId, LifecycleStore, Limits, MemoryMib,
+    ObservedState, Operation, OperationError, OperationKind, OperationState, OwnerId, Refusal,
+    RequestHash, Resource, Resources, Retention, Step, StopCause, StoreError, Submission,
+    SubmitError, Submitted, Timestamp, Vcpus,
 };
 
 /// Runs every check against a store, each on a fresh one from `fresh`.
@@ -41,6 +42,7 @@ checks!(
     a_key_is_scoped_to_its_owner_and_kind,
     names_are_unique_per_owner_until_deleted,
     no_owner_sees_another_owners_environments,
+    an_environment_is_found_by_its_id_alone,
     unfinished_operations_come_back_in_the_order_they_came,
     the_latest_request_sets_the_desired_state,
     steps_are_recorded_once_in_the_order_they_ran,
@@ -124,7 +126,7 @@ fn eq<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Outcome {
     })
 }
 
-fn failed(error: StoreError) -> String {
+fn failed(error: impl std::fmt::Display) -> String {
     format!("the store failed: {error}")
 }
 
@@ -188,14 +190,18 @@ async fn new(store: &impl LifecycleStore, submission: Submission) -> Result<Oper
 }
 
 async fn refused(store: &impl LifecycleStore, submission: Submission) -> Result<Refusal, String> {
-    match store.submit(submission).await.map_err(failed)? {
-        Submitted::Refused(refusal) => Ok(refusal),
+    match store.submit(submission).await {
+        Err(SubmitError::Refused(refusal)) => Ok(refusal),
         other => Err(format!("expected a refusal, got {other:?}")),
     }
 }
 
-/// Runs an operation through to `finish`, recording all its steps.
-async fn run(store: &impl LifecycleStore, operation: &Operation, finish: Finish) -> Outcome {
+/// Runs an operation through to `outcome`, recording all its steps.
+async fn run(
+    store: &impl LifecycleStore,
+    operation: &Operation,
+    outcome: Result<(), Failure>,
+) -> Outcome {
     store.begin(operation.id, now()).await.map_err(failed)?;
     for step in operation.kind.steps() {
         store
@@ -204,7 +210,7 @@ async fn run(store: &impl LifecycleStore, operation: &Operation, finish: Finish)
             .map_err(failed)?;
     }
     store
-        .finish(operation.id, finish, now())
+        .finish(operation.id, outcome, now())
         .await
         .map_err(failed)
 }
@@ -271,7 +277,7 @@ async fn a_key_sent_again_gets_the_same_operation(store: impl LifecycleStore) ->
     let alice = owner("alice");
     let submission = keyed(create(&alice, "dev"), "k1");
     let first = new(&store, submission.clone()).await?;
-    run(&store, &first, Finish::Succeeded).await?;
+    run(&store, &first, Ok(())).await?;
     match store.submit(submission).await.map_err(failed)? {
         Submitted::Existing(again) => {
             eq("the operation", again.id, first.id)?;
@@ -314,17 +320,19 @@ async fn names_are_unique_per_owner_until_deleted(store: impl LifecycleStore) ->
         Refusal::NameTaken,
     )?;
     new(&store, create(&bob, "dev")).await?;
-    run(&store, &created, Finish::Succeeded).await?;
+    run(&store, &created, Ok(())).await?;
     let delete = new(
         &store,
         submission(
             &alice,
             created.target,
-            OperationKind::Delete { purge: false },
+            OperationKind::Delete {
+                disk: DiskDisposal::Retain,
+            },
         ),
     )
     .await?;
-    run(&store, &delete, Finish::Succeeded).await?;
+    run(&store, &delete, Ok(())).await?;
     new(&store, create(&alice, "dev")).await.map(drop)
 }
 
@@ -356,6 +364,21 @@ async fn no_owner_sees_another_owners_environments(store: impl LifecycleStore) -
     )
 }
 
+async fn an_environment_is_found_by_its_id_alone(store: impl LifecycleStore) -> Outcome {
+    let alice = owner("alice");
+    let created = new(&store, create(&alice, "dev")).await?;
+    let found = store
+        .find_environment(created.target)
+        .await
+        .map_err(failed)?;
+    eq("its owner", found.map(|e| e.owner), Some(alice))?;
+    let missing = store
+        .find_environment(EnvironmentId::new())
+        .await
+        .map_err(failed)?;
+    eq("an id no one has", missing, None)
+}
+
 async fn unfinished_operations_come_back_in_the_order_they_came(
     store: impl LifecycleStore,
 ) -> Outcome {
@@ -363,7 +386,7 @@ async fn unfinished_operations_come_back_in_the_order_they_came(
     let a = new(&store, create(&alice, "a")).await?;
     let b = new(&store, create(&bob, "b")).await?;
     let stop = new(&store, submission(&alice, a.target, OperationKind::Stop)).await?;
-    run(&store, &b, Finish::Succeeded).await?;
+    run(&store, &b, Ok(())).await?;
     let ids: Vec<_> = store
         .unfinished()
         .await
@@ -449,7 +472,7 @@ async fn success_leaves_the_environment_as_the_kind_has_it(store: impl Lifecycle
         ObservedState::Starting,
     )?;
     store
-        .finish(created.id, Finish::Succeeded, now())
+        .finish(created.id, Ok(()), now())
         .await
         .map_err(failed)?;
     eq(
@@ -468,10 +491,7 @@ async fn success_leaves_the_environment_as_the_kind_has_it(store: impl Lifecycle
         observed(&store, &created).await?,
         ObservedState::Stopping,
     )?;
-    store
-        .finish(stop.id, Finish::Succeeded, now())
-        .await
-        .map_err(failed)?;
+    store.finish(stop.id, Ok(()), now()).await.map_err(failed)?;
     eq(
         "stopped",
         observed(&store, &created).await?,
@@ -489,11 +509,11 @@ async fn a_failure_cleaned_up_stops_the_environment(store: impl LifecycleStore) 
     let alice = owner("alice");
     let created = new(&store, create(&alice, "dev")).await?;
     let error = step_failed(Step::StartVm);
-    let finish = Finish::Failed {
+    let failure = Failure {
         error: error.clone(),
-        cleaned_up: true,
+        cleanup: Cleanup::Done,
     };
-    run(&store, &created, finish).await?;
+    run(&store, &created, Err(failure)).await?;
     let environment = environment(&store, &created).await?;
     eq(
         "its observed state",
@@ -520,18 +540,18 @@ async fn a_failure_cleaned_up_stops_the_environment(store: impl LifecycleStore) 
 async fn a_failure_not_cleaned_up_leaves_an_error(store: impl LifecycleStore) -> Outcome {
     let alice = owner("alice");
     let created = new(&store, create(&alice, "dev")).await?;
-    run(&store, &created, Finish::Succeeded).await?;
+    run(&store, &created, Ok(())).await?;
     let stop = new(
         &store,
         submission(&alice, created.target, OperationKind::Stop),
     )
     .await?;
     let error = step_failed(Step::StopVm);
-    let finish = Finish::Failed {
+    let failure = Failure {
         error: error.clone(),
-        cleaned_up: false,
+        cleanup: Cleanup::NotDone,
     };
-    run(&store, &stop, finish).await?;
+    run(&store, &stop, Err(failure)).await?;
     let environment = environment(&store, &created).await?;
     eq(
         "its observed state",
@@ -550,11 +570,11 @@ async fn a_failure_not_cleaned_up_leaves_an_error(store: impl LifecycleStore) ->
 async fn finishing_needs_a_running_operation(store: impl LifecycleStore) -> Outcome {
     let alice = owner("alice");
     let created = new(&store, create(&alice, "dev")).await?;
-    let queued = store.finish(created.id, Finish::Succeeded, now()).await;
+    let queued = store.finish(created.id, Ok(()), now()).await;
     ensure(matches!(queued, Err(StoreError::NoOperation(_))), || {
         format!("finishing a queued operation: got {queued:?}")
     })?;
-    run(&store, &created, Finish::Succeeded).await?;
+    run(&store, &created, Ok(())).await?;
     let again = store.begin(created.id, now()).await;
     ensure(matches!(again, Err(StoreError::NoOperation(_))), || {
         format!("beginning a finished operation: got {again:?}")
@@ -563,18 +583,18 @@ async fn finishing_needs_a_running_operation(store: impl LifecycleStore) -> Outc
 
 async fn a_delete_keeps_the_disk_unless_asked_to_purge_it(store: impl LifecycleStore) -> Outcome {
     let alice = owner("alice");
-    for (name, purge, retention) in [
-        ("kept", false, Retention::Retained),
-        ("purged", true, Retention::Purged),
+    for (name, disk, retention) in [
+        ("kept", DiskDisposal::Retain, Retention::Retained),
+        ("purged", DiskDisposal::Purge, Retention::Purged),
     ] {
         let created = new(&store, create(&alice, name)).await?;
-        run(&store, &created, Finish::Succeeded).await?;
+        run(&store, &created, Ok(())).await?;
         let delete = new(
             &store,
-            submission(&alice, created.target, OperationKind::Delete { purge }),
+            submission(&alice, created.target, OperationKind::Delete { disk }),
         )
         .await?;
-        run(&store, &delete, Finish::Succeeded).await?;
+        run(&store, &delete, Ok(())).await?;
         let environment = environment(&store, &created).await?;
         eq(
             "the environment",
@@ -593,15 +613,26 @@ async fn a_delete_keeps_the_disk_unless_asked_to_purge_it(store: impl LifecycleS
 async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleStore) -> Outcome {
     let alice = owner("alice");
     let created = new(&store, create(&alice, "dev")).await?;
-    run(&store, &created, Finish::Succeeded).await?;
+    run(&store, &created, Ok(())).await?;
     let target = created.target;
     let delete = new(
         &store,
-        submission(&alice, target, OperationKind::Delete { purge: false }),
+        submission(
+            &alice,
+            target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Retain,
+            },
+        ),
     )
     .await?;
-    run(&store, &delete, Finish::Succeeded).await?;
-    for kind in [OperationKind::Start, OperationKind::Delete { purge: false }] {
+    run(&store, &delete, Ok(())).await?;
+    for kind in [
+        OperationKind::Start,
+        OperationKind::Delete {
+            disk: DiskDisposal::Retain,
+        },
+    ] {
         let refusal = refused(&store, submission(&alice, target, kind)).await?;
         eq(
             "a request for a deleted environment",
@@ -611,10 +642,16 @@ async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleSt
     }
     let purge = new(
         &store,
-        submission(&alice, target, OperationKind::Delete { purge: true }),
+        submission(
+            &alice,
+            target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Purge,
+            },
+        ),
     )
     .await?;
-    run(&store, &purge, Finish::Succeeded).await?;
+    run(&store, &purge, Ok(())).await?;
     eq(
         "the disk",
         environment(&store, &created).await?.disk.retention,
@@ -622,7 +659,13 @@ async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleSt
     )?;
     let again = refused(
         &store,
-        submission(&alice, target, OperationKind::Delete { purge: true }),
+        submission(
+            &alice,
+            target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Purge,
+            },
+        ),
     )
     .await?;
     eq("purging again", again, Refusal::Deleted)
@@ -640,7 +683,7 @@ async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {
         ..create(&alice, name)
     };
     let first = new(&store, within("a")).await?;
-    run(&store, &first, Finish::Succeeded).await?;
+    run(&store, &first, Ok(())).await?;
     new(&store, within("b")).await?;
     eq(
         "a third environment",
@@ -654,10 +697,16 @@ async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {
     // A deleted environment no longer counts, but its retained disk still does.
     let delete = new(
         &store,
-        submission(&alice, first.target, OperationKind::Delete { purge: false }),
+        submission(
+            &alice,
+            first.target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Retain,
+            },
+        ),
     )
     .await?;
-    run(&store, &delete, Finish::Succeeded).await?;
+    run(&store, &delete, Ok(())).await?;
     eq(
         "with a retained disk",
         refused(&store, within("c")).await?,
@@ -669,19 +718,25 @@ async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {
     )?;
     let purge = new(
         &store,
-        submission(&alice, first.target, OperationKind::Delete { purge: true }),
+        submission(
+            &alice,
+            first.target,
+            OperationKind::Delete {
+                disk: DiskDisposal::Purge,
+            },
+        ),
     )
     .await?;
-    run(&store, &purge, Finish::Succeeded).await?;
+    run(&store, &purge, Ok(())).await?;
     new(&store, within("c")).await.map(drop)
 }
 
 async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleStore) -> Outcome {
     let alice = owner("alice");
     let idle = new(&store, create(&alice, "idle")).await?;
-    run(&store, &idle, Finish::Succeeded).await?;
+    run(&store, &idle, Ok(())).await?;
     let busy = new(&store, create(&alice, "busy")).await?;
-    run(&store, &busy, Finish::Succeeded).await?;
+    run(&store, &busy, Ok(())).await?;
     new(&store, submission(&alice, busy.target, OperationKind::Stop)).await?;
     new(&store, create(&alice, "pending")).await?;
 
@@ -694,7 +749,11 @@ async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleS
         .collect();
     eq("the idle running environments", running, vec![idle.target])?;
     let stopped = store.stop_lost(idle.target, now()).await.map_err(failed)?;
-    eq("stopping the idle one", stopped, true)?;
+    eq(
+        "stopping the idle one",
+        stopped.map(|e| e.id),
+        Some(idle.target),
+    )?;
     let environment = environment(&store, &idle).await?;
     eq(
         "its observed state",
@@ -709,9 +768,9 @@ async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleS
         DesiredState::Stopped,
     )?;
     let stopped = store.stop_lost(busy.target, now()).await.map_err(failed)?;
-    eq("stopping one with an operation to run", stopped, false)?;
+    eq("stopping one with an operation to run", stopped, None)?;
     let stopped = store.stop_lost(idle.target, now()).await.map_err(failed)?;
-    eq("stopping a stopped one", stopped, false)
+    eq("stopping a stopped one", stopped, None)
 }
 
 async fn every_request_is_audited(store: impl LifecycleStore) -> Outcome {
