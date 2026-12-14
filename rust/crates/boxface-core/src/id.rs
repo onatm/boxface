@@ -1,5 +1,5 @@
-//! Ids and the values checked once, where they enter: an environment's name, an owner, an
-//! idempotency key and a request's hash.
+//! Ids and the values checked once, where they enter: an image's digest, an environment's name,
+//! an owner, an idempotency key and a request's hash.
 
 use std::fmt;
 use std::str::FromStr;
@@ -75,15 +75,67 @@ uuid_id!(
     "operation id"
 );
 uuid_id!(
-    /// An image's id. Core takes it as given: images are the catalog's.
-    ImageId,
-    "image id"
-);
-uuid_id!(
     /// A profile revision's id. Core takes it as given: profiles are the catalog's.
     ProfileRevisionId,
     "profile revision id"
 );
+
+/// An image's id, which is what it holds: `sha256:` and 64 lowercase hex digits, the hash of
+/// each of its files' names, a newline, and their contents, in order. Two images with the same
+/// files are one image, so every host gives them one id. Core takes it as given: images are
+/// the catalog's.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ImageId(String);
+
+impl ImageId {
+    /// The id as text, `sha256:` and the hex digits.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The 64 hex digits alone: the name of the image's directory.
+    pub fn hex(&self) -> &str {
+        self.0.get("sha256:".len()..).unwrap_or_default()
+    }
+}
+
+impl TryFrom<String> for ImageId {
+    type Error = InvalidValue;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let hex = value.strip_prefix("sha256:");
+        if !hex.is_some_and(|hex| {
+            hex.len() == 64 && hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+        }) {
+            return Err(InvalidValue::new(
+                "image id",
+                "must be sha256: and 64 lowercase hex digits",
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl FromStr for ImageId {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
+    }
+}
+
+impl From<ImageId> for String {
+    fn from(id: ImageId) -> Self {
+        id.0
+    }
+}
+
+impl fmt::Display for ImageId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// Whose a resource is. Core never looks an owner up: with no users there is one, with an OIDC
 /// identity it is the issuer and subject, and in an app it is whatever the app's identity says.
@@ -299,6 +351,16 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn an_image_id_is_a_sha256_digest() {
+        let hex = "0a".repeat(32);
+        let id = ImageId::try_from(format!("sha256:{hex}")).unwrap();
+        assert_eq!(id.hex(), hex);
+        assert!(ImageId::try_from(hex.clone()).is_err());
+        assert!(ImageId::try_from(format!("sha256:{}", "0A".repeat(32))).is_err());
+        assert!(ImageId::try_from(format!("sha256:{}", &hex[1..])).is_err());
+    }
 
     #[test]
     fn names_follow_the_rule() {

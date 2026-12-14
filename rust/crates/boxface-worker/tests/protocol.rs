@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use boxface_catalog::{ImageWorker, ImportSource, StagedImage};
 use boxface_core::{
     DataDisk, DesiredState, DiskGib, DiskId, Environment, EnvironmentId, EnvironmentName, ImageId,
     ObservedState, OwnerId, ProfileRevisionId, Resources, Retention, Step, Timestamp, Worker,
@@ -20,6 +21,11 @@ use boxface_worker::{
 };
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
+
+/// The image the fake imports.
+fn image_id() -> ImageId {
+    format!("sha256:{}", "ab".repeat(32)).parse().unwrap()
+}
 
 /// What the fake backend was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +40,8 @@ enum Call {
     StartBuild(BuildSpec),
     RemoveProfileDrive(ProfileRevisionId),
     RemoveBuildCache(OwnerId),
+    ImportImage(ImportSource),
+    RemoveImage(ImageId),
 }
 
 #[derive(Clone, Default)]
@@ -111,6 +119,19 @@ impl Backend for Fake {
     async fn remove_build_cache(&self, owner: &OwnerId) -> Result<(), BackendError> {
         self.record(Call::RemoveBuildCache(owner.clone()))
     }
+    async fn staged_images(&self) -> Result<Vec<StagedImage>, BackendError> {
+        Ok(vec![StagedImage {
+            source: ImportSource::try_from("base").unwrap(),
+            bytes: 2 << 30,
+        }])
+    }
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, BackendError> {
+        self.record(Call::ImportImage(source.clone()))?;
+        Ok(image_id())
+    }
+    async fn remove_image(&self, image: &ImageId) -> Result<(), BackendError> {
+        self.record(Call::RemoveImage(image.clone()))
+    }
     async fn storage(&self) -> Result<Storage, BackendError> {
         Ok(Storage {
             total: 80 << 30,
@@ -168,7 +189,7 @@ fn environment(profile: Option<ProfileRevisionId>) -> Environment {
         id: EnvironmentId::new(),
         owner: OwnerId::try_from("alice").unwrap(),
         name: EnvironmentName::try_from("dev").unwrap(),
-        image: ImageId::new(),
+        image: image_id(),
         profile,
         resources: Resources {
             vcpus: 2.try_into().unwrap(),
@@ -301,6 +322,24 @@ fn build(dotfiles: Option<Dotfiles>) -> BuildSpec {
         memory: 2048.try_into().unwrap(),
         timeout: Duration::from_secs(1800),
     }
+}
+
+#[tokio::test]
+async fn image_calls_come_through_whole() {
+    let served = serve(|uid| Peers::uids([uid]));
+    let client = client(&served.socket);
+    let staged = client.staged_images().await.unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged[0].source.as_str(), "base");
+    assert_eq!(staged[0].bytes, 2 << 30);
+    let source = ImportSource::try_from("base").unwrap();
+    let image = client.import_image(&source).await.unwrap();
+    assert_eq!(image, image_id());
+    client.remove_image(&image).await.unwrap();
+    assert_eq!(
+        served.fake.calls(),
+        vec![Call::ImportImage(source), Call::RemoveImage(image)]
+    );
 }
 
 #[tokio::test]

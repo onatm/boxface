@@ -13,12 +13,14 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+boxface-catalog.workspace = true
 boxface-core.workspace = true
 hyper-util = { workspace = true, features = ["tokio"] }
 nix = { workspace = true, features = ["fs", "user"] }
 prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = { workspace = true, features = ["net"] }

@@ -1,5 +1,6 @@
 // The worker's protocol: what Boxface asks of the root process that runs VMs, networks and
-// disks, over a Unix socket. Ids are UUIDs in their hyphenated text form.
+// disks, over a Unix socket. Ids are UUIDs in their hyphenated text form, except an image's,
+// which is its digest: sha256: and 64 lowercase hex digits.
 syntax = "proto3";
 
 package boxface.worker.v1;
@@ -35,6 +36,13 @@ service Worker {
   rpc RemoveBuildCache(OwnerRequest) returns (Done);
   // How the state directory's filesystem is used.
   rpc Storage(StorageRequest) returns (StorageResponse);
+  // The complete images staged in the imports directory.
+  rpc StagedImages(StagedImagesRequest) returns (StagedImagesResponse);
+  // Copies a staged image into the images directory, hashing it, and returns its id, its
+  // digest. Done already if the images directory has it. The staged directory is left.
+  rpc ImportImage(ImportImageRequest) returns (ImportImageResponse);
+  // Removes an image from the images directory. Done already if it is gone.
+  rpc RemoveImage(ImageRequest) returns (Done);
 }
 
 message Done {}
@@ -147,6 +155,32 @@ message OwnerRequest {
 }
 
 message StorageRequest {}
+
+message StagedImagesRequest {}
+
+message StagedImage {
+  // Its directory in the imports directory.
+  string source = 1;
+  // The size of its files.
+  uint64 bytes = 2;
+}
+
+message StagedImagesResponse {
+  repeated StagedImage images = 1;
+}
+
+message ImportImageRequest {
+  string source = 1;
+}
+
+message ImportImageResponse {
+  // Its id: sha256: and the hex digest of each file's name, a newline, and its contents.
+  string image = 1;
+}
+
+message ImageRequest {
+  string image = 1;
+}
 
 // Bytes.
 message StorageResponse {

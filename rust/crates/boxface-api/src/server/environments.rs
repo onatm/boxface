@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 
+use axum::extract::FromRef;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -9,20 +10,34 @@ use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use boxface_catalog::{Catalog, Choice, Template};
 use boxface_core::{
-    Boxface, CreateParams, CreateRequest, EnvironmentId, IdempotencyKey, Operation, OperationId,
-    Progress, Resources, Role,
+    Boxface, CreateRequest, EnvironmentId, Error, IdempotencyKey, Operation, OperationId, Progress,
+    Refusal, Role,
 };
 use futures_util::Stream;
 
-use super::Failure;
+use super::{Failure, Named, catalog_failure};
 use crate::Caller;
 use crate::wire::{
     ApiError, CreateEnvironment, DeleteQuery, EnvironmentView, ErrorBody, ErrorCode,
     IDEMPOTENCY_KEY, OperationView, StepDone,
 };
 
-pub(super) fn router(boxface: Boxface) -> Router {
+/// What the routes need: core, and the catalog for a create.
+#[derive(Clone)]
+struct Lifecycle {
+    boxface: Boxface,
+    catalog: Catalog,
+}
+
+impl FromRef<Lifecycle> for Boxface {
+    fn from_ref(lifecycle: &Lifecycle) -> Self {
+        lifecycle.boxface.clone()
+    }
+}
+
+pub(super) fn router(boxface: Boxface, catalog: Catalog) -> Router {
     Router::new()
         .route("/v1/environments", post(create).get(list))
         .route("/v1/environments/{id}", get(environment).delete(delete))
@@ -30,7 +45,7 @@ pub(super) fn router(boxface: Boxface) -> Router {
         .route("/v1/environments/{id}/stop", post(stop))
         .route("/v1/operations/{id}", get(operation))
         .route("/v1/operations/{id}/events", get(events))
-        .with_state(boxface)
+        .with_state(Lifecycle { boxface, catalog })
 }
 
 fn invalid(message: impl Into<String>) -> Failure {
@@ -66,27 +81,46 @@ fn id<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, Failure> {
         .map_err(|_| invalid(format!("{raw:?} isn't {what}")))
 }
 
+/// Fills in what the body leaves out from the catalog, then creates.
 async fn create(
-    State(boxface): State<Boxface>,
+    State(Lifecycle { boxface, catalog }): State<Lifecycle>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     body: Result<Json<CreateEnvironment>, JsonRejection>,
 ) -> Result<Response, Failure> {
     let Json(body) = body.map_err(|e| invalid(e.body_text()))?;
-    let request = CreateRequest {
-        params: CreateParams {
-            name: body.name,
+    let idempotency_key = key(&headers)?;
+    let choice = Choice {
+        name: body.name,
+        template: body.template,
+        given: Template {
             image: body.image,
-            profile: body.profile,
-            resources: Resources {
-                vcpus: body.vcpus,
-                memory: body.memory_mib,
-                disk: body.disk_gib,
-            },
+            vcpus: body.vcpus,
+            memory_mib: body.memory_mib,
+            disk_gib: body.disk_gib,
         },
-        idempotency_key: key(&headers)?,
+        profile: body.profile,
     };
-    Ok(accepted(boxface.create(&caller.principal, request).await?))
+    let params = catalog
+        .resolve(&caller.principal, choice)
+        .await
+        .map_err(|e| catalog_failure(e, Named::InBody))?;
+    let request = CreateRequest {
+        params,
+        idempotency_key,
+    };
+    match boxface.create(&caller.principal, request).await {
+        Ok(operation) => Ok(accepted(operation)),
+        // Core compares what was filled in, which a template or alias changed since may make
+        // differ from the first request even when the body is the same.
+        Err(Error::Refused(Refusal::KeyConflict)) => Err(Failure(ApiError::new(
+            ErrorCode::IdempotencyConflict,
+            "the idempotency key was used before with another request, as filled in from the \
+             templates and aliases then: this one differs, or a template or alias it uses \
+             changed since",
+        ))),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn list(

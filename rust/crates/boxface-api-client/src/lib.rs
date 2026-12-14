@@ -20,9 +20,11 @@ use std::time::Duration;
 
 use boxface_api::wire::{
     ApiError, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
-    IDEMPOTENCY_KEY, OperationEvent, OperationView, StepDone,
+    IDEMPOTENCY_KEY, ImageView, ImportImage, OperationEvent, OperationView, PointAlias,
+    StagedImageView, StepDone, TemplateView,
 };
-use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, OperationId};
+use boxface_catalog::{ImageAlias, ImportSource, Template, TemplateName};
+use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 
@@ -165,6 +167,90 @@ impl ApiClient {
         json(with_key(request, key)).await
     }
 
+    /// The host's images, oldest first.
+    pub async fn images(&self) -> Result<Vec<ImageView>, ClientError> {
+        json(self.request(Method::GET, "/v1/images")?).await
+    }
+
+    /// The images staged in the worker's imports directory. For the host's admin.
+    pub async fn staged_images(&self) -> Result<Vec<StagedImageView>, ClientError> {
+        json(self.request(Method::GET, "/v1/images/staged")?).await
+    }
+
+    /// Imports the image staged at `source`. For the host's admin.
+    pub async fn import_image(&self, source: &ImportSource) -> Result<Imported, ClientError> {
+        let request = self
+            .request(Method::POST, "/v1/images")?
+            .json(&ImportImage {
+                source: source.clone(),
+            });
+        let response = send(request).await?;
+        let created = response.status() == reqwest::StatusCode::CREATED;
+        let bytes = response.bytes().await.map_err(ClientError::Transport)?;
+        let image =
+            serde_json::from_slice(&bytes).map_err(|e| ClientError::Decode(e.to_string()))?;
+        Ok(if created {
+            Imported::New(image)
+        } else {
+            Imported::Existing(image)
+        })
+    }
+
+    /// Removes an image no alias points to and no environment uses. For the host's admin.
+    pub async fn remove_image(&self, id: &ImageId) -> Result<(), ClientError> {
+        send(self.request(Method::DELETE, &format!("/v1/images/{id}"))?).await?;
+        Ok(())
+    }
+
+    /// Points `alias` to an image, made or moved. For the host's admin.
+    pub async fn point_alias(
+        &self,
+        alias: &ImageAlias,
+        image: &ImageId,
+    ) -> Result<(), ClientError> {
+        let request = self
+            .request(Method::PUT, &format!("/v1/image-aliases/{alias}"))?
+            .json(&PointAlias {
+                image: image.clone(),
+            });
+        send(request).await?;
+        Ok(())
+    }
+
+    /// Removes `alias`. For the host's admin.
+    pub async fn remove_alias(&self, alias: &ImageAlias) -> Result<(), ClientError> {
+        send(self.request(Method::DELETE, &format!("/v1/image-aliases/{alias}"))?).await?;
+        Ok(())
+    }
+
+    /// The caller's templates, by name.
+    pub async fn templates(&self) -> Result<Vec<TemplateView>, ClientError> {
+        json(self.request(Method::GET, "/v1/templates")?).await
+    }
+
+    /// One of the caller's templates.
+    pub async fn template(&self, name: &TemplateName) -> Result<TemplateView, ClientError> {
+        json(self.request(Method::GET, &format!("/v1/templates/{name}"))?).await
+    }
+
+    /// Saves one of the caller's templates, made or replaced.
+    pub async fn save_template(
+        &self,
+        name: &TemplateName,
+        template: &Template,
+    ) -> Result<TemplateView, ClientError> {
+        let request = self
+            .request(Method::PUT, &format!("/v1/templates/{name}"))?
+            .json(template);
+        json(request).await
+    }
+
+    /// Removes one of the caller's templates.
+    pub async fn remove_template(&self, name: &TemplateName) -> Result<(), ClientError> {
+        send(self.request(Method::DELETE, &format!("/v1/templates/{name}"))?).await?;
+        Ok(())
+    }
+
     /// One of the caller's operations.
     pub async fn operation(&self, id: OperationId) -> Result<OperationView, ClientError> {
         json(self.request(Method::GET, &format!("/v1/operations/{id}"))?).await
@@ -233,6 +319,15 @@ async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, ClientE
         .await
         .map_err(ClientError::Transport)?;
     serde_json::from_slice(&bytes).map_err(|e| ClientError::Decode(e.to_string()))
+}
+
+/// What [`ApiClient::import_image`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Imported {
+    /// The image is new.
+    New(ImageView),
+    /// The host had an image with its digest already: this one.
+    Existing(ImageView),
 }
 
 /// An operation's events, from [`ApiClient::events`].

@@ -6,8 +6,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use boxface_catalog::{ImageWorker, ImportSource, StagedImage};
 use boxface_core::{
-    DiskGib, DiskId, Environment, EnvironmentId, OwnerId, ProfileRevisionId, Step, Worker,
+    DiskGib, DiskId, Environment, EnvironmentId, ImageId, OwnerId, ProfileRevisionId, Step, Worker,
     WorkerError,
 };
 use hyper_util::rt::TokioIo;
@@ -20,7 +21,8 @@ use crate::{
     BuildFailure, BuildReport, BuildSpec, BuildState, Inventory, Storage, VmSpec, VmState, v1,
 };
 
-/// A client of a worker over its Unix socket.
+/// A client of a worker over its Unix socket. It is the lifecycle's `Worker` and the
+/// catalog's `ImageWorker`.
 ///
 /// It connects when first called and again whenever the connection breaks, so it can be made
 /// before the worker is up. A worker that can't be reached is
@@ -317,6 +319,57 @@ fn environment_request(environment: EnvironmentId) -> v1::EnvironmentRequest {
 
 /// A worker that couldn't be reached is unavailable, and may be tried again; anything else it
 /// answers is a failure.
+#[async_trait]
+impl ImageWorker for WorkerClient {
+    async fn staged_images(&self) -> Result<Vec<StagedImage>, WorkerError> {
+        let response = self
+            .inner
+            .clone()
+            .staged_images(v1::StagedImagesRequest {})
+            .await
+            .map_err(error)?
+            .into_inner();
+        response
+            .images
+            .into_iter()
+            .map(|image| {
+                Ok(StagedImage {
+                    source: ImportSource::try_from(image.source.as_str())
+                        .map_err(|_| answer(format!("source {:?}", image.source)))?,
+                    bytes: image.bytes,
+                })
+            })
+            .collect()
+    }
+
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, WorkerError> {
+        let request = v1::ImportImageRequest {
+            source: source.as_str().to_owned(),
+        };
+        let image = self
+            .inner
+            .clone()
+            .import_image(request)
+            .await
+            .map_err(error)?
+            .into_inner()
+            .image;
+        parse(&image)
+    }
+
+    async fn remove_image(&self, image: &ImageId) -> Result<(), WorkerError> {
+        let request = v1::ImageRequest {
+            image: image.to_string(),
+        };
+        self.inner
+            .clone()
+            .remove_image(request)
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+}
+
 fn error(status: Status) -> WorkerError {
     match status.code() {
         Code::Unavailable => WorkerError::Unavailable(status.message().to_owned()),

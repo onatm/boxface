@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use boxface_catalog::{ImportSource, StagedImage};
 use boxface_core::{
     DiskGib, DiskId, Environment, EnvironmentId, ImageId, MemoryMib, OwnerId, ProfileRevisionId,
     Vcpus,
@@ -58,6 +59,17 @@ pub trait Backend: Send + Sync + 'static {
 
     /// How the state directory's filesystem is used.
     async fn storage(&self) -> Result<Storage, BackendError>;
+
+    /// The complete images in the imports directory.
+    async fn staged_images(&self) -> Result<Vec<StagedImage>, BackendError>;
+
+    /// Copies the image staged at `source` into the images directory, hashing it, and returns
+    /// its id, its digest. Done already if the images directory has it. The staged directory
+    /// is left as it was.
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, BackendError>;
+
+    /// Removes an image from the images directory. Done already if it is gone.
+    async fn remove_image(&self, image: &ImageId) -> Result<(), BackendError>;
 }
 
 /// A call the backend didn't do, with why, as the caller will read it.
@@ -94,7 +106,7 @@ impl From<&Environment> for VmSpec {
         Self {
             environment: environment.id,
             disk: environment.disk.id,
-            image: environment.image,
+            image: environment.image.clone(),
             profile: environment.profile,
             vcpus: environment.resources.vcpus,
             memory: environment.resources.memory,

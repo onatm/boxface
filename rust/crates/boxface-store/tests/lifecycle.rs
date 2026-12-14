@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use boxface_core::{
     Access, AccessError, AuditAction, Boxface, BoxfaceBuilder, CreateParams, CreateRequest,
-    DesiredState, DiskDisposal, Environment, EnvironmentName, Error, IdempotencyKey, ImageId,
-    Limits, NoSharing, ObservedState, Operation, OperationError, OperationId, OperationState,
-    OwnerId, Principal, Progress, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
+    DesiredState, DiskDisposal, Environment, EnvironmentName, Error, IdempotencyKey, Limits,
+    NoSharing, ObservedState, Operation, OperationError, OperationId, OperationState, OwnerId,
+    Principal, Progress, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
 };
 use boxface_store::SqliteStore;
 use boxface_testing::FakeWorker;
@@ -23,7 +23,7 @@ fn request(name: &str) -> CreateRequest {
     CreateRequest {
         params: CreateParams {
             name: EnvironmentName::try_from(name).unwrap(),
-            image: ImageId::new(),
+            image: boxface_testing::image_id(0),
             profile: None,
             resources: Resources {
                 vcpus: 2.try_into().unwrap(),

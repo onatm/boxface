@@ -4,6 +4,9 @@
 //! The shapes are the API's own, made from core's types at the edge, so core can change
 //! without changing what clients see.
 
+use boxface_catalog::{
+    Image, ImageAlias, ImageRef, ImportSource, NamedTemplate, StagedImage, Template, TemplateName,
+};
 use boxface_core::{
     DataDisk, DesiredState, DiskDisposal, DiskGib, DiskId, Environment, EnvironmentId,
     EnvironmentName, IdempotencyKey, ImageId, Limits, MemoryMib, ObservedState, Operation,
@@ -21,17 +24,124 @@ pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
 pub struct CreateEnvironment {
     /// Its name, unique among the owner's environments that aren't deleted.
     pub name: EnvironmentName,
-    /// The image it boots.
-    pub image: ImageId,
+    /// The template that fills in what the request leaves out, before the owner's `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateName>,
+    /// The image it boots: an id, or an alias looked up now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageRef>,
     /// The profile drive it has, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileRevisionId>,
     /// Its vCPUs.
-    pub vcpus: Vcpus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vcpus: Option<Vcpus>,
     /// Its memory.
-    pub memory_mib: MemoryMib,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<MemoryMib>,
     /// Its data disk's size.
-    pub disk_gib: DiskGib,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_gib: Option<DiskGib>,
+}
+
+/// An image the host has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageView {
+    /// Its id, which is its digest.
+    pub id: ImageId,
+    /// When it was imported.
+    pub created_at: Timestamp,
+    /// The aliases that point to it.
+    pub aliases: Vec<ImageAlias>,
+}
+
+impl From<Image> for ImageView {
+    fn from(image: Image) -> Self {
+        Self {
+            id: image.id,
+            created_at: image.created_at,
+            aliases: image.aliases,
+        }
+    }
+}
+
+/// `POST /v1/images`: the staged image to import.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportImage {
+    /// Its directory in the worker's imports directory.
+    pub source: ImportSource,
+}
+
+/// An image staged in the worker's imports directory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedImageView {
+    /// Its directory there.
+    pub source: ImportSource,
+    /// The size of its files, in bytes.
+    pub bytes: u64,
+}
+
+impl From<StagedImage> for StagedImageView {
+    fn from(image: StagedImage) -> Self {
+        Self {
+            source: image.source,
+            bytes: image.bytes,
+        }
+    }
+}
+
+/// `PUT /v1/image-aliases/{name}`: the image the alias points to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointAlias {
+    /// The image.
+    pub image: ImageId,
+}
+
+/// A template and what it fills in. `PUT /v1/templates/{name}` takes the fields without the
+/// name, as a [`Template`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateView {
+    /// Its name.
+    pub name: TemplateName,
+    /// The image, by id or alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageRef>,
+    /// The vCPUs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vcpus: Option<Vcpus>,
+    /// The memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<MemoryMib>,
+    /// The data disk's size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_gib: Option<DiskGib>,
+}
+
+impl From<NamedTemplate> for TemplateView {
+    fn from(named: NamedTemplate) -> Self {
+        let NamedTemplate { name, template } = named;
+        Self {
+            name,
+            image: template.image,
+            vcpus: template.vcpus,
+            memory_mib: template.memory_mib,
+            disk_gib: template.disk_gib,
+        }
+    }
+}
+
+impl TemplateView {
+    /// What it fills in, without its name.
+    pub fn template(&self) -> Template {
+        Template {
+            image: self.image.clone(),
+            vcpus: self.vcpus,
+            memory_mib: self.memory_mib,
+            disk_gib: self.disk_gib,
+        }
+    }
 }
 
 /// `DELETE /v1/environments/{id}`'s query: what to do with the data disk, always stated.
@@ -288,6 +398,8 @@ pub enum ErrorCode {
     IdempotencyConflict,
     /// `409`: a create would go over one of the host's limits.
     CapacityExceeded,
+    /// `409`: the image is kept, since aliases point to it or environments use it.
+    ImageInUse,
     /// `502`: the worker failed.
     WorkerFailed,
     /// `503`: the worker didn't answer.
@@ -308,7 +420,8 @@ impl ErrorCode {
             Self::NameTaken
             | Self::EnvironmentDeleted
             | Self::IdempotencyConflict
-            | Self::CapacityExceeded => StatusCode::CONFLICT,
+            | Self::CapacityExceeded
+            | Self::ImageInUse => StatusCode::CONFLICT,
             Self::WorkerFailed => StatusCode::BAD_GATEWAY,
             Self::WorkerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -332,6 +445,7 @@ impl std::fmt::Display for ErrorCode {
             Self::EnvironmentDeleted => "environment_deleted",
             Self::IdempotencyConflict => "idempotency_conflict",
             Self::CapacityExceeded => "capacity_exceeded",
+            Self::ImageInUse => "image_in_use",
             Self::WorkerFailed => "worker_failed",
             Self::WorkerUnavailable => "worker_unavailable",
             Self::Internal => "internal",

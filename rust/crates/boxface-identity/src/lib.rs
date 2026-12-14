@@ -7,7 +7,7 @@
 //! another product, such as Tailscale's, lives in a crate of its own.
 
 use async_trait::async_trait;
-use boxface_api::{Caller, Identity, IdentityError, Peer};
+use boxface_api::{Authority, Caller, Identity, IdentityError, Peer};
 use boxface_core::{OwnerId, Principal};
 use http::request::Parts;
 
@@ -42,6 +42,8 @@ impl Identity for Local {
             principal: Principal {
                 owner: self.owner.clone(),
             },
+            // The one user is the host's admin.
+            authority: Authority::Admin,
         }))
     }
 }

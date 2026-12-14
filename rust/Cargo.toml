@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 boxface-api = { path = "crates/boxface-api", default-features = false }
 boxface-api-client = { path = "crates/boxface-api-client" }
+boxface-catalog = { path = "crates/boxface-catalog" }
 boxface-client = { path = "crates/boxface-client" }
 boxface-core = { path = "crates/boxface-core" }
 boxface-guest = { path = "crates/boxface-guest" }

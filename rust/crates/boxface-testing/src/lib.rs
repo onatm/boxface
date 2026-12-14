@@ -1,8 +1,8 @@
 //! Test helpers for Boxface.
 //!
 //! [`StoreChecks`] runs the checks every `LifecycleStore` must pass against a backend, each on
-//! a fresh store, and [`FakeWorker`] is a `Worker` that runs nothing, for testing what drives
-//! one.
+//! a fresh store, and [`CatalogChecks`] those every `CatalogStore` must. [`FakeWorker`] is a
+//! `Worker` and an `ImageWorker` that runs nothing, for testing what drives one.
 //!
 //! [`GuestHarness`] serves the guest agent on a Unix socket in a temporary directory and
 //! connects a [`Guest`] to it, so code that talks to a guest agent is tested on any machine,
@@ -19,9 +19,18 @@
 //! # }
 //! ```
 
+mod catalog;
 mod store;
 mod worker;
 
+pub use catalog::CatalogChecks;
+
+/// The `n`th of 256 image ids, for a test that needs images that differ: `sha256:` and `n` in
+/// hex, 32 times.
+pub fn image_id(n: u8) -> boxface_core::ImageId {
+    boxface_core::ImageId::try_from(format!("sha256:{}", format!("{n:02x}").repeat(32)))
+        .unwrap_or_else(|_| unreachable!("64 lowercase hex digits"))
+}
 pub use store::{Report, StoreChecks};
 pub use worker::FakeWorker;
 

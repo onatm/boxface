@@ -213,6 +213,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "axum",
+ "boxface-catalog",
  "boxface-core",
  "futures-util",
  "http",
@@ -234,6 +235,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "boxface-api",
+ "boxface-catalog",
  "boxface-core",
  "boxface-identity",
  "boxface-store",
@@ -246,6 +248,21 @@ dependencies = [
  "thiserror",
  "tokio",
  "tower",
+]
+
+[[package]]
+name = "boxface-catalog"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "boxface-core",
+ "boxface-store",
+ "boxface-testing",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -359,6 +376,7 @@ dependencies = [
 name = "boxface-store"
 version = "0.0.0"
 dependencies = [
+ "boxface-catalog",
  "boxface-core",
  "boxface-testing",
  "serde",
@@ -372,6 +390,7 @@ dependencies = [
 name = "boxface-testing"
 version = "0.0.0"
 dependencies = [
+ "boxface-catalog",
  "boxface-client",
  "boxface-core",
  "boxface-guest",
@@ -387,6 +406,7 @@ name = "boxface-worker"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "boxface-catalog",
  "boxface-client",
  "boxface-core",
  "boxface-proto",
@@ -397,6 +417,7 @@ dependencies = [
  "protox",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",

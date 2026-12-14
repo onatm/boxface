@@ -1,14 +1,18 @@
-//! `FakeWorker`: a `Worker` that runs nothing, for testing what drives one.
+//! `FakeWorker`: a `Worker` and an `ImageWorker` that run nothing, for testing what drives them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use boxface_core::{Environment, EnvironmentId, Step, Worker, WorkerError, async_trait};
+use boxface_catalog::{ImageWorker, ImportSource, StagedImage};
+use boxface_core::{Environment, EnvironmentId, ImageId, Step, Worker, WorkerError, async_trait};
 use tokio::sync::Semaphore;
 
 /// A worker that records the steps it is asked to run and keeps a set of running VMs: `start_vm`
 /// adds one and `stop_vm` removes it. It can fail a step, be unavailable for a number of calls,
 /// hold a step until it is released, and lose a VM.
+///
+/// As an `ImageWorker`, it keeps the images a test stages, each with the id the test gives it,
+/// as if its files hashed to it, and copies them in as they are imported.
 #[derive(Clone, Debug, Default)]
 pub struct FakeWorker {
     state: Arc<Mutex<State>>,
@@ -21,12 +25,24 @@ struct State {
     failing: HashMap<Step, String>,
     unavailable: u32,
     held: HashMap<Step, Arc<Semaphore>>,
+    staged: BTreeMap<ImportSource, ImageId>,
+    images: BTreeSet<ImageId>,
 }
 
 impl FakeWorker {
     /// A worker with nothing running.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Stages an image at `source` whose files hash to `image`.
+    pub fn stage(&self, source: ImportSource, image: ImageId) {
+        self.state().staged.insert(source, image);
+    }
+
+    /// The images copied in.
+    pub fn images(&self) -> BTreeSet<ImageId> {
+        self.state().images.clone()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -118,5 +134,36 @@ impl Worker for FakeWorker {
 
     async fn running(&self) -> Result<BTreeSet<EnvironmentId>, WorkerError> {
         Ok(self.state().running.clone())
+    }
+}
+
+#[async_trait]
+impl ImageWorker for FakeWorker {
+    async fn staged_images(&self) -> Result<Vec<StagedImage>, WorkerError> {
+        Ok(self
+            .state()
+            .staged
+            .keys()
+            .map(|source| StagedImage {
+                source: source.clone(),
+                bytes: 0,
+            })
+            .collect())
+    }
+
+    async fn import_image(&self, source: &ImportSource) -> Result<ImageId, WorkerError> {
+        let mut state = self.state();
+        let image = state
+            .staged
+            .get(source)
+            .cloned()
+            .ok_or_else(|| WorkerError::Failed(format!("nothing is staged at {source}")))?;
+        state.images.insert(image.clone());
+        Ok(image)
+    }
+
+    async fn remove_image(&self, image: &ImageId) -> Result<(), WorkerError> {
+        self.state().images.remove(image);
+        Ok(())
     }
 }

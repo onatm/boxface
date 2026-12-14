@@ -80,6 +80,8 @@ struct File {
     #[serde(default)]
     disks: Disks,
     #[serde(default)]
+    imports: Imports,
+    #[serde(default)]
     network: Network,
     #[serde(default)]
     guest: Guest,
@@ -100,6 +102,7 @@ struct Socket {
 struct Paths {
     state: Option<PathBuf>,
     images: Option<PathBuf>,
+    imports: Option<PathBuf>,
     firecracker: Option<PathBuf>,
 }
 
@@ -116,6 +119,12 @@ struct Vms {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Disks {
+    min_free_gib: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Imports {
     min_free_gib: Option<u64>,
 }
 
@@ -185,6 +194,7 @@ impl std::str::FromStr for Config {
         let paths = (
             missing.take("paths.state", file.paths.state),
             missing.take("paths.images", file.paths.images),
+            missing.take("paths.imports", file.paths.imports),
             missing.take("paths.firecracker", file.paths.firecracker),
         );
         let ready_timeout = parsed("vms.ready_timeout", file.vms.ready_timeout, duration)?;
@@ -198,6 +208,7 @@ impl std::str::FromStr for Config {
             missing.take("vms.check_every", check_every),
         );
         let min_free_gib = missing.take("disks.min_free_gib", file.disks.min_free_gib);
+        let import_min_free_gib = missing.take("imports.min_free_gib", file.imports.min_free_gib);
         let pool = parsed("network.pool", file.network.pool, str::parse)?;
         let tap_prefix = parsed("network.tap_prefix", file.network.tap_prefix, str::parse)?;
         let nft_table = parsed("network.nft_table", file.network.nft_table, str::parse)?;
@@ -220,13 +231,14 @@ impl std::str::FromStr for Config {
             paths,
             vms,
             min_free_gib,
+            import_min_free_gib,
             network,
             ready_port,
             builds,
         ) {
             (
                 (Some(path), Some(group), Some(users)),
-                (Some(state), Some(images), Some(firecracker)),
+                (Some(state), Some(images), Some(imports), Some(firecracker)),
                 (
                     Some(vm_user),
                     Some(memory_overhead_mib),
@@ -235,6 +247,7 @@ impl std::str::FromStr for Config {
                     Some(check_every),
                 ),
                 Some(min_free_gib),
+                Some(import_min_free_gib),
                 (Some(pool), Some(tap_prefix), Some(nft_table)),
                 Some(ready_port),
                 (
@@ -249,6 +262,8 @@ impl std::str::FromStr for Config {
                 firecracker: FirecrackerConfig {
                     state,
                     images,
+                    imports,
+                    import_min_free_gib,
                     firecracker,
                     vm_user,
                     memory_overhead_mib,
@@ -306,6 +321,7 @@ users = ["boxface"]
 [paths]
 state = "/var/lib/boxface/worker"
 images = "/var/lib/boxface/images"
+imports = "/var/lib/boxface/imports"
 firecracker = "/usr/local/bin/firecracker"
 
 [vms]
@@ -317,6 +333,9 @@ check_every = "250ms"
 
 [disks]
 min_free_gib = 2
+
+[imports]
+min_free_gib = 10
 
 [network]
 pool = "172.20.0.0/16"
@@ -349,8 +368,9 @@ log_lines = 200
         assert_eq!(
             error.to_string(),
             "missing keys: socket.path, socket.group, socket.users, paths.state, paths.images, \
-             paths.firecracker, vms.user, vms.memory_overhead_mib, vms.ready_timeout, \
-             vms.stop_timeout, vms.check_every, disks.min_free_gib, network.pool, \
+             paths.imports, paths.firecracker, vms.user, vms.memory_overhead_mib, \
+             vms.ready_timeout, vms.stop_timeout, vms.check_every, disks.min_free_gib, \
+             imports.min_free_gib, network.pool, \
              network.tap_prefix, network.nft_table, guest.ready_port, builds.image, \
              builds.cache_gib, builds.output_gib, builds.min_free_gib, builds.log_lines"
         );

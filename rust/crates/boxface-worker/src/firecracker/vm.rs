@@ -82,7 +82,7 @@ struct Vsock {
 
 impl Firecracker {
     fn image_dir(&self, vm: &VmSpec) -> PathBuf {
-        self.config.images.join(vm.image.to_string())
+        self.config.images.join(vm.image.hex())
     }
 
     /// The configuration of `vm`. Drives keep the image's order: root, data, keys, profile.
@@ -326,6 +326,8 @@ mod tests {
             config: FirecrackerConfig {
                 state: "/var/lib/boxface/worker".into(),
                 images: "/var/lib/boxface/images".into(),
+                imports: "/var/lib/boxface/imports".into(),
+                import_min_free_gib: 10,
                 firecracker: "/usr/local/bin/firecracker".into(),
                 vm_user: "boxface-vm".into(),
                 memory_overhead_mib: 256,
@@ -357,11 +359,13 @@ mod tests {
     fn a_vm_config_keeps_the_images_drive_order() {
         let backend = backend();
         let environment: EnvironmentId = "0190c6f0-1234-7abc-8def-0123456789ab".parse().unwrap();
-        let (disk, image, profile) = (DiskId::new(), ImageId::new(), ProfileRevisionId::new());
+        let (disk, profile) = (DiskId::new(), ProfileRevisionId::new());
+        let image: ImageId = format!("sha256:{}", "ab".repeat(32)).parse().unwrap();
+        let hex = image.hex().to_owned();
         let vm = VmSpec {
             environment,
             disk,
-            image,
+            image: image.clone(),
             profile: Some(profile),
             vcpus: 2.try_into().unwrap(),
             memory: 2048.try_into().unwrap(),
@@ -373,11 +377,11 @@ mod tests {
             json,
             serde_json::json!({
                 "boot-source": {
-                    "kernel_image_path": format!("/var/lib/boxface/images/{image}/vmlinux"),
+                    "kernel_image_path": format!("/var/lib/boxface/images/{hex}/vmlinux"),
                     "boot_args": "console=ttyS0 reboot=k panic=1 pci=off net.ifnames=0 ip=172.20.0.14::172.20.0.13:255.255.255.252::eth0:off",
                 },
                 "drives": [
-                    {"drive_id": "rootfs", "path_on_host": format!("/var/lib/boxface/images/{image}/rootfs.ext4"), "is_root_device": true, "is_read_only": true},
+                    {"drive_id": "rootfs", "path_on_host": format!("/var/lib/boxface/images/{hex}/rootfs.ext4"), "is_root_device": true, "is_read_only": true},
                     {"drive_id": "data", "path_on_host": format!("/var/lib/boxface/worker/disks/{disk}.ext4"), "is_root_device": false, "is_read_only": false},
                     {"drive_id": "keys", "path_on_host": format!("{dir}/keys.img"), "is_root_device": false, "is_read_only": true},
                     {"drive_id": "profile", "path_on_host": format!("/var/lib/boxface/worker/profiles/{profile}.img"), "is_root_device": false, "is_read_only": true},
