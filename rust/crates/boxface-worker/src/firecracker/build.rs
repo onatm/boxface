@@ -311,8 +311,10 @@ impl Firecracker {
                 format!("TimeoutStopSec={}ms", self.config.stop_timeout.as_millis()),
                 "--".into(),
                 self.config.firecracker.display().to_string(),
-                "--api-sock".into(),
-                dir.join("api.sock").display().to_string(),
+                // The worker never calls a builder's API: it runs from its config file, and
+                // systemd stops it at its timeout. No socket, whose path, under a directory
+                // named by the drive's 64 hex digits, would be too long for a Unix socket.
+                "--no-api".into(),
                 "--config-file".into(),
                 config_path.display().to_string(),
             ],
@@ -355,7 +357,7 @@ impl Firecracker {
         tokio::fs::rename(&partial, &saved)
             .await
             .map_err(|e| io(&saved, e))?;
-        for leftover in ["inputs.ext4", "result.img", "api.sock"] {
+        for leftover in ["inputs.ext4", "result.img"] {
             remove_file(&dir.join(leftover)).await?;
         }
         remove_file(&self.output_path(profile)).await?;
