@@ -2,12 +2,14 @@
 //! that embeds Boxface would.
 //!
 //! - `boxface serve <config>` serves the API on the listeners the file names, runs the
-//!   lifecycle, reconciles, and builds and prunes profile drives on the intervals it states.
+//!   lifecycle, reconciles, builds and prunes profile drives, and gives running environments
+//!   their owner's secrets, on the intervals it states.
 //! - `boxface init <config> <owner>` writes a complete configuration file for `owner`, and the
 //!   secrets key it names; it refuses to replace either.
 //! - `boxface key <path>` makes a secrets key, mode 0600, refusing to replace one.
 
 mod config;
+mod deliver;
 mod guests;
 mod init;
 
@@ -73,7 +75,7 @@ fn init(path: &Path, owner: &str) -> Result<(), Failure> {
         )
         .into());
     }
-    KeyFile::create(&config.secrets_key)?;
+    KeyFile::create(&config.secrets.key_file)?;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -82,7 +84,7 @@ fn init(path: &Path, owner: &str) -> Result<(), Failure> {
     std::io::Write::write_all(&mut file, text.as_bytes())?;
     tracing::info!(
         config = %path.display(),
-        key = %config.secrets_key.display(),
+        key = %config.secrets.key_file.display(),
         "wrote the configuration and made the secrets key; put the flake lock at {}, then \
          `boxface serve {}`",
         config.flake_lock.display(),
@@ -103,8 +105,9 @@ async fn serve(path: &Path) -> Result<(), Failure> {
         FlakeLock::parse(lock).map_err(|e| format!("{}: {e}", config.flake_lock.display()))?;
     let catalog = Catalog::new(store.clone(), worker.clone(), lock);
     let builder = catalog.builder(config.builds.limits);
-    let secrets = Secrets::new(store.clone(), KeyFile::open(&config.secrets_key)?);
-    let guests = std::sync::Arc::new(guests::WorkerGuests::new(worker.clone(), config.guest));
+    let secrets = Secrets::new(store.clone(), KeyFile::open(&config.secrets.key_file)?);
+    let guests: std::sync::Arc<dyn boxface_api::Guests> =
+        std::sync::Arc::new(guests::WorkerGuests::new(worker.clone(), config.guest));
     let boxface = Boxface::builder(store, worker, NoSharing)
         .limits(config.limits)
         .retry_every(config.lifecycle.retry_every)
@@ -112,9 +115,9 @@ async fn serve(path: &Path) -> Result<(), Failure> {
 
     let app = axum::Router::new()
         .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
-        .merge(boxface_api::guests(boxface.clone(), guests))
+        .merge(boxface_api::guests(boxface.clone(), guests.clone()))
         .merge(boxface_api::catalog(catalog))
-        .merge(boxface_api::secrets(secrets))
+        .merge(boxface_api::secrets(secrets.clone()))
         .merge(boxface_api::host(config.limits));
     let mut listeners = Vec::new();
     for listener in &config.listeners {
@@ -124,6 +127,12 @@ async fn serve(path: &Path) -> Result<(), Failure> {
     // What was running before a restart runs on.
     boxface.kick().await?;
     let background = [
+        tokio::spawn(deliver::deliver(
+            boxface.clone(),
+            secrets,
+            guests,
+            config.secrets.deliver_every,
+        )),
         tokio::spawn(reconcile(boxface, config.lifecycle.reconcile_every)),
         tokio::spawn(build(builder.clone(), config.builds.check_every)),
         tokio::spawn(prune(

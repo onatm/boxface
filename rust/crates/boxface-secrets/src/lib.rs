@@ -12,7 +12,8 @@
 //!   keeper backed by a key management service implements [`Keeper`] the same way.
 //!
 //! [`Secrets`] keeps them in a [`SecretStore`], which `boxface-store` implements on the same
-//! database as the lifecycle. Giving secrets to an environment's programs comes later.
+//! database as the lifecycle. [`Secrets::opened`] opens an owner's bound secrets for whoever
+//! gives them to the owner's programs, and [`Secrets::changes`] says when to open them again.
 
 mod keeper;
 mod secrets;
@@ -20,8 +21,8 @@ mod store;
 mod value;
 
 pub use keeper::{KEY_BYTES, Keeper, KeeperError, KeyFile, KeyFileError, Sealed};
-pub use secrets::{Saved, Secrets, SecretsError};
-pub use store::{Bound, Secret, SecretStore, Stored, Taken};
+pub use secrets::{Given, Opened, Saved, Secrets, SecretsError};
+pub use store::{Bound, SealedSecret, Secret, SecretStore, Stored, Taken};
 pub use value::{
     Binding, Bindings, CommandName, Consumer, MOST_VALUE_BYTES, RESERVED_VARIABLES, SecretName,
     SecretValue, Variable,

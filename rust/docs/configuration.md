@@ -80,6 +80,7 @@ prune_grace = "15m"
 [secrets]
 # The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it.
 key_file = "/var/lib/boxface/secrets.key"
+deliver_every = "1m"
 ```
 
 | Key | Meaning |
@@ -102,8 +103,9 @@ key_file = "/var/lib/boxface/secrets.key"
 | `builds.check_every` | how often the builder looks at the build running, or starts the next |
 | `builds.prune_every`, `builds.prune_grace` | how often profile drives nothing keeps are removed, and how recently a drive changed that spares it |
 | `secrets.key_file` | the 32-byte key [secrets](secrets.md) are sealed with, mode 0600. `boxface init` or `boxface key <path>` makes it; the server never does |
+| `secrets.deliver_every` | how often every running environment is given its owner's secrets again, besides when it starts and when they change; this also reaches a guest agent that restarted ([giving them out](secrets.md#giving-them-out)) |
 
-The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles every `reconcile_every`, steps the builder every `check_every` and prunes every `prune_every`, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
+The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles every `reconcile_every`, steps the builder every `check_every`, prunes every `prune_every`, gives running environments their owner's secrets every `deliver_every` and as they change, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
 
 Commands and files in a guest through the API come with the guest agent's tunnel, later in 3d. Per-owner limits come with many users in Phase 4. An idle timeout comes with the first TLS listener open beyond the host: the header timeout stops a client that never finishes a request, and an idle limit must spare event streams, which stay open while an operation runs, so it means closing idle HTTP/1 connections and pinging HTTP/2 ones.
 

@@ -64,8 +64,11 @@ prune_every = "1h"
 prune_grace = "15m"
 
 [secrets]
-# The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it.
+# The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it. Running
+# environments get their owner's secrets when they start and when the secrets change, and
+# again every deliver_every, which also reaches a guest agent that restarted.
 key_file = "/var/lib/boxface/secrets.key"
+deliver_every = "1m"
 "#;
 
 /// The template, for `owner`.

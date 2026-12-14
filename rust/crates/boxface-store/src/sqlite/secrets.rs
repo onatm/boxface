@@ -2,7 +2,7 @@
 
 use boxface_core::{OwnerId, StoreError, Timestamp, async_trait};
 use boxface_secrets::{
-    Binding, Bindings, Bound, Sealed, Secret, SecretName, SecretStore, Stored, Taken,
+    Binding, Bindings, Bound, Sealed, SealedSecret, Secret, SecretName, SecretStore, Stored, Taken,
 };
 use sqlx::{Sqlite, Transaction};
 
@@ -29,6 +29,34 @@ impl SecretStore for SqliteStore {
         }
         tx.commit().await.map_err(StoreError::backend)?;
         Ok(secrets)
+    }
+
+    async fn bound_secrets(&self, owner: &OwnerId) -> Result<Vec<SealedSecret>, StoreError> {
+        let mut tx = self.begin_tx().await?;
+        let rows = sqlx::query(
+            "SELECT name, sealed FROM secrets WHERE owner = ? AND EXISTS \
+             (SELECT 1 FROM secret_bindings b WHERE b.owner = secrets.owner \
+             AND b.secret = secrets.name) ORDER BY name",
+        )
+        .bind(owner.as_str())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(StoreError::backend)?;
+        let mut bound = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let name: SecretName = parse(row, "name")?;
+            let sealed: Vec<u8> = sqlx::Row::try_get(row, "sealed").map_err(StoreError::backend)?;
+            let Some(secret) = secret(&mut tx, owner, &name).await? else {
+                continue;
+            };
+            bound.push(SealedSecret {
+                name,
+                sealed: Sealed::from_bytes(sealed),
+                bindings: secret.bindings,
+            });
+        }
+        tx.commit().await.map_err(StoreError::backend)?;
+        Ok(bound)
     }
 
     async fn secret(

@@ -24,7 +24,7 @@ async fn an_in_memory_store_passes_the_catalog_checks() {
 async fn an_in_memory_store_passes_the_secret_checks() {
     let report = SecretChecks::run(|| async { SqliteStore::memory().await.unwrap() }).await;
     report.assert_passed();
-    assert_eq!(report.passed().len(), 5);
+    assert_eq!(report.passed().len(), 6);
 }
 
 #[tokio::test]

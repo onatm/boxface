@@ -1,13 +1,15 @@
 //! `Secrets`: each owner's secrets, sealed by a keeper before a store keeps them.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use boxface_core::{OwnerId, Principal, StoreError, Timestamp};
+use tokio::sync::watch;
 
 use crate::{
-    Bindings, Bound, Keeper, KeeperError, Secret, SecretName, SecretStore, SecretValue, Stored,
-    Taken,
+    Bindings, Bound, CommandName, Consumer, Keeper, KeeperError, Secret, SecretName, SecretStore,
+    SecretValue, Stored, Taken, Variable,
 };
 
 /// Each owner's secrets: values sealed by a [`Keeper`] and kept by a [`SecretStore`], never
@@ -32,6 +34,8 @@ use crate::{
 pub struct Secrets {
     store: Arc<dyn SecretStore>,
     keeper: Arc<dyn Keeper>,
+    /// Bumped each time a secret is saved, bound or removed, for [`Secrets::changes`].
+    changes: Arc<watch::Sender<u64>>,
 }
 
 impl fmt::Debug for Secrets {
@@ -47,6 +51,25 @@ pub enum Saved {
     New(Secret),
     /// The secret was there, and its value and bindings are replaced.
     Replaced(Secret),
+}
+
+/// An owner's secrets opened, as their programs get them: the variables every program in a
+/// session gets, and those each command gets besides.
+#[derive(Debug, Default)]
+pub struct Opened {
+    /// What every program gets.
+    pub session: Vec<Given>,
+    /// What each command gets besides, by name.
+    pub commands: BTreeMap<CommandName, Vec<Given>>,
+}
+
+/// A variable a secret is given as, and the secret's value.
+#[derive(Debug)]
+pub struct Given {
+    /// The variable.
+    pub variable: Variable,
+    /// The value, zeroed when dropped.
+    pub value: SecretValue,
 }
 
 /// Why a secrets request failed.
@@ -73,7 +96,54 @@ impl Secrets {
         Self {
             store: Arc::new(store),
             keeper: Arc::new(keeper),
+            changes: Arc::new(watch::Sender::new(0)),
         }
+    }
+
+    /// Changes as they come: the receiver wakes after any owner's secret is saved, bound or
+    /// removed through these `Secrets`, so whoever gives them out opens them again. Changes
+    /// made by another process aren't seen.
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// The principal's bound secrets, opened: what their programs get. A value the keeper
+    /// can't open fails the whole of it.
+    pub async fn opened(&self, principal: &Principal) -> Result<Opened, SecretsError> {
+        let owner = &principal.owner;
+        let mut opened = Opened::default();
+        for secret in self.store.bound_secrets(owner).await? {
+            let bytes = self
+                .keeper
+                .open(&secret.sealed, &bound_to(owner, &secret.name))
+                .await?;
+            let value = std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| SecretValue::try_from(text.to_owned()).ok())
+                .ok_or_else(|| {
+                    StoreError::Corrupt(format!("secret {}'s value isn't one", secret.name))
+                })?;
+            for binding in &secret.bindings {
+                let given = Given {
+                    variable: binding.variable.clone(),
+                    value: value.clone(),
+                };
+                match &binding.consumer {
+                    Consumer::Session => opened.session.push(given),
+                    Consumer::Command(command) => opened
+                        .commands
+                        .entry(command.clone())
+                        .or_default()
+                        .push(given),
+                }
+            }
+        }
+        Ok(opened)
+    }
+
+    fn changed(&self) {
+        self.changes
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
     /// The principal's secrets, by name.
@@ -117,6 +187,7 @@ impl Secrets {
             Stored::Taken(taken) => return Err(SecretsError::BindingTaken(taken)),
         };
         tracing::info!(%owner, secret = %name, bindings = bindings.len(), "a secret was saved");
+        self.changed();
         Ok(saved)
     }
 
@@ -135,6 +206,7 @@ impl Secrets {
         {
             Bound::Bound(secret) => {
                 tracing::info!(%owner, secret = %name, bindings = bindings.len(), "a secret was bound");
+                self.changed();
                 Ok(secret)
             }
             Bound::NotFound => Err(SecretsError::NoSuchSecret(name.clone())),
@@ -152,6 +224,7 @@ impl Secrets {
         match self.store.remove_secret(owner, name).await? {
             Some(_) => {
                 tracing::info!(%owner, secret = %name, "a secret was removed");
+                self.changed();
                 Ok(())
             }
             None => Err(SecretsError::NoSuchSecret(name.clone())),
