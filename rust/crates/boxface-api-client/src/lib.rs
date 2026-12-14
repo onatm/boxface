@@ -31,6 +31,8 @@ use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 
 mod guests;
+#[cfg(feature = "guest")]
+mod tunnel;
 
 pub use guests::{PortStream, Terminal, TerminalEvent, TerminalInput, TerminalOutput};
 
@@ -474,6 +476,39 @@ impl ApiClient {
         ))
     }
 
+    /// The guest agent of a running environment, through the API's tunnel
+    /// (`GET /v1/environments/{id}/agent`): every call of [`boxface_client::Guest`] works on
+    /// it as on a guest agent reached directly. The channel opens a tunnel now, so a refusal
+    /// is the API's error, and another each time one breaks. With the `guest` feature.
+    #[cfg(feature = "guest")]
+    pub async fn guest(
+        &self,
+        environment: EnvironmentId,
+        options: &boxface_client::connect::Options,
+    ) -> Result<boxface_client::Guest, ClientError> {
+        let path = format!("/v1/environments/{environment}/agent");
+        let first = guests::upgrade(self.upgrade(&path)?).await?;
+        let first = std::sync::Arc::new(std::sync::Mutex::new(Some(tunnel::Tunnel::new(first))));
+        let client = self.clone();
+        let channel = boxface_client::connect::through(options, move || {
+            let (client, path, first) = (client.clone(), path.clone(), first.clone());
+            async move {
+                let opened = first.lock().ok().and_then(|mut first| first.take());
+                if let Some(tunnel) = opened {
+                    return Ok(tunnel);
+                }
+                let request = client.upgrade(&path).map_err(std::io::Error::other)?;
+                let socket = guests::upgrade(request)
+                    .await
+                    .map_err(std::io::Error::other)?;
+                Ok(tunnel::Tunnel::new(socket))
+            }
+        })
+        .await
+        .map_err(ClientError::Guest)?;
+        Ok(boxface_client::Guest::new(channel))
+    }
+
     /// A request to upgrade to a WebSocket, on the HTTP/1.1 client.
     fn upgrade(&self, path: &str) -> Result<RequestBuilder, ClientError> {
         let url = self
@@ -660,6 +695,10 @@ pub enum ClientError {
         /// Why.
         reason: String,
     },
+    /// The guest agent through the tunnel failed. With the `guest` feature.
+    #[cfg(feature = "guest")]
+    #[error("the guest agent: {0}")]
+    Guest(boxface_client::Error),
     /// The answer wasn't what this client understands.
     #[error("reading the API's answer: {0}")]
     Decode(String),

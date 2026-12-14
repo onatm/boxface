@@ -11,7 +11,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `ApiClient::guest`: the guest agent of an environment through the API's tunnel, with every
+# call of `boxface-client`.
+guest = ["dep:boxface-client"]
+
 [dependencies]
+boxface-client = { workspace = true, optional = true }
 boxface-api.workspace = true
 boxface-catalog.workspace = true
 boxface-core.workspace = true
@@ -28,6 +34,7 @@ tokio-tungstenite = { workspace = true, features = ["handshake"] }
 axum = { workspace = true }
 boxface-api = { workspace = true, features = ["server"] }
 boxface-client.workspace = true
+boxface-proto.workspace = true
 boxface-identity.workspace = true
 boxface-store = { workspace = true, features = ["sqlite"] }
 boxface-testing.workspace = true

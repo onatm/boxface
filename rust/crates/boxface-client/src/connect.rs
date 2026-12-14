@@ -1,5 +1,5 @@
-//! Connections to a guest agent: through a Firecracker VM's vsock socket, or a Unix socket
-//! the guest agent serves on directly.
+//! Connections to a guest agent: through a Firecracker VM's vsock socket, a Unix socket the
+//! guest agent serves on directly, or any connection an app opens, such as a tunnel.
 //!
 //! Each returns a [`Channel`] for [`Guest::new`](crate::Guest::new). The channel opens its
 //! connection again when it breaks, and pings it when idle so a dead guest is noticed.
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hyper_util::rt::TokioIo;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint};
 
@@ -27,27 +27,38 @@ pub struct Options {
 /// (`uds_path` in Firecracker's configuration), to the guest agent's vsock `port`.
 pub async fn firecracker(uds: &Path, port: u32, options: &Options) -> Result<Channel, Error> {
     let uds = uds.to_owned();
-    channel(options, move || {
+    through(options, move || {
         let uds = uds.clone();
-        async move { handshake(UnixStream::connect(&uds).await?, port).await }
+        async move { vsock(&uds, port).await }
     })
     .await
+}
+
+/// One connection to a guest agent through a Firecracker VM's vsock Unix socket, past
+/// Firecracker's `CONNECT` handshake: the bytes a channel speaks, for an app that relays them,
+/// as a tunnel does.
+pub async fn vsock(uds: &Path, port: u32) -> std::io::Result<UnixStream> {
+    handshake(UnixStream::connect(uds).await?, port).await
 }
 
 /// A channel to a guest agent serving on the Unix socket at `path`.
 pub async fn unix(path: &Path, options: &Options) -> Result<Channel, Error> {
     let path: PathBuf = path.to_owned();
-    channel(options, move || {
+    through(options, move || {
         let path = path.clone();
         async move { UnixStream::connect(&path).await }
     })
     .await
 }
 
-async fn channel<F, Fut>(options: &Options, connect: F) -> Result<Channel, Error>
+/// A channel over the connections `connect` opens, each speaking to a guest agent: for a guest
+/// reached some other way, such as through a tunnel. It opens one when the channel starts, and
+/// another each time one breaks.
+pub async fn through<F, Fut, IO>(options: &Options, connect: F) -> Result<Channel, Error>
 where
     F: Fn() -> Fut + Send + Clone + 'static,
-    Fut: Future<Output = std::io::Result<UnixStream>> + Send + 'static,
+    Fut: Future<Output = std::io::Result<IO>> + Send + 'static,
+    IO: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
     // The URI names no address: every connection goes through `connect`.
     let channel = Endpoint::from_static("http://guest")

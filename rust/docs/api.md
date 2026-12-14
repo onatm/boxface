@@ -34,6 +34,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/environments/{id}/terminals/{name}` | kills a terminal's program; its clients see it exit. `204`, or `404` when it isn't open |
 | `GET /v1/environments/{id}/ports` | the TCP ports something listens on in the guest: each with its `port`, `address`, and the `pid` and `program` of the guest user's own. It reads `/proc`, so it needs a Linux guest |
 | `GET /v1/environments/{id}/ports/{port}` | a WebSocket connected to `port` on the guest's `127.0.0.1`: bytes both ways as binary messages, until either side closes. `404` when nothing listens there |
+| `GET /v1/environments/{id}/agent` | a WebSocket tunnel to the [guest agent](guest-protocol.md): the guest protocol's bytes both ways, as binary messages, for a client of its own, such as `ApiClient::guest` |
 | `GET /v1/images` | the host's images, oldest first, each with its `id`, which is its digest (`sha256:` and 64 hex digits), and its `aliases` |
 | `POST /v1/images` | imports the image staged in the worker's imports directory: `{"source"}`. `201` with a new image, or one removed before and back; `200` if the host has it. The staged directory is left. Admin |
 | `GET /v1/images/staged` | the images staged to import, with their size in `bytes`. Admin |
@@ -143,5 +144,7 @@ loop {
 ```
 
 Upgrades go over HTTP/1.1, on a client of their own beside the one for every other route.
+
+With the `guest` feature, `ApiClient::guest(environment, &options)` is the environment's [guest agent](guest-agent.md) through the tunnel: a `boxface_client::Guest` on which every call works as on one reached directly, so commands, files, terminals and ports, and `boxface-manifatura`'s `VmEnv` over it, work from wherever the API is reached. It opens a tunnel at once, so a refusal is the API's error, and another each time one breaks.
 
 The request and response types are in `boxface_api::wire`, shared by both sides; the client depends on `boxface-api` without its `server` feature, so it doesn't build the server.

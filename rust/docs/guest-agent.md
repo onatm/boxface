@@ -39,6 +39,9 @@ let guest = Guest::new(connect::firecracker(vsock_uds, 1026, &options).await?);
 | --- | --- |
 | `connect::firecracker(uds, port, &options)` | through a Firecracker VM's vsock Unix socket (`uds_path`), with Firecracker's `CONNECT` handshake |
 | `connect::unix(path, &options)` | to a guest agent serving on a Unix socket |
+| `connect::through(&options, connect)` | over the connections a function opens, such as tunnels: `boxface-api-client`'s `ApiClient::guest` reaches a guest through the API this way |
+
+`connect::vsock(uds, port)` opens one connection through a VM's vsock socket, past Firecracker's handshake, for an app that relays the guest protocol's bytes itself, as Boxface's API does for its tunnel.
 
 A channel carries every call over one connection, opens it again when it breaks, and pings it when idle. `Guest` is cheap to clone, and the clones share the channel.
 

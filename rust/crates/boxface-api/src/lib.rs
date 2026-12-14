@@ -20,6 +20,6 @@ mod server;
 pub use identity::{Authority, Caller, Identity, IdentityError, Peer};
 #[cfg(feature = "server")]
 pub use server::{
-    GuestError, Guests, Listener, ListenerIdentity, ServeError, Tls, TlsError, Transport, catalog,
-    environments, guests, host, secrets, serve,
+    GuestConnection, GuestError, GuestStream, Guests, Listener, ListenerIdentity, ServeError, Tls,
+    TlsError, Transport, catalog, environments, guests, host, secrets, serve,
 };
