@@ -43,20 +43,24 @@ pub mod connect;
 mod error;
 mod ports;
 mod process;
+mod terminals;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use boxface_proto::v1::{
     self, agent_client::AgentClient, files_client::FilesClient, ports_client::PortsClient,
-    process_client::ProcessClient, read_response, write_input,
+    process_client::ProcessClient, read_response, terminals_client::TerminalsClient, write_input,
 };
-use boxface_proto::{GuestPath, MAX_CHUNK, MAX_MESSAGE, Port, ProcessName};
+use boxface_proto::{GuestPath, MAX_CHUNK, MAX_MESSAGE, Port, ProcessName, TerminalName};
 use tonic::transport::Channel;
 
 pub use background::{Background, ProcessInfo};
 pub use error::{Error, ErrorKind};
 pub use ports::{Forwarded, ListeningPort};
 pub use process::{Control, Event, Exec, Execution, Signal, Spawn, Spawned, TtySize};
+pub use terminals::{
+    Attach, Attachment, Terminal, TerminalControl, TerminalEvent, TerminalInfo, TerminalProgram,
+};
 
 /// The guest agent of one VM. Cheap to clone; every clone shares the channel.
 #[derive(Clone, Debug)]
@@ -65,6 +69,7 @@ pub struct Guest {
     process: ProcessClient<Channel>,
     files: FilesClient<Channel>,
     ports: PortsClient<Channel>,
+    terminals: TerminalsClient<Channel>,
 }
 
 /// What [`Guest::info`] reports.
@@ -136,7 +141,10 @@ impl Guest {
             files: FilesClient::new(channel.clone())
                 .max_decoding_message_size(MAX_MESSAGE)
                 .max_encoding_message_size(MAX_MESSAGE),
-            ports: PortsClient::new(channel)
+            ports: PortsClient::new(channel.clone())
+                .max_decoding_message_size(MAX_MESSAGE)
+                .max_encoding_message_size(MAX_MESSAGE),
+            terminals: TerminalsClient::new(channel)
                 .max_decoding_message_size(MAX_MESSAGE)
                 .max_encoding_message_size(MAX_MESSAGE),
         }
@@ -198,6 +206,32 @@ impl Guest {
     /// when nothing listens there.
     pub async fn forward(&self, port: Port) -> Result<Forwarded, Error> {
         ports::forward(&mut self.ports.clone(), port).await
+    }
+
+    /// Attaches to a terminal, opening it first when [`Attach::or_open`] says how.
+    pub async fn attach(&self, attach: Attach) -> Result<Terminal, Error> {
+        terminals::attach(&mut self.terminals.clone(), attach).await
+    }
+
+    /// The terminals open, by name.
+    pub async fn terminals(&self) -> Result<Vec<TerminalInfo>, Error> {
+        let request = v1::ListTerminalsRequest {};
+        let listed = self.terminals.clone().list(request).await?.into_inner();
+        listed
+            .terminals
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect()
+    }
+
+    /// Kills a terminal's process group; its clients get [`TerminalEvent::Exited`].
+    /// [`ErrorKind::NotFound`] when it isn't open.
+    pub async fn close_terminal(&self, name: &TerminalName) -> Result<(), Error> {
+        let request = v1::CloseTerminalRequest {
+            name: name.as_str().to_owned(),
+        };
+        self.terminals.clone().close(request).await?;
+        Ok(())
     }
 
     /// The TCP ports something listens on in the guest.

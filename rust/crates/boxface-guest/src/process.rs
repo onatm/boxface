@@ -253,7 +253,7 @@ fn exec(start: v1::ExecStart, home: &std::path::Path) -> Result<Running, Status>
             .current_dir(cwd)
             .envs(env.iter().map(|v| (v.name(), v.value())))
             .spawn(pts)
-            .map_err(|e| status::io(argv.program(), &std::io::Error::other(e)))?;
+            .map_err(|e| pty_spawn(argv.program(), e))?;
         let (output, input) = pty.into_split();
         let drain = tokio::spawn(copy_to_file(output, stdout));
         return running(child, Feed::Pty(input), vec![drain]);
@@ -430,7 +430,7 @@ pub(crate) fn env(env: Vec<v1::Variable>) -> Result<Vec<Variable>, Status> {
         .collect::<Result<_, _>>()?)
 }
 
-fn pty_size(size: v1::TtySize) -> Result<pty_process::Size, Status> {
+pub(crate) fn pty_size(size: v1::TtySize) -> Result<pty_process::Size, Status> {
     let rows = u16::try_from(size.rows);
     let cols = u16::try_from(size.cols);
     match (rows, cols) {
@@ -439,6 +439,15 @@ fn pty_size(size: v1::TtySize) -> Result<pty_process::Size, Status> {
             "{}x{}: not a terminal size",
             size.rows, size.cols
         ))),
+    }
+}
+
+/// Why a program couldn't start on a terminal: an I/O error is mapped as any other, so a
+/// program that isn't there is `NOT_FOUND`.
+pub(crate) fn pty_spawn(program: &str, e: pty_process::Error) -> Status {
+    match e {
+        pty_process::Error::Io(e) => status::io(program, &e),
+        e => status::io(program, &std::io::Error::other(e)),
     }
 }
 

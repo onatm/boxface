@@ -107,7 +107,20 @@ Their output is read with `Files.ReadTail` on `log`.
 
 `Listening` replies with the TCP ports in the `LISTEN` state, on any address, read from `/proc/net/tcp` and `tcp6`. The `pid` and `program` are given for the guest user's own processes, the only ones whose sockets the guest agent may see.
 
+### `Terminals`
+
+A terminal is a program on a PTY that outlives its clients: a shell someone comes back to, from the same device or another. The guest agent keeps it by name until its program exits, it is closed, or the VM stops; any number of clients attach to it and detach from it, as with tmux or Coder's reconnecting PTY. Added in revision 2.
+
+`Attach` is a bidirectional stream:
+- **The first input is `attach`:** the terminal's `name` (1–64 letters, digits, `-`, `_` or `.`), this client's window `size`, and, optionally, the program to `open` it with when it isn't open: `argv`, `cwd`, `env`, and `scrollback`, how many bytes of its latest output it keeps for clients that attach (1 to 4 MiB, `MAX_SCROLLBACK`). Without `open`, a terminal that isn't open is `NOT_FOUND`; with it, one that is open is attached to as it is, and `open` is unused.
+- **The first output is `attached`,** with the program's pid and whether this call `OPENED` the terminal or `JOINED` one already open. Then `data`: first what the terminal kept, then what its program writes, as it comes.
+- **The client may then send** stdin bytes, typed into the terminal, or `resize` when its window changes. Every client may type.
+- **The window takes the size of the client that last attached, typed or resized,** as tmux's `window-size latest`; a client whose window differs sees the program draw for another size until it types.
+- **The last output is `exited`,** with the exit code, sent to every client when the program exits or the terminal is closed. What is left of its process group is killed, as for `Exec`.
+- **Ending the call detaches;** the terminal runs on. A client that falls behind, reading more slowly than the program writes, is detached: its call ends with no `exited`, and it may attach again.
+
+`List` replies with each terminal open: its name, pid, argv, start time in nanoseconds since the Unix epoch, how many clients are attached, and its window. `Close` kills a terminal's process group (`NOT_FOUND` when it isn't open); its clients get `exited`.
+
 ## Not in v1 yet
 
-- Terminals that keep running when the client detaches, with several clients attached (PTY sessions), in Phase 3d.
 - Credentials per command for interactive shells, which today go through the broker on port 1025, in Phase 5.

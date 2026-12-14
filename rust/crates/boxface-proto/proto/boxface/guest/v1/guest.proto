@@ -48,6 +48,20 @@ service Ports {
   rpc Listening(ListeningRequest) returns (ListeningResponse);
 }
 
+// Terminals that outlive their clients: named programs on a terminal, which any number of
+// clients attach to and detach from. Each keeps the end of its output for those that attach.
+service Terminals {
+  // Attaches to a terminal, opening it first when it isn't open and `open` is given. The first
+  // input is `attach`; the first output `attached`, then what the terminal kept as `data`,
+  // then `data` as it comes, and `exited` when its program exits. Ending the call detaches;
+  // the terminal runs on.
+  rpc Attach(stream TerminalInput) returns (stream TerminalOutput);
+  // The terminals open.
+  rpc List(ListTerminalsRequest) returns (ListTerminalsResponse);
+  // Kills a terminal's process group; its clients get `exited`.
+  rpc Close(CloseTerminalRequest) returns (CloseTerminalResponse);
+}
+
 message InfoRequest {}
 
 message InfoResponse {
@@ -298,3 +312,84 @@ message ListeningPort {
 message ListeningResponse {
   repeated ListeningPort ports = 1;
 }
+
+// What a terminal runs, when an attach opens it.
+message TerminalProgram {
+  // Program and arguments; never empty.
+  repeated string argv = 1;
+  // Absolute; the guest user's home when absent.
+  optional string cwd = 2;
+  repeated Variable env = 3;
+  // How many bytes of its latest output it keeps for clients that attach: 1 to the
+  // protocol's limit (MAX_SCROLLBACK).
+  uint32 scrollback = 4;
+}
+
+message TerminalAttach {
+  // 1-64 bytes of letters, digits, `-`, `_` and `.`.
+  string name = 1;
+  // This client's window. The terminal takes the size of the client that last attached,
+  // typed or resized.
+  TtySize size = 2;
+  // Opens the terminal when it isn't open. Without it, a terminal that isn't open is
+  // NOT_FOUND; with it, one that is open is attached to as it is.
+  optional TerminalProgram open = 3;
+}
+
+message TerminalInput {
+  oneof input {
+    TerminalAttach attach = 1;
+    // Typed into the terminal.
+    bytes stdin = 2;
+    // This client's window changed.
+    TtySize resize = 3;
+  }
+}
+
+enum Attachment {
+  ATTACHMENT_UNSPECIFIED = 0;
+  // This call opened the terminal.
+  ATTACHMENT_OPENED = 1;
+  // The terminal was open already.
+  ATTACHMENT_JOINED = 2;
+}
+
+message TerminalAttached {
+  Attachment attachment = 1;
+  // Its program's process id.
+  uint32 pid = 2;
+}
+
+message TerminalOutput {
+  oneof output {
+    TerminalAttached attached = 1;
+    // What its program wrote.
+    bytes data = 2;
+    // Its program exited, or the terminal was closed. Nothing follows.
+    Exited exited = 3;
+  }
+}
+
+message ListTerminalsRequest {}
+
+message TerminalInfo {
+  string name = 1;
+  uint32 pid = 2;
+  repeated string argv = 3;
+  // Nanoseconds since the Unix epoch.
+  uint64 started_ns = 4;
+  // How many clients are attached.
+  uint32 clients = 5;
+  // Its window.
+  TtySize size = 6;
+}
+
+message ListTerminalsResponse {
+  repeated TerminalInfo terminals = 1;
+}
+
+message CloseTerminalRequest {
+  string name = 1;
+}
+
+message CloseTerminalResponse {}
