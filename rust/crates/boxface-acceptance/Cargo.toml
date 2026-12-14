@@ -1,0 +1,26 @@
+[package]
+name = "boxface-acceptance"
+description = "Boxface's acceptance suite: an installed host, checked end to end"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+boxface-api.workspace = true
+boxface-api-client = { workspace = true, features = ["guest"] }
+boxface-catalog.workspace = true
+boxface-client.workspace = true
+boxface-core.workspace = true
+boxface-proto.workspace = true
+boxface-secrets.workspace = true
+boxface-store = { workspace = true, features = ["sqlite"] }
+boxface-worker.workspace = true
+clap = { workspace = true, features = ["derive", "std", "help", "usage", "error-context"] }
+reqwest.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }

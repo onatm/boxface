@@ -56,6 +56,28 @@ boxfacectl create dev && boxfacectl connect dev
 
 From another machine, either add the Tailscale listener that `boxface.toml` suggests and run `tailscale serve` to it, or forward the socket over SSH.
 
+## Checking it
+
+`boxface-acceptance` checks an installed host end to end, as root on it: through the local socket, and by looking at what the worker leaves on the host. It takes where the server and the worker are, and the image to boot:
+
+```sh
+cargo build --release -p boxface-acceptance
+sudo rust/target/release/boxface-acceptance --socket /run/boxface/api.sock \
+  --database /var/lib/boxface/server/boxface.db --worker-config /etc/boxface/worker.toml --image main
+```
+
+It prints a `PASS` or `FAIL` line for each check, and exits 0 when every one passed, 1 when one didn't, and 2 when it couldn't run. Every environment it makes is named `acc` and the time it started, and is purged at the end, its disk too. It takes a while, and isn't for a host in use: it fills the host to its limit on environments, kills the server and stops the worker (`boxface.service` and `boxface-worker.service`), and builds a profile.
+
+| Section | What it checks |
+| --- | --- |
+| L1–L5 | A create and its retry with the same key give one environment, disk, VM and tap; the same key for another request is refused; stopping and starting keeps the disk; a stop right after a start wins; a delete keeps the disk or purges it |
+| L6 | A create beyond `limits.environments` is refused, making no disk |
+| S1 | A guest reaches the internet, and not the host, another guest, a LAN address or a tailnet address. These two are stand-ins the suite makes in a network namespace, `10.255.0.0/24` and `100.127.0.0/24`, so they must not be the host's |
+| S2 | The audit log has each request once |
+| G1–G4 | The guest agent through the API; a terminal, detached from and attached to again with what it wrote; a port forward; a secret given to one command and one given to every program |
+| R1, R2, R4, R5 | A create outlives the server; VMs outlive the worker, and a stop waits for it; an imported image that doesn't boot is cleaned up after; a delete outlives the worker |
+| P1 | A profile with `hello` builds, and an environment with it has it. The build waits while the worker lacks the room `[builds]` asks for |
+
 ## Upgrading
 
 Build again and run the install again: the binaries and units are replaced and both services restarted. Running environments keep running, since each VM is a unit of its own.

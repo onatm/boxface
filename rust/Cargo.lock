@@ -308,6 +308,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxface-acceptance"
+version = "0.0.0"
+dependencies = [
+ "boxface-api",
+ "boxface-api-client",
+ "boxface-catalog",
+ "boxface-client",
+ "boxface-core",
+ "boxface-proto",
+ "boxface-secrets",
+ "boxface-store",
+ "boxface-worker",
+ "clap",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
 name = "boxface-api"
 version = "0.0.0"
 dependencies = [

@@ -26,8 +26,9 @@ use crate::{GuestSocket, Inventory, VmSpec, VmState, v1};
 /// catalog's `CatalogWorker`.
 ///
 /// It connects when first called and again whenever the connection breaks, so it can be made
-/// before the worker is up. A worker that can't be reached is
-/// [`WorkerError::Unavailable`]; anything else it answers with is [`WorkerError::Failed`].
+/// before the worker is up. A worker that can't be reached, or that stops in the middle of a
+/// call, is [`WorkerError::Unavailable`]; anything else it answers with is
+/// [`WorkerError::Failed`].
 #[derive(Clone, Debug)]
 pub struct WorkerClient {
     inner: Generated<Channel>,
@@ -378,9 +379,14 @@ impl CatalogWorker for WorkerClient {
 }
 
 fn error(status: Status) -> WorkerError {
-    match status.code() {
-        Code::Unavailable => WorkerError::Unavailable(status.message().to_owned()),
-        _ => WorkerError::Failed(status.message().to_owned()),
+    // A status with a source was made on this side, from the transport: the call got no
+    // answer, as when the worker stopped in the middle of it. One the worker answered with
+    // has none. Every call is idempotent, so either is tried again like a refused connection.
+    let unanswered = std::error::Error::source(&status).is_some();
+    if unanswered || status.code() == Code::Unavailable {
+        WorkerError::Unavailable(status.message().to_owned())
+    } else {
+        WorkerError::Failed(status.message().to_owned())
     }
 }
 
@@ -390,4 +396,23 @@ fn answer(what: String) -> WorkerError {
 
 fn parse<T: FromStr>(id: &str) -> Result<T, WorkerError> {
     id.parse().map_err(|_| answer(format!("id {id:?}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_cut_off_is_unavailable_and_an_answer_is_not() {
+        let cut_off = Status::from_error(Box::new(std::io::Error::other("connection reset")));
+        assert!(matches!(error(cut_off), WorkerError::Unavailable(_)));
+        assert!(matches!(
+            error(Status::unavailable("stopping")),
+            WorkerError::Unavailable(_)
+        ));
+        assert!(matches!(
+            error(Status::internal("no such disk")),
+            WorkerError::Failed(_)
+        ));
+    }
 }

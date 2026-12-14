@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **The acceptance suite.** `boxface-acceptance` checks an installed host end to end, as root on it: Go's lifecycle, network, audit and recovery checks, and what the Rust version added, terminals, port forwards, secrets, image imports and profiles. See `rust/docs/install.md`.
 - **Installing.** `rust/deploy/install.sh` installs or upgrades Boxface on any host with KVM: the `boxface` and `boxface-vm` users, the state directories, the binaries, `boxface.service` and `boxface-worker.service`. It writes both configuration files once, never changing them after, and stops when Firecracker is missing or `network.pool` overlaps one of the host's routes. `boxface-worker` takes `serve <config>` or `init <config>`, which writes a complete `worker.toml`; the files both `init`s write put the worker's socket in `/run/boxface-worker` and the server's database and key in `/var/lib/boxface/server`; `images/profile-images.sh` builds a base image with the Rust guest agent (`BOXFACE_GUEST`). See `rust/docs/install.md`.
 - **The secrets page.** `boxface_api::secrets_page` serves `/secrets`, where a secret's value is entered in a browser: plain HTML with no JavaScript, making, replacing, scoping and removing secrets, a value never shown back. A form sent from another site is refused by `Sec-Fetch-Site` or `Origin`, and every answer forbids framing, caching and loading from elsewhere. The server merges it, so every listener serves it with its own identity. `boxfacectl secret list|scope|remove`.
 - **Secrets reach running environments.** The server gives each running environment its owner's secrets through the guest agent: when it is first seen running, when secrets change, and every `[secrets] deliver_every`, a required key. `Secrets::opened` opens an owner's secrets, `Secrets::changes` and `Boxface::changes` wake whoever follows them, and `SecretStore` gains `sealed_secrets`. Images built with `BOXFACE_GUEST` leave out Go's `boxface-run` and its shell hook.
@@ -42,6 +43,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **Values through the API.** `PUT /v1/secrets/{variable}`, `wire::SaveSecret`, `ApiClient::save_secret` and `SavedSecret`: a value is entered on the secrets page.
 ### Fixed
 
+- **A worker restart in the middle of a step.** A worker call cut off when the worker stopped mid-way, such as a delete's `StopVm` during a restart, put the environment in `error` with its VM still running. `WorkerClient` now reports it as `WorkerError::Unavailable`, so the step waits for the worker and runs again, like one the worker refused.
 - **Stopping a VM.** The worker reads Firecracker's answer to its shutdown request: a refusal, a broken answer or none at all is logged with why, where before a refusal looked like success.
 
 ## [0.1.0] - 2026-10-12
