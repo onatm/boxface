@@ -1,0 +1,412 @@
+//! The API served on a Unix socket and TLS, over `Boxface` on `SqliteStore` and `FakeWorker`,
+//! driven through `ApiClient`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests may fail by panicking.
+
+use std::time::Duration;
+
+use boxface_api::wire::{CreateEnvironment, ErrorCode, OperationEvent, StepDone};
+use boxface_api::{Caller, Identity, IdentityError, Listener, Tls, Transport, serve};
+use boxface_api_client::{ApiClient, ClientError, Endpoint};
+use boxface_core::{
+    Boxface, DesiredState, DiskDisposal, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId,
+    Limits, NoSharing, ObservedState, OperationState, OwnerId, Retention, Role, Step, async_trait,
+};
+use boxface_identity::Local;
+use boxface_store::SqliteStore;
+use boxface_testing::FakeWorker;
+use tokio::sync::oneshot;
+
+/// A server on a Unix socket, stopped when dropped.
+struct Served {
+    client: ApiClient,
+    worker: FakeWorker,
+    stop: Option<oneshot::Sender<()>>,
+    server: tokio::task::JoinHandle<Result<(), boxface_api::ServeError>>,
+    _dir: tempfile::TempDir,
+}
+
+impl Served {
+    async fn stop(mut self) -> Result<(), boxface_api::ServeError> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        (&mut self.server).await.unwrap()
+    }
+}
+
+async fn app(limits: Limits) -> (axum::Router, FakeWorker) {
+    let worker = FakeWorker::new();
+    let boxface = Boxface::builder(
+        SqliteStore::memory().await.unwrap(),
+        worker.clone(),
+        NoSharing,
+    )
+    .limits(limits)
+    .build();
+    let app = axum::Router::new()
+        .merge(boxface_api::environments(boxface))
+        .merge(boxface_api::host(limits));
+    (app, worker)
+}
+
+async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Served {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("api.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let (app, worker) = app(limits).await;
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(
+        app,
+        vec![Listener::new(Transport::Unix(listener), identity)],
+        Duration::from_secs(5),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    let client = ApiClient::builder(Endpoint::Unix(socket), Duration::from_secs(5))
+        .build()
+        .unwrap();
+    Served {
+        client,
+        worker,
+        stop: Some(stop),
+        server,
+        _dir: dir,
+    }
+}
+
+async fn local() -> Served {
+    serve_on_unix(
+        Local::new(OwnerId::try_from("me").unwrap()),
+        Limits::default(),
+    )
+    .await
+}
+
+fn environment(name: &str) -> CreateEnvironment {
+    CreateEnvironment {
+        name: EnvironmentName::try_from(name).unwrap(),
+        image: ImageId::new(),
+        profile: None,
+        vcpus: 2.try_into().unwrap(),
+        memory_mib: 2048.try_into().unwrap(),
+        disk_gib: 20.try_into().unwrap(),
+    }
+}
+
+fn code<T: std::fmt::Debug>(result: Result<T, ClientError>) -> ErrorCode {
+    match result {
+        Err(error) => error.code().unwrap_or_else(|| panic!("no code: {error}")),
+        Ok(value) => panic!("expected an error, got {value:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_environment_is_created_stopped_started_and_deleted() {
+    let served = local().await;
+    let client = &served.client;
+
+    let created = client.create(&environment("dev"), None).await.unwrap();
+    let mut events = client.events(created.id, 0).await.unwrap();
+    let mut steps = Vec::new();
+    let finished = loop {
+        match events.next().await.unwrap().expect("an event") {
+            OperationEvent::Step(StepDone { number, step }) => steps.push((number, step)),
+            OperationEvent::Finished(operation) => break operation,
+        }
+    };
+    assert_eq!(finished.state, OperationState::Succeeded);
+    assert_eq!(
+        steps,
+        [
+            (1, Step::CreateDisk),
+            (2, Step::CreateNetwork),
+            (3, Step::StartVm),
+            (4, Step::WaitReady)
+        ]
+    );
+    assert!(events.next().await.unwrap().is_none());
+
+    let id = created.environment;
+    let env = client.environment(id).await.unwrap();
+    assert_eq!(env.observed, ObservedState::Running);
+    assert_eq!(env.role, Role::Manage);
+    assert_eq!(env.owner.as_str(), "me");
+    assert_eq!(client.environments().await.unwrap(), [env]);
+
+    let stopped = client.stop(id, None).await.unwrap();
+    assert_eq!(
+        client.wait(stopped.id).await.unwrap().state,
+        OperationState::Succeeded
+    );
+    assert!(matches!(
+        client.environment(id).await.unwrap().observed,
+        ObservedState::Stopped { .. }
+    ));
+    let started = client.start(id, None).await.unwrap();
+    assert_eq!(
+        client.wait(started.id).await.unwrap().state,
+        OperationState::Succeeded
+    );
+
+    let deleted = client.delete(id, DiskDisposal::Purge, None).await.unwrap();
+    assert_eq!(
+        client.wait(deleted.id).await.unwrap().state,
+        OperationState::Succeeded
+    );
+    let env = client.environment(id).await.unwrap();
+    assert_eq!(env.desired, DesiredState::Deleted);
+    assert_eq!(env.disk.retention, Retention::Purged);
+    assert!(client.environments().await.unwrap().is_empty());
+    assert!(served.worker.steps(id).contains(&Step::PurgeDisk));
+}
+
+#[tokio::test]
+async fn a_key_sent_again_gets_the_same_operation_and_another_request_is_refused() {
+    let served = local().await;
+    let client = &served.client;
+    let key = IdempotencyKey::try_from("create-dev-1").unwrap();
+    let request = environment("dev");
+    let first = client.create(&request, Some(&key)).await.unwrap();
+    let again = client.create(&request, Some(&key)).await.unwrap();
+    assert_eq!(first.id, again.id);
+    assert_eq!(again.idempotency_key, Some(key.clone()));
+    assert_eq!(
+        code(client.create(&environment("other"), Some(&key)).await),
+        ErrorCode::IdempotencyConflict
+    );
+}
+
+#[tokio::test]
+async fn refusals_come_back_as_their_codes() {
+    let limits = Limits {
+        environments: Some(1),
+        ..Limits::default()
+    };
+    let served = serve_on_unix(Local::new(OwnerId::try_from("me").unwrap()), limits).await;
+    let client = &served.client;
+    client.create(&environment("dev"), None).await.unwrap();
+    assert_eq!(
+        code(client.create(&environment("dev"), None).await),
+        ErrorCode::NameTaken
+    );
+    assert_eq!(
+        code(client.create(&environment("second"), None).await),
+        ErrorCode::CapacityExceeded
+    );
+    assert_eq!(
+        code(client.environment(EnvironmentId::new()).await),
+        ErrorCode::NotFound
+    );
+    let capabilities = client.capabilities().await.unwrap();
+    assert_eq!(capabilities.limits.environments, Some(1));
+    assert_eq!(capabilities.limits.vcpus, None);
+}
+
+#[tokio::test]
+async fn invalid_requests_are_refused_with_why() {
+    let served = local().await;
+    let created = served
+        .client
+        .create(&environment("dev"), None)
+        .await
+        .unwrap();
+    // Requests this client wouldn't send, sent raw over the same socket.
+    let socket = served._dir.path().join("api.sock");
+    let raw = reqwest::Client::builder()
+        .unix_socket(socket)
+        .build()
+        .unwrap();
+    let send = |request: reqwest::RequestBuilder| async move {
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        let body: serde_json::Value = response.json().await.unwrap();
+        (
+            status,
+            body["error"]["code"].as_str().unwrap().to_owned(),
+            body,
+        )
+    };
+
+    let mut unknown = serde_json::to_value(environment("other")).unwrap();
+    unknown["gpu"] = true.into();
+    let (status, code, _) = send(raw.post("http://boxface/v1/environments").json(&unknown)).await;
+    assert_eq!((status, code.as_str()), (400, "invalid_request"));
+
+    let url = format!("http://boxface/v1/environments/{}", created.environment);
+    let (status, code, body) = send(raw.delete(&url)).await;
+    assert_eq!((status, code.as_str()), (400, "invalid_request"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("?disk=retain"),
+        "{body}"
+    );
+
+    let (status, code, _) = send(raw.get("http://boxface/v1/environments/not-an-id")).await;
+    assert_eq!((status, code.as_str()), (400, "invalid_request"));
+
+    let (status, code, _) = send(
+        raw.post("http://boxface/v1/environments")
+            .header("idempotency-key", "")
+            .json(&environment("third")),
+    )
+    .await;
+    assert_eq!((status, code.as_str()), (400, "invalid_request"));
+}
+
+/// An identity that recognises no one.
+struct Nobody;
+
+#[async_trait]
+impl Identity for Nobody {
+    async fn caller(
+        &self,
+        _: &axum::http::request::Parts,
+    ) -> Result<Option<Caller>, IdentityError> {
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn a_request_no_identity_recognises_is_unauthorized_but_health_answers() {
+    let served = serve_on_unix(Nobody, Limits::default()).await;
+    assert_eq!(
+        code(served.client.environments().await),
+        ErrorCode::Unauthorized
+    );
+    assert_eq!(
+        code(served.client.capabilities().await),
+        ErrorCode::Unauthorized
+    );
+    served.client.health().await.unwrap();
+}
+
+#[tokio::test]
+async fn events_resume_after_the_steps_already_seen() {
+    let served = local().await;
+    let client = &served.client;
+    let created = client.create(&environment("dev"), None).await.unwrap();
+    client.wait(created.id).await.unwrap();
+    let mut events = client.events(created.id, 2).await.unwrap();
+    let mut numbers = Vec::new();
+    while let Some(event) = events.next().await.unwrap() {
+        if let OperationEvent::Step(step) = event {
+            numbers.push(step.number);
+        }
+    }
+    assert_eq!(numbers, [3, 4]);
+}
+
+#[tokio::test]
+async fn shutting_down_doesnt_wait_for_an_open_stream_of_events() {
+    let served = local().await;
+    served.worker.hold(Step::WaitReady);
+    let created = served
+        .client
+        .create(&environment("dev"), None)
+        .await
+        .unwrap();
+    let mut events = served.client.events(created.id, 0).await.unwrap();
+    // The stream is open, waiting on the held step.
+    for _ in 0..3 {
+        events.next().await.unwrap();
+    }
+    let stopped = tokio::time::timeout(Duration::from_secs(5), served.stop()).await;
+    stopped.expect("the server stopped").unwrap();
+}
+
+#[tokio::test]
+async fn the_api_is_served_over_tls_to_a_client_that_trusts_the_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let generated = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let (certificate, key) = (dir.path().join("tls.crt"), dir.path().join("tls.key"));
+    std::fs::write(&certificate, generated.cert.pem()).unwrap();
+    std::fs::write(&key, generated.signing_key.serialize_pem()).unwrap();
+    let tls = Tls::from_files(&certificate, &key).unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (app, _worker) = app(Limits::default()).await;
+    let server = tokio::spawn(serve(
+        app,
+        vec![Listener::new(
+            Transport::Tls(listener, tls),
+            Local::new(OwnerId::try_from("me").unwrap()),
+        )],
+        Duration::from_secs(5),
+        std::future::pending(),
+    ));
+
+    let url = format!("https://localhost:{port}/").parse().unwrap();
+    let client = ApiClient::builder(Endpoint::Url(url), Duration::from_secs(5))
+        .root_certificate(generated.cert.pem().as_bytes())
+        .unwrap()
+        .build()
+        .unwrap();
+    client.capabilities().await.unwrap();
+    let created = client.create(&environment("dev"), None).await.unwrap();
+    assert_eq!(
+        client.wait(created.id).await.unwrap().state,
+        OperationState::Succeeded
+    );
+
+    // A client that doesn't trust the certificate doesn't get through.
+    let url = format!("https://localhost:{port}/").parse().unwrap();
+    let untrusting = ApiClient::builder(Endpoint::Url(url), Duration::from_secs(5))
+        .build()
+        .unwrap();
+    assert!(matches!(
+        untrusting.health().await,
+        Err(ClientError::Transport(_))
+    ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn each_listener_judges_its_requests_by_its_own_identity() {
+    // One server, two sockets: the host's with `Local`, the other recognising no one.
+    let dir = tempfile::tempdir().unwrap();
+    let (host, closed) = (dir.path().join("host.sock"), dir.path().join("closed.sock"));
+    let (app, _worker) = app(Limits::default()).await;
+    let listeners = vec![
+        Listener::new(
+            Transport::Unix(tokio::net::UnixListener::bind(&host).unwrap()),
+            Local::new(OwnerId::try_from("me").unwrap()),
+        ),
+        Listener::new(
+            Transport::Unix(tokio::net::UnixListener::bind(&closed).unwrap()),
+            Nobody,
+        ),
+    ];
+    let server = tokio::spawn(serve(
+        app,
+        listeners,
+        Duration::from_secs(5),
+        std::future::pending(),
+    ));
+    let client = |socket| {
+        ApiClient::builder(Endpoint::Unix(socket), Duration::from_secs(5))
+            .build()
+            .unwrap()
+    };
+    client(host).environments().await.unwrap();
+    assert_eq!(
+        code(client(closed).environments().await),
+        ErrorCode::Unauthorized
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn routes_served_without_a_listener_identity_are_unauthorized() {
+    use tower::ServiceExt;
+    let (app, _worker) = app(Limits::default()).await;
+    let request = axum::http::Request::get("/v1/environments")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 401);
+}

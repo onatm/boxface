@@ -1,0 +1,79 @@
+# The API
+
+`boxface-api` serves Boxface over HTTP: JSON under `/v1`, with server-sent events for following an operation. The routes are routers an app composes, the listeners are Unix sockets and TCP with or without TLS, and each listener has an `Identity` that says who sends its requests. `boxface-api-client` calls it, typed.
+
+## Composing it
+
+```rust
+let app = axum::Router::new()
+    .merge(boxface_api::environments(boxface.clone()))
+    .merge(boxface_api::host(limits));
+let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
+serve(app, listeners, Duration::from_secs(10), shutdown).await?;
+```
+
+- **The routers** are pieces of the API, and an app nests the ones it has, next to its own routes: a product with a catalog of its own leaves Boxface's out.
+- **`Listener::new`** pairs a transport with the identity that judges its requests. An app that serves the routers its own way puts a `ListenerIdentity` in each request; a request without one is `401`.
+- **`serve`** takes the app, the listeners, how long a client may take to send a request's headers (a TLS handshake included), and a future that ends it. Shutting down doesn't wait for requests in flight, since a stream of events would hold it up for as long as an operation runs: they are dropped, and a client sends them again.
+
+## Routes
+
+| Route | What it does |
+| --- | --- |
+| `POST /v1/environments` | creates an environment: `{"name", "image", "profile"?, "vcpus", "memory_mib", "disk_gib"}`. `202` with the operation, and its URL in `Location` |
+| `GET /v1/environments`, `GET /v1/environments/{id}` | the caller's environments that aren't deleted; one, deleted or not, with the caller's `role` |
+| `POST /v1/environments/{id}/start`, `.../stop` | `202` with the operation |
+| `DELETE /v1/environments/{id}?disk=retain\|purge` | `202` with the operation. What happens to the disk is always stated: there is no default |
+| `GET /v1/operations/{id}` | an operation: its kind, `state` (`queued`, `running`, `succeeded`, or `failed` with its `error`), and its times |
+| `GET /v1/operations/{id}/events` | server-sent events: `step` for each step done, with its number as the event's id, then `finished` with the operation. With `Last-Event-ID: n`, only the steps after the `n`th |
+| `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
+| `GET /health` | `ok`, asking no identity and saying nothing else |
+
+- Every route but `/health` asks the listener's identity first; a request it doesn't recognise is `401`.
+- A mutation takes an `Idempotency-Key` header: sending the same request with the same key gets the same operation back, and another request with it is `409 idempotency_conflict`.
+- A body with a field the route doesn't know is `400`.
+
+## Errors
+
+Every error is `{"error": {"code", "message", "retryable"}}`:
+
+| Code | Status | When |
+| --- | --- | --- |
+| `invalid_request` | 400 | a body, id, header or query that isn't valid, with why |
+| `unauthorized` | 401 | the identity didn't recognise the request |
+| `forbidden` | 403 | the caller's role on the environment is too low for this |
+| `not_found` | 404 | nothing the caller may see has that id; another owner's environment is not found, not forbidden |
+| `name_taken`, `environment_deleted`, `idempotency_conflict`, `capacity_exceeded` | 409 | the store refused the request |
+| `worker_failed` | 502 | the worker failed |
+| `worker_unavailable` | 503 | the worker didn't answer; `retryable` |
+| `internal` | 500 | the store or the identity failed; the server's log says why, the response doesn't |
+
+## Identities
+
+An `Identity` gets each request's headers and its `Peer`, which the listener puts there: `Unix { uid }` with the caller's user id from the socket's credentials, or `Tcp { address }`. A client can't set it. `caller` returns the `Caller`, or `None` for a request it doesn't recognise, which is `401`.
+
+Each listener has exactly one identity, so a request is judged only by the identity of the listener it came on, as PostgreSQL's `pg_hba.conf` picks one rule by how a connection arrives. That matters for a proxy on the host: `tailscale serve` connects as a local process, so the socket it connects to gets the identity that trusts its headers, and no other, while the host's own socket gets `Local`. Nothing decides between identities, so their order can't let a request in.
+
+- **`boxface_identity::Local`:** no users. Every request over a Unix socket, or over TCP from a loopback address, is the one owner's; any other is `401`, so a listener on another address answers nothing even if one is started. Who may open a Unix socket is its permissions, which the app sets. It doesn't go on a proxy's socket.
+
+## Listeners
+
+| Listener | For |
+| --- | --- |
+| `Transport::Unix` | the host: `boxfacectl` on the host; or, on a socket of its own, `tailscale serve` |
+| `Transport::Tcp` | loopback, or behind a proxy that serves TLS |
+| `Transport::Tls` | TLS over TCP, with `Tls::from_files(certificate, key)`: a PEM chain and key, offering HTTP/2 and HTTP/1.1 |
+
+Making a Unix socket, its mode and its group, is the app's.
+
+## The client
+
+```rust
+let client = ApiClient::builder(Endpoint::Unix(socket), Duration::from_secs(5)).build()?;
+let operation = client.create(&request, Some(&key)).await?;
+let operation = client.wait(operation.id).await?;
+```
+
+`ApiClient::builder` takes where the API is (`Endpoint::Unix` or `Endpoint::Url`) and how long opening a connection may take; `root_certificate` trusts a certificate besides the system's. Each route has a method. `events` follows an operation, and `wait` waits for it to end. An error the API answered with is `ClientError::Api`, with its code; `Transport` is one that didn't reach it.
+
+The request and response types are in `boxface_api::wire`, shared by both sides; the client depends on `boxface-api` without its `server` feature, so it doesn't build the server.

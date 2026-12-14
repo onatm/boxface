@@ -20,6 +20,7 @@ mod id;
 mod operation;
 mod resources;
 mod store;
+mod watch;
 mod worker;
 
 pub use access::{Access, AccessError, NoSharing, Principal, Role};
@@ -41,4 +42,5 @@ pub use store::{
     Cleanup, DesiredChange, Effects, Failure, LifecycleStore, Limits, Refusal, Resource,
     StoreError, Submission, SubmitError, Submitted, Usage,
 };
+pub use watch::{OperationWatch, Progress};
 pub use worker::{Worker, WorkerError};

@@ -12,7 +12,10 @@ pub struct Principal {
 }
 
 /// What a principal may do with an environment that isn't theirs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Role {
     /// Use it: terminals, commands, files and ports, and starting and stopping it.
