@@ -14,7 +14,7 @@ use boxface_api::{
     Transport, serve,
 };
 use boxface_api_client::{
-    ApiClient, ClientError, Endpoint, Imported, SavedProfile, SavedSecret, Terminal, TerminalEvent,
+    ApiClient, ClientError, Endpoint, Imported, SavedProfile, Terminal, TerminalEvent,
 };
 use boxface_catalog::{
     Added, Admin, BuildLimits, BuildReport, BuildState, BuildStep, Builder, Catalog, Home,
@@ -38,6 +38,8 @@ struct Served {
     client: ApiClient,
     worker: FakeWorker,
     builder: Builder,
+    /// The secrets behind the API, for what only the secrets page does.
+    secrets: Secrets,
     /// The guest agent every environment's guest is, served in a temporary directory.
     _guest: GuestHarness,
     stop: Option<oneshot::Sender<()>>,
@@ -74,7 +76,7 @@ impl Guests for HarnessGuests {
     }
 }
 
-async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder, GuestHarness) {
+async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder, GuestHarness, Secrets) {
     let worker = FakeWorker::new();
     let store = SqliteStore::memory().await.unwrap();
     let catalog = Catalog::new(store.clone(), worker.clone(), flake_lock());
@@ -109,16 +111,16 @@ async fn app(limits: Limits) -> (axum::Router, FakeWorker, Builder, GuestHarness
         .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
         .merge(boxface_api::guests(boxface, guests))
         .merge(boxface_api::catalog(catalog))
-        .merge(boxface_api::secrets(secrets))
+        .merge(boxface_api::secrets(secrets.clone()))
         .merge(boxface_api::host(limits));
-    (app, worker, builder, guest)
+    (app, worker, builder, guest, secrets)
 }
 
 async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("api.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let (app, worker, builder, guest) = app(limits).await;
+    let (app, worker, builder, guest, secrets) = app(limits).await;
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(serve(
         app,
@@ -135,6 +137,7 @@ async fn serve_on_unix(identity: impl Identity + 'static, limits: Limits) -> Ser
         client,
         worker,
         builder,
+        secrets,
         _guest: guest,
         stop: Some(stop),
         server,
@@ -416,7 +419,7 @@ async fn the_api_is_served_over_tls_to_a_client_that_trusts_the_certificate() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (app, _worker, _builder, _guest) = app(Limits::default()).await;
+    let (app, _worker, _builder, _guest, _secrets) = app(Limits::default()).await;
     let server = tokio::spawn(serve(
         app,
         vec![Listener::new(
@@ -457,7 +460,7 @@ async fn each_listener_judges_its_requests_by_its_own_identity() {
     // One server, two sockets: the host's with `Local`, the other recognising no one.
     let dir = tempfile::tempdir().unwrap();
     let (host, closed) = (dir.path().join("host.sock"), dir.path().join("closed.sock"));
-    let (app, _worker, _builder, _guest) = app(Limits::default()).await;
+    let (app, _worker, _builder, _guest, _secrets) = app(Limits::default()).await;
     let listeners = vec![
         Listener::new(
             Transport::Unix(tokio::net::UnixListener::bind(&host).unwrap()),
@@ -490,7 +493,7 @@ async fn each_listener_judges_its_requests_by_its_own_identity() {
 #[tokio::test]
 async fn routes_served_without_a_listener_identity_are_unauthorized() {
     use tower::ServiceExt;
-    let (app, _worker, _builder, _guest) = app(Limits::default()).await;
+    let (app, _worker, _builder, _guest, _secrets) = app(Limits::default()).await;
     let request = axum::http::Request::get("/v1/environments")
         .body(axum::body::Body::empty())
         .unwrap();
@@ -844,29 +847,24 @@ async fn the_admin_sees_the_hosts_storage() {
 }
 
 #[tokio::test]
-async fn a_secret_is_written_through_the_api_and_never_read_back() {
+async fn secrets_are_listed_bound_and_removed_through_the_api_and_never_shown() {
     let served = local().await;
     let client = &served.client;
     let github = SecretName::try_from("github").unwrap();
-    let value = SecretValue::try_from("ghp_never-shown").unwrap();
     let gh: Bindings =
         serde_json::from_str(r#"[{"consumer": "gh", "variable": "GH_TOKEN"}]"#).unwrap();
-    let SavedSecret::New(saved) = client.save_secret(&github, &value, &gh).await.unwrap() else {
-        panic!("expected a new secret");
-    };
-    assert_eq!(saved.bindings, gh);
-    assert!(matches!(
-        client.save_secret(&github, &value, &gh).await.unwrap(),
-        SavedSecret::Replaced(_)
-    ));
-    assert_eq!(
-        code(
-            client
-                .save_secret(&"work".try_into().unwrap(), &value, &gh)
-                .await
-        ),
-        ErrorCode::BindingTaken
-    );
+    // Values are entered on the secrets page; the API has no route that takes one.
+    served
+        .secrets
+        .save(
+            &Principal { owner: me() },
+            &github,
+            &SecretValue::try_from("ghp_never-shown").unwrap(),
+            &gh,
+        )
+        .await
+        .unwrap();
+    assert_eq!(client.secret(&github).await.unwrap().bindings, gh);
 
     let session: Bindings =
         serde_json::from_str(r#"[{"consumer": "session", "variable": "GITHUB_TOKEN"}]"#).unwrap();

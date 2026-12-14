@@ -39,6 +39,8 @@ impl Guests for HarnessGuests {
 /// The API on a Unix socket, a staged image named `base`, and `boxfacectl.toml` for it.
 struct Served {
     config: PathBuf,
+    /// The secrets behind the API, for what only the secrets page does.
+    secrets: boxface_secrets::Secrets,
     _guest: GuestHarness,
     _stop: oneshot::Sender<()>,
     _dir: tempfile::TempDir,
@@ -51,6 +53,8 @@ async fn served(forwards: &[u16]) -> Served {
     worker.stage(ImportSource::try_from("base").unwrap(), image_id(1));
     let store = SqliteStore::memory().await.unwrap();
     let catalog = Catalog::new(store.clone(), worker.clone(), flake_lock());
+    let keeper = boxface_secrets::KeyFile::create(&dir.path().join("secrets.key")).unwrap();
+    let secrets = boxface_secrets::Secrets::new(store.clone(), keeper);
     let boxface = Boxface::builder(store, worker, NoSharing).build();
     let guest = GuestHarness::start().await.unwrap();
     let guests = std::sync::Arc::new(HarnessGuests {
@@ -61,6 +65,7 @@ async fn served(forwards: &[u16]) -> Served {
         .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
         .merge(boxface_api::guests(boxface, guests))
         .merge(boxface_api::catalog(catalog))
+        .merge(boxface_api::secrets(secrets.clone()))
         .merge(boxface_api::host(Limits::default()));
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
@@ -86,6 +91,7 @@ async fn served(forwards: &[u16]) -> Served {
     std::fs::write(&config, file).unwrap();
     Served {
         config,
+        secrets,
         _guest: guest,
         _stop: stop,
         _dir: dir,
@@ -194,6 +200,76 @@ async fn setup_then_an_environment_is_created_stopped_started_and_deleted() {
         json(&ok(&served, &["--json", "list"]).await),
         serde_json::json!([])
     );
+}
+
+#[tokio::test]
+async fn secrets_are_listed_bound_unbound_and_removed_never_with_their_values() {
+    let served = served(&[]).await;
+    let me = boxface_core::Principal {
+        owner: OwnerId::try_from("me").unwrap(),
+    };
+    // Values are entered on the secrets page; boxfacectl never sends one.
+    served
+        .secrets
+        .save(
+            &me,
+            &"github".try_into().unwrap(),
+            &"ghp_never-shown".try_into().unwrap(),
+            &boxface_secrets::Bindings::default(),
+        )
+        .await
+        .unwrap();
+    let bound = ok(
+        &served,
+        &[
+            "secret",
+            "bind",
+            "github",
+            "gh=GH_TOKEN",
+            "session=GITHUB_TOKEN",
+        ],
+    )
+    .await;
+    assert_eq!(bound, "github: session=GITHUB_TOKEN,gh=GH_TOKEN\n");
+    let listed = ok(&served, &["secret", "list"]).await;
+    assert!(
+        listed.contains("github") && listed.contains("session=GITHUB_TOKEN,gh=GH_TOKEN"),
+        "{listed}"
+    );
+    let as_json = ok(&served, &["--json", "secret", "list"]).await;
+    assert!(!as_json.contains("ghp_never-shown"), "{as_json}");
+
+    let bad = ctl(&served.config, &["secret", "bind", "github", "gh GH_TOKEN"]).await;
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad.stderr).contains("CONSUMER=VARIABLE"),
+        "{}",
+        text(&bad.stderr)
+    );
+    let none = ctl(&served.config, &["secret", "bind", "github"]).await;
+    assert!(
+        !none.status.success(),
+        "bind needs a binding; unbind takes them all"
+    );
+
+    assert_eq!(
+        ok(&served, &["secret", "unbind", "github"]).await,
+        "github is bound to nothing\n"
+    );
+    // Without a terminal to ask on, removing needs --yes.
+    let asked = ctl(&served.config, &["secret", "remove", "github"]).await;
+    assert!(!asked.status.success());
+    assert!(
+        text(&asked.stderr).contains("--yes"),
+        "{}",
+        text(&asked.stderr)
+    );
+    assert_eq!(
+        ok(&served, &["secret", "remove", "github", "--yes"]).await,
+        "removed github\n"
+    );
+    let listed = json(&ok(&served, &["--json", "secret", "list"]).await);
+    assert_eq!(listed, serde_json::json!([]));
 }
 
 #[tokio::test]

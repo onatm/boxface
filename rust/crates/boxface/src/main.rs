@@ -118,6 +118,7 @@ async fn serve(path: &Path) -> Result<(), Failure> {
         .merge(boxface_api::guests(boxface.clone(), guests.clone()))
         .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::secrets(secrets.clone()))
+        .merge(boxface_api::secrets_page(secrets.clone()))
         .merge(boxface_api::host(config.limits));
     let mut listeners = Vec::new();
     for listener in &config.listeners {

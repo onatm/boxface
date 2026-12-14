@@ -4,6 +4,7 @@ mod catalog;
 mod environments;
 mod guests;
 mod secrets;
+mod secrets_page;
 mod serve;
 
 use std::sync::Arc;
@@ -63,14 +64,30 @@ pub fn catalog(catalog: Catalog) -> Router {
     guarded(catalog::router(catalog))
 }
 
-/// The caller's own secrets, whose values are written and never read back:
+/// The caller's own secrets, by name and bindings; their values are entered on the
+/// [`secrets_page`], never through the API:
 ///
-/// - `GET /v1/secrets`, and `GET`, `PUT` and `DELETE /v1/secrets/{name}`;
+/// - `GET /v1/secrets`, and `GET` and `DELETE /v1/secrets/{name}`;
 /// - `PUT /v1/secrets/{name}/bindings`.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called.
 pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
     guarded(secrets::router(secrets))
+}
+
+/// The secrets page, for a browser: `GET /secrets` lists the caller's secrets with forms to
+/// make one, replace a value, replace the bindings and remove one, each a `POST` under
+/// `/secrets`. It is plain HTML, with no JavaScript, and is served at the root of its
+/// origin.
+///
+/// - A value is never shown back: not on the page, and not in a form refused.
+/// - A `POST` sent from another site is refused, by `Sec-Fetch-Site`, or else `Origin`
+///   compared with the host; no cookie or token is used.
+/// - Every answer forbids loading anything from elsewhere, framing and caching.
+///
+/// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
+pub fn secrets_page(secrets: boxface_secrets::Secrets) -> Router {
+    guarded(secrets_page::router(secrets))
 }
 
 /// The host: `GET /v1/capabilities` (the version and `limits`), which asks the request's

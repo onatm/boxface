@@ -174,6 +174,23 @@ impl fmt::Display for Binding {
     }
 }
 
+/// A binding as it is typed: `CONSUMER=VARIABLE`, such as `gh=GH_TOKEN` or
+/// `session=GITHUB_TOKEN`, with spaces around either side allowed.
+impl std::str::FromStr for Binding {
+    type Err = InvalidValue;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (consumer, variable) = text.split_once('=').ok_or(InvalidValue::new(
+            "binding",
+            "must be written CONSUMER=VARIABLE, such as gh=GH_TOKEN or session=GITHUB_TOKEN",
+        ))?;
+        Ok(Self {
+            consumer: consumer.trim().parse()?,
+            variable: variable.trim().parse()?,
+        })
+    }
+}
+
 /// A secret's bindings, each once, in order. Written as a list; a binding in it twice is
 /// refused. May be empty: a secret that is stored and given to nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +306,21 @@ mod tests {
         assert!(Variable::try_from("GH_TOKEN").is_ok());
         for bad in ["gh_token", "1A", "PATH", "LD_PRELOAD", "BASH_ENV"] {
             assert!(Variable::try_from(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_binding_is_typed_consumer_equals_variable() {
+        let binding: Binding = " gh = GH_TOKEN ".parse().unwrap();
+        assert_eq!(
+            binding.consumer,
+            Consumer::Command("gh".try_into().unwrap())
+        );
+        assert_eq!(binding.variable.as_str(), "GH_TOKEN");
+        let session: Binding = "session=GITHUB_TOKEN".parse().unwrap();
+        assert_eq!(session.consumer, Consumer::Session);
+        for bad in ["gh", "GH_TOKEN=gh", "gh=PATH", "=GH_TOKEN", "gh="] {
+            assert!(bad.parse::<Binding>().is_err(), "{bad:?}");
         }
     }
 

@@ -16,6 +16,7 @@ default = ["server"]
 # The routes and the listeners. Without it, only the types on the wire and `Identity`, for a
 # client or an identity.
 server = [
+    "dep:askama",
     "dep:axum",
     "dep:boxface-client",
     "dep:boxface-proto",
@@ -40,7 +41,8 @@ http.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
-axum = { workspace = true, optional = true, features = ["http1", "http2", "json", "query", "tokio", "ws"] }
+askama = { workspace = true, optional = true }
+axum = { workspace = true, optional = true, features = ["form", "http1", "http2", "json", "query", "tokio", "ws"] }
 boxface-client = { workspace = true, optional = true }
 boxface-proto = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -53,3 +55,10 @@ tokio = { workspace = true, optional = true, features = ["io-util", "macros", "n
 tokio-rustls = { workspace = true, optional = true, features = ["aws_lc_rs", "tls12"] }
 tower = { workspace = true, optional = true, features = ["util"] }
 tracing = { workspace = true, optional = true }
+
+[dev-dependencies]
+boxface-store = { workspace = true, features = ["sqlite"] }
+http-body-util.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }

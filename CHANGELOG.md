@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **The secrets page.** `boxface_api::secrets_page` serves `/secrets`, where a secret's value is entered in a browser: plain HTML with no JavaScript, making, replacing, binding and removing secrets, a value never shown back. A form sent from another site is refused by `Sec-Fetch-Site` or `Origin`, and every answer forbids framing, caching and loading from elsewhere. The server merges it, so every listener serves it with its own identity. `boxfacectl secret list|bind|unbind|remove`. `Binding` parses `CONSUMER=VARIABLE`.
 - **Secrets reach running environments.** The server gives each running environment its owner's bound secrets through the guest agent: when it is first seen running, when secrets change, and every `[secrets] deliver_every`, a required key. `Secrets::opened` opens an owner's bound secrets, `Secrets::changes` and `Boxface::changes` wake whoever follows them, and `SecretStore` gains `bound_secrets`. Images built with `BOXFACE_GUEST` leave out Go's `boxface-run` and its shell hook.
 - **Credentials in the guest agent.** The guest protocol's `Credentials` service (revision 3) takes a `Delivery`, the session's variables and each command's, kept in memory only. Every program the guest agent starts gets the session's, then those of its `argv[0]`'s command, under its call's; with `Guest::shims`, a shim for each command, first on `PATH`, gives a terminal's shell the latest too, through `boxface-guest run`, and never runs the command without them. `guest.toml` gains `shims`. `boxface-client`'s `Guest::deliver` calls it.
 - **`boxfacectl`.** The command line, on the API: Go's commands but `login` and `tunnel`, and `setup`, which imports an image, points an alias at it and saves the `default` template. It reads `boxfacectl.toml`, every key required, which `boxfacectl init` writes. `connect` attaches to a guest agent's terminal in raw mode in place of tmux over SSH, detaching on the keys `terminal.detach` names (`ctrl-]` as written), and forwards ports while attached: each `--forward`, and `connect.forwards` on every connect. `boxface-api-client` re-exports `Url`.
@@ -34,6 +35,10 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **An agent in a VM.** `boxface-manifatura`'s `VmEnv` is manifatura's `Env` on a VM, through its guest agent: an agent's file tools and commands work in the VM while the agent and its keys stay outside. It passes manifatura's `EnvChecks` with every check on, in CI and against a real VM (`env_checks`).
 - **Guest agent in images.** `task rust:guest` builds the guest agent as a static Linux binary, and image builds add it, with its systemd unit and `guest.toml`, when `BOXFACE_GUEST` names it. The ready signal then waits for the guest agent too, and the image contract checks its pieces. Images built without it are unchanged.
 
+
+### Removed
+
+- **Values through the API.** `PUT /v1/secrets/{name}`, `wire::SaveSecret`, `ApiClient::save_secret` and `SavedSecret`: a value is entered on the secrets page.
 ### Fixed
 
 - **Stopping a VM.** The worker reads Firecracker's answer to its shutdown request: a refusal, a broken answer or none at all is logged with why, where before a refusal looked like success.

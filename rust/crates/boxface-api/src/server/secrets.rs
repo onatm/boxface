@@ -1,21 +1,22 @@
-//! The caller's secrets: their names and bindings, and values written but never read back.
+//! The caller's secrets: their names and bindings. Values are entered on the secrets page,
+//! never through the API.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+
 use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
-use boxface_secrets::{Saved, SecretName, Secrets, SecretsError};
+use boxface_secrets::{SecretName, Secrets, SecretsError};
 
 use super::Failure;
 use crate::Caller;
-use crate::wire::{ApiError, BindSecret, ErrorCode, SaveSecret, SecretView};
+use crate::wire::{ApiError, BindSecret, ErrorCode, SecretView};
 
 pub(super) fn router(secrets: Secrets) -> Router {
     Router::new()
         .route("/v1/secrets", get(list))
-        .route("/v1/secrets/{name}", get(one).put(save).delete(remove))
+        .route("/v1/secrets/{name}", get(one).delete(remove))
         .route("/v1/secrets/{name}/bindings", put(bind))
         .with_state(secrets)
 }
@@ -61,24 +62,6 @@ async fn one(
 ) -> Result<Json<SecretView>, Failure> {
     let name = in_path(raw)?;
     Ok(Json(secrets.secret(&caller.principal, &name).await?.into()))
-}
-
-/// `201` for a new secret; `200` for one replaced.
-async fn save(
-    State(secrets): State<Secrets>,
-    Extension(caller): Extension<Caller>,
-    Path(raw): Path<String>,
-    body: Result<Json<SaveSecret>, JsonRejection>,
-) -> Result<Response, Failure> {
-    let name = in_path(raw)?;
-    let Json(body) = body.map_err(|e| invalid(e.body_text()))?;
-    let saved = secrets
-        .save(&caller.principal, &name, &body.value, &body.bindings)
-        .await?;
-    Ok(match saved {
-        Saved::New(secret) => (StatusCode::CREATED, Json(SecretView::from(secret))).into_response(),
-        Saved::Replaced(secret) => (StatusCode::OK, Json(SecretView::from(secret))).into_response(),
-    })
 }
 
 async fn bind(

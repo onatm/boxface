@@ -19,6 +19,7 @@ use boxface_core::{
     DiskDisposal, DiskGib, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId, MemoryMib,
     ObservedState, OperationId, OperationState, Vcpus,
 };
+use boxface_secrets::{Binding, Bindings, SecretName};
 use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
 
@@ -68,6 +69,10 @@ enum Command {
     /// Images on the host.
     #[command(subcommand)]
     Image(ImageCommand),
+    /// Your secrets: listed, bound and removed. Their values are entered on the server's
+    /// secrets page, at /secrets in a browser, never here.
+    #[command(subcommand)]
+    Secret(SecretCommand),
     /// Create an environment; what isn't given comes from the template, then `default`.
     Create {
         #[arg(value_parser = |name: &str| EnvironmentName::try_from(name))]
@@ -188,6 +193,29 @@ enum ImageCommand {
     Delete { id: ImageId },
 }
 
+#[derive(Subcommand)]
+enum SecretCommand {
+    /// Your secrets, with what each is bound to; never their values.
+    List,
+    /// Replace a secret's bindings, keeping its value.
+    Bind {
+        name: SecretName,
+        /// Each CONSUMER=VARIABLE: a command, such as gh=GH_TOKEN, or every program,
+        /// session=GITHUB_TOKEN.
+        #[arg(required = true)]
+        bindings: Vec<Binding>,
+    },
+    /// Bind a secret to nothing, keeping its value.
+    Unbind { name: SecretName },
+    /// Remove a secret, with its value and bindings.
+    Remove {
+        name: SecretName,
+        /// Don't ask to type the name.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -250,6 +278,7 @@ async fn run(cli: Cli) -> Result<Outcome, Failure> {
             template,
         } => setup(&client, &cli_out, source, alias, template).await,
         Command::Image(command) => image(&client, &cli_out, command).await,
+        Command::Secret(command) => secret(&client, &cli_out, command).await,
         Command::Create {
             name,
             template,
@@ -602,6 +631,61 @@ async fn follow_to_end(client: &ApiClient, id: OperationId) -> Result<Outcome, F
             Err(format!("operation {id} is still {}", word(&operation.state)).into())
         }
     }
+}
+
+async fn secret(client: &ApiClient, out: &Out, command: SecretCommand) -> Result<Outcome, Failure> {
+    match command {
+        SecretCommand::List => {
+            let secrets = client.secrets().await?;
+            out.print(&secrets, |w| {
+                let mut rows = vec![row(["NAME", "BINDINGS", "UPDATED"])];
+                for secret in &secrets {
+                    rows.push(vec![
+                        secret.name.to_string(),
+                        typed(&secret.bindings),
+                        secret.updated_at.to_string(),
+                    ]);
+                }
+                table(w, &rows)
+            })
+        }
+        SecretCommand::Bind { name, bindings } => {
+            let secret = client
+                .bind_secret(&name, &Bindings::try_from(bindings)?)
+                .await?;
+            out.print(&secret, |w| {
+                writeln!(w, "{name}: {}", typed(&secret.bindings))
+            })
+        }
+        SecretCommand::Unbind { name } => {
+            let secret = client.bind_secret(&name, &Bindings::default()).await?;
+            out.print(&secret, |w| writeln!(w, "{name} is bound to nothing"))
+        }
+        SecretCommand::Remove { name, yes } => {
+            if !yes {
+                let typed = ask(&format!(
+                    "Removing {name} loses its value for good. Type its name to go on: "
+                ))
+                .map_err(|e| format!("{e}; pass --yes to remove without asking"))?;
+                if typed != name.as_str() {
+                    return Err("the name didn't match; nothing was removed".into());
+                }
+            }
+            client.remove_secret(&name).await?;
+            out.print(&serde_json::json!({ "removed": name }), |w| {
+                writeln!(w, "removed {name}")
+            })
+        }
+    }
+}
+
+/// Bindings as they are typed: `CONSUMER=VARIABLE`, comma-separated.
+fn typed(bindings: &Bindings) -> String {
+    bindings
+        .iter()
+        .map(|b| format!("{}={}", b.consumer, b.variable))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 async fn image(client: &ApiClient, out: &Out, command: ImageCommand) -> Result<Outcome, Failure> {

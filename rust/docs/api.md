@@ -9,7 +9,8 @@ let app = axum::Router::new()
     .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
     .merge(boxface_api::guests(boxface, Arc::new(guests)))
     .merge(boxface_api::catalog(catalog))
-    .merge(boxface_api::secrets(secrets))
+    .merge(boxface_api::secrets(secrets.clone()))
+    .merge(boxface_api::secrets_page(secrets))
     .merge(boxface_api::host(limits));
 let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
 serve(app, listeners, Duration::from_secs(10), shutdown).await?;
@@ -50,8 +51,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/storage/build-cache` | removes the caller's own build cache, which their next build fills again; `502` while a build runs |
 | `GET /v1/secrets` | the caller's [secrets](secrets.md), by name: each with its `bindings` and times, never its value |
 | `GET /v1/secrets/{name}` | one |
-| `PUT /v1/secrets/{name}` | saves one of the caller's secrets, made or replaced: `{"value", "bindings": [{"consumer", "variable"}, ...]}`, both always given. `consumer` is a command's name or `"session"`. `201` new, `200` replaced; `409 binding_taken` names the secret that has one of the bindings |
-| `PUT /v1/secrets/{name}/bindings` | replaces a secret's bindings, `{"bindings": [...]}`, keeping its value |
+| `PUT /v1/secrets/{name}/bindings` | replaces a secret's bindings, `{"bindings": [{"consumer", "variable"}, ...]}`, keeping its value. `consumer` is a command's name or `"session"`; `409 binding_taken` names the secret that has one of the bindings |
 | `DELETE /v1/secrets/{name}` | removes one of the caller's secrets, with its value and bindings |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
@@ -62,6 +62,17 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 - "Admin" routes need a caller whose authority is `Admin`; anyone else is `403`.
 - The terminal and port routes are for an environment the caller may use, whose VM runs: `409 environment_not_running` otherwise.
 
+
+## The secrets page
+
+A secret's value is never sent through the API: it is entered in a browser, on the page `secrets_page` serves at `/secrets`. The page lists the caller's secrets and has a form to make one (its name, value and bindings, one `CONSUMER=VARIABLE` a line), to replace a value, to replace the bindings, and to remove one, ticking a box first. It is plain HTML, with no JavaScript, and is served at the root of its origin.
+
+- **Who:** each request asks its listener's identity, as the API's routes do. A browser reaches it through `tailscale serve`, or a loopback TCP listener, through `ssh -L` from elsewhere.
+- **Values:** a value is sealed as it is saved, and never shown back, on the page or in a form it refuses.
+- **Other sites:** a `POST` is refused (`403`) when `Sec-Fetch-Site` says it came from another site, or, without it, when `Origin` names another host than the one asked, as Go's `http.CrossOriginProtection` does. No cookie or token is needed.
+- **Every answer** carries `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+
+Making a secret refuses a name that is saved already, so a typo never replaces another's value; replacing a value keeps the bindings. After a change the page sends the browser back to `/secrets` (`303`), so reloading never sends the form again.
 ## Terminals
 
 A terminal is a program on a PTY in the guest that outlives its clients: the [guest agent](guest-protocol.md#terminals) keeps it by name until its program exits or it is closed, and any number of clients attach to it at once, each getting the end of its output that it kept, and each able to type. Its WebSocket carries:
