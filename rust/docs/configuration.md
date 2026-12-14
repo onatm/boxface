@@ -21,11 +21,11 @@ Boxface's binaries each read one TOML file: the server (`boxface`), the worker (
 
 [database]
 # Where environments, the catalog and secrets are kept; made on the first start.
-sqlite = { path = "/var/lib/boxface/boxface.db" }
+sqlite = { path = "/var/lib/boxface/server/boxface.db" }
 
 [worker]
 # The worker's socket, and how long connecting to it may take.
-socket = "/run/boxface/worker.sock"
+socket = "/run/boxface-worker/worker.sock"
 connect_timeout = "5s"
 
 [guest]
@@ -78,8 +78,10 @@ prune_every = "1h"
 prune_grace = "15m"
 
 [secrets]
-# The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it.
-key_file = "/var/lib/boxface/secrets.key"
+# The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it. Running
+# environments get their owner's secrets when they start and when the secrets change, and
+# again every deliver_every, which also reaches a guest agent that restarted.
+key_file = "/var/lib/boxface/server/secrets.key"
 deliver_every = "1m"
 ```
 
@@ -111,58 +113,69 @@ Commands and files in a guest through the API come with the guest agent's tunnel
 
 ### Running it
 
-```ini
-[Service]
-Type=notify
-User=boxface
-Group=boxface
-RuntimeDirectory=boxface
-ExecStart=/usr/local/bin/boxface serve /etc/boxface/boxface.toml
-```
-
-The server's user must be one of the worker's `socket.users`, in its `socket.group`.
+[Installing](install.md) puts both binaries under systemd with the units in `rust/deploy`: the worker as root, with `/run/boxface-worker` for its socket, and the server as `boxface`, with `/run/boxface` for its sockets and `/var/lib/boxface/server` (0700) for its database and key. The server's user must be one of the worker's `socket.users`, in its `socket.group` and `guest.group`.
 
 ## Worker: `/etc/boxface/worker.toml`
 
-`boxface-worker` reads this file, as built in 3b: every key is required, and an unknown key is an error.
+`boxface-worker serve` reads this file: every key is required, and an unknown key is an error. `boxface-worker init <config>` writes it as below, and never replaces one.
 
 ```toml
+# Boxface's worker, which runs as root. Every key is required, and an unknown key is an
+# error: see docs/configuration.md.
+
 [socket]
-path = "/run/boxface/worker.sock"
-group = "boxface"                      # owns the socket, whose mode is 0660
-users = ["boxface"]                    # who may call, checked by each connection's credentials
+# The worker's socket, the group that owns it (mode 0660), and the users who may call,
+# checked by each connection's credentials: Boxface's server.
+path = "/run/boxface-worker/worker.sock"
+group = "boxface"
+users = ["boxface"]
 
 [paths]
+# The worker's state (each environment's directory and the data disks); images to boot, each
+# a directory named by its digest; where an admin stages an image to import; Firecracker.
 state = "/var/lib/boxface/worker"
 images = "/var/lib/boxface/images"
-imports = "/var/lib/boxface/imports"   # where an admin stages an image to import
+imports = "/var/lib/boxface/imports"
 firecracker = "/usr/local/bin/firecracker"
 
 [vms]
+# The unprivileged user each VM runs as; memory each VM's unit may use beyond the guest's;
+# how long a guest may take to say it is ready, and to shut down; how often a VM starting or
+# stopping is looked at.
 user = "boxface-vm"
-memory_overhead_mib = 256              # added to each VM's memory for its systemd unit's MemoryMax
+memory_overhead_mib = 256
 ready_timeout = "2m"
 stop_timeout = "30s"
 check_every = "250ms"
 
 [disks]
+# The free space a new data disk must leave on the state directory's filesystem.
 min_free_gib = 2
 
 [imports]
+# The free space an import must leave on the images directory's filesystem.
 min_free_gib = 10
 
 [network]
+# The range each environment gets a /30 from (the last is kept for builds), which must not
+# overlap a route the host has; the one to three characters tap devices start with; the
+# nftables table the worker replaces at start, which nothing else may use.
 pool = "172.20.0.0/16"
 tap_prefix = "bfx"
 nft_table = "boxface"
 
 [guest]
+# The vsock ports the image's ready unit and guest agent use, and the group that may reach
+# each running VM's guest agent, which Boxface's server must be in.
 ready_port = 1024
 agent_port = 1026
 group = "boxface"
 
 [builds]
-image = "/var/lib/boxface/images/builder"
+# The builder image (a directory with vmlinux and rootfs.ext4); each owner's Nix store cache
+# and the most a profile drive may hold; the free space a build must leave beyond its drive;
+# how many lines of the builder's console to keep when it leaves no result.
+image = "/var/lib/boxface/builder"
 cache_gib = 40
 output_gib = 16
 min_free_gib = 10

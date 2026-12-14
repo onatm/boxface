@@ -1,0 +1,19 @@
+[Unit]
+Description=Boxface server
+After=boxface-worker.service
+Wants=boxface-worker.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=boxface
+Group=boxface
+ExecStart=/usr/local/bin/boxface serve /etc/boxface/boxface.toml
+RuntimeDirectory=boxface
+RuntimeDirectoryMode=0755
+StateDirectory=boxface/server
+StateDirectoryMode=0700
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

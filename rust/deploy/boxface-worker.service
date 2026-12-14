@@ -1,0 +1,15 @@
+[Unit]
+Description=Boxface worker
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/boxface-worker serve /etc/boxface/worker.toml
+# VMs and builds run in units of their own; stopping the worker leaves them running.
+KillMode=process
+RuntimeDirectory=boxface-worker
+RuntimeDirectoryMode=0755
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

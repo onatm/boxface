@@ -713,7 +713,7 @@ mod tests {
         let config: Config = template().parse().unwrap();
         assert_eq!(
             config.database,
-            Database::Sqlite("/var/lib/boxface/boxface.db".into())
+            Database::Sqlite("/var/lib/boxface/server/boxface.db".into())
         );
         assert_eq!(config.listeners.len(), 1);
         assert!(matches!(
@@ -727,6 +727,15 @@ mod tests {
         assert_eq!(config.limits.environments, Some(4));
         assert_eq!(config.builds.prune_grace, Duration::from_secs(15 * 60));
         assert_eq!(config.builds.limits.timeout, Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn the_docs_show_the_file_init_writes() {
+        let docs = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/configuration.md"),
+        )
+        .unwrap();
+        assert!(docs.contains(&crate::init::TEMPLATE.replace("{owner}", "you")));
     }
 
     #[test]

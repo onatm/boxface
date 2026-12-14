@@ -1,5 +1,10 @@
-//! `boxface-worker <config>`: serves the Firecracker backend on the worker's Unix socket, as
-//! root, to the users the config names. Once it listens, it tells systemd (`Type=notify`).
+//! `boxface-worker`: Boxface's worker.
+//!
+//! - `boxface-worker serve <config>` serves the Firecracker backend on the worker's Unix
+//!   socket, as root, to the users the config names. Once it listens, it tells systemd
+//!   (`Type=notify`).
+//! - `boxface-worker init <config>` writes a complete configuration file, refusing to replace
+//!   one.
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -11,7 +16,18 @@ async fn main() -> ExitCode {
         .with_ansi(std::io::stderr().is_terminal())
         .with_target(false)
         .init();
-    match run().await {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["serve", config] => run(std::path::Path::new(config)).await,
+        ["init", config] => init(std::path::Path::new(config)),
+        _ => Err(USAGE.into()),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!("{e}");
@@ -20,8 +36,32 @@ async fn main() -> ExitCode {
     }
 }
 
+const USAGE: &str = "usage: boxface-worker serve <config> | boxface-worker init <config>";
+
+/// Writes the template to `path`, refusing to replace a file that is there.
+fn init(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write;
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                format!(
+                    "{} is there already; init never replaces it",
+                    path.display()
+                )
+            }
+            _ => format!("writing {}: {e}", path.display()),
+        })?;
+    file.write_all(boxface_worker::Config::TEMPLATE.as_bytes())?;
+    tracing::info!(path = %path.display(), "wrote the worker's configuration");
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+async fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::{PermissionsExt, chown};
 
     use boxface_worker::firecracker::Firecracker;
@@ -29,10 +69,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     use nix::unistd::{Group, User};
     use tokio::signal::unix::{SignalKind, signal};
 
-    let path = std::env::args_os()
-        .nth(1)
-        .ok_or("usage: boxface-worker <config>")?;
-    let config = Config::load(std::path::Path::new(&path))?;
+    let config = Config::load(path)?;
 
     let mut uids = Vec::new();
     for name in &config.socket.users {
@@ -73,7 +110,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(not(target_os = "linux"))]
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+async fn run(_: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     Err("boxface-worker runs Firecracker VMs, which needs Linux and KVM".into())
 }
 

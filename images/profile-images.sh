@@ -10,7 +10,10 @@ out="$work/out"
 kernel="${KERNEL_WORK:-/var/tmp/boxface-images/kernel}"
 mkdir -p "$out"
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
-[ -x "$repo/bin/linux-amd64/boxface-run" ] || { echo "build boxface-run first (task build)" >&2; exit 1; }
+# Go's launcher goes into the base image, unless the Rust guest agent does (BOXFACE_GUEST, read by rootfs.sh).
+if [ -z "${BOXFACE_GUEST:-}" ]; then
+  [ -x "$repo/bin/linux-amd64/boxface-run" ] || { echo "build boxface-run first (task build)" >&2; exit 1; }
+fi
 export PATH="/nix/var/nix/profiles/default/bin:$PATH"
 export NIX_CONFIG="experimental-features = nix-command flakes"
 
@@ -32,7 +35,10 @@ echo "builder image: ${size_mb} MiB in $(( $(date +%s) - started )) s; $("$tree/
 
 run_tree="$work/run-tree"
 rm -rf "$run_tree"
-install -D -m 0755 "$repo/bin/linux-amd64/boxface-run" "$run_tree/usr/local/bin/boxface-run"
+mkdir -p "$run_tree"
+if [ -z "${BOXFACE_GUEST:-}" ]; then
+  install -D -m 0755 "$repo/bin/linux-amd64/boxface-run" "$run_tree/usr/local/bin/boxface-run"
+fi
 started=$(date +%s)
 WORK="$work/base" EXTRA_TREES="$here/guest $run_tree $here/base" \
   "$here/rootfs.sh" > "$work/base-build.log" 2>&1 || { tail -20 "$work/base-build.log"; exit 1; }

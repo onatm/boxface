@@ -7,11 +7,11 @@ pub(crate) const TEMPLATE: &str = r#"# Boxface's server. Every key is required, 
 
 [database]
 # Where environments, the catalog and secrets are kept; made on the first start.
-sqlite = { path = "/var/lib/boxface/boxface.db" }
+sqlite = { path = "/var/lib/boxface/server/boxface.db" }
 
 [worker]
 # The worker's socket, and how long connecting to it may take.
-socket = "/run/boxface/worker.sock"
+socket = "/run/boxface-worker/worker.sock"
 connect_timeout = "5s"
 
 [guest]
@@ -67,7 +67,7 @@ prune_grace = "15m"
 # The 32-byte key secrets are sealed with, mode 0600. `boxface init` makes it. Running
 # environments get their owner's secrets when they start and when the secrets change, and
 # again every deliver_every, which also reaches a guest agent that restarted.
-key_file = "/var/lib/boxface/secrets.key"
+key_file = "/var/lib/boxface/server/secrets.key"
 deliver_every = "1m"
 "#;
 
