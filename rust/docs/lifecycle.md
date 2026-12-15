@@ -69,7 +69,7 @@ Core keeps all of this through `LifecycleStore`, a trait a backend implements. E
 ```rust
 use boxface_store::SqliteStore;
 
-let store = SqliteStore::open(Path::new("/var/lib/boxface/boxface.db")).await?;
+let store = SqliteStore::open(Path::new("/var/lib/boxface/server/boxface.db")).await?;
 ```
 
 ### Checking a backend

@@ -1,2 +1,2 @@
-# Managed by chezmoi from the Boxface Gate C dotfiles.
+# Managed by chezmoi from the Boxface sample dotfiles.
 alias ll='ls -l'

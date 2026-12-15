@@ -81,7 +81,7 @@ encrypted="$(as_dev "$chezmoi" managed --source "$src" --config "$config" --incl
 if ! as_dev "$chezmoi" archive --source "$src" --config "$config" --format tar --exclude=scripts,encrypted > "$work/home.tar" 2> "$work/err"; then
   cat "$work/err"
   if grep -qiE 'error calling [a-z]*(onepassword|bitwarden|lastpass|pass|keepass|keeper|dashlane|doppler|vault|secret|rbw)' "$work/err"; then
-    echo "dotfiles: a template reads a password manager, which the builder cannot reach; save secrets on the Credentials page instead"
+    echo "dotfiles: a template reads a password manager, which the builder cannot reach; enter secrets on the server's secrets page instead"
   fi
   exit 1
 fi

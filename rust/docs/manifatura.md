@@ -48,7 +48,7 @@ let runtime = Runtime::builder().provider(provider).env(env).build();
 `env_checks` runs `EnvChecks` against a running VM, through its vsock socket, as a user that may connect to it (root, on a Boxface host). Each check gets a fresh directory under `/tmp/boxface-env-checks` in the VM:
 
 ```sh
-cargo run --release -p boxface-manifatura --example env_checks -- /var/lib/boxface/environments/<id>/vsock.sock 1026
+cargo run --release -p boxface-manifatura --example env_checks -- /var/lib/boxface/worker/environments/<id>/guest/vsock.sock 1026
 ```
 
 ## An agent fixing a test in a VM
@@ -56,7 +56,7 @@ cargo run --release -p boxface-manifatura --example env_checks -- /var/lib/boxfa
 `agent-in-vm` puts it together. It writes a small Rust crate with a failing test into a fresh workspace in the VM, and asks an agent, with manifatura's file tools and `exec_command` on `VmEnv`, to fix it. It then runs `cargo test` in the VM itself to confirm the fix. The model comes from `MANIFATURA_MODEL`, with any provider manifatura's `providers::from_env` knows; its key stays on the machine the example runs on:
 
 ```sh
-ssh -N -o StreamLocalBindUnlink=yes -L /tmp/vm.sock:/var/lib/boxface/environments/<id>/vsock.sock root@<host>
+ssh -N -o StreamLocalBindUnlink=yes -L /tmp/vm.sock:/var/lib/boxface/worker/environments/<id>/guest/vsock.sock root@<host>
 MANIFATURA_MODEL=openrouter/<model> OPENROUTER_API_KEY=… \
   cargo run --release -p boxface-manifatura --example agent-in-vm -- /tmp/vm.sock 1026
 ```

@@ -55,14 +55,6 @@ An environment whose guest agent can't be reached is tried again at each of thes
 
 `Secrets` keeps secrets in a `SecretStore`, which `boxface-store`'s `SqliteStore` implements on the lifecycle's database: a `secrets` table keyed by owner and variable, with each value only as sealed and its scope as JSON. `boxface-testing`'s `SecretChecks` checks any backend the same way.
 
-## Compared with Go's Boxface
-
-- **By variable.** Go gives each secret an id and a name, and binds it to commands or the session as variables, so one secret may go out under several variables; here a secret is its owner's variable, and its scope says who gets it.
-- **Whole replacements.** Go's update takes a value, bindings, or both; here a save takes the value and scope, and `PUT /v1/secrets/{variable}/scope` the scope alone, so no field means "keep it".
-- **Bound to its secret.** Go's keeper seals a value alone; here it is bound to its owner and variable.
-- **The key file is made once.** Go makes a missing key file when it starts; here `KeyFile::create` makes one and `KeyFile::open` refuses a missing one, so a wrong path never starts with an empty key.
-- **Logged, not audited.** Go writes secret changes to the audit log; here, as with the catalog, they are logged, since the audit log records operations on environments.
-
 ## Not yet
 
 - Secrets swapped into a program's requests on the host, so the guest never holds them.

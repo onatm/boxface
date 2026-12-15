@@ -2,7 +2,7 @@
 
 The host talks to every VM through the **guest agent**, the in-VM daemon (as in QEMU's guest agent, not an AI agent): a small static binary in the image that systemd starts at boot. The two speak **gRPC over vsock**: one HTTP/2 connection per VM carries every call, and the services are defined in protobuf. This is the contract between them. `boxface-proto` holds the `.proto` files and the code generated from them, `boxface-guest` is the guest side, and `boxface-client` is the host side.
 
-Status: draft, built in `boxface-guest` and `boxface-client`, and reviewed with them. It covers what Phase 1 builds: information, commands, programs that keep running, files, port streams and listening ports. Terminals that survive a disconnect (PTY sessions) and per-command credentials come later, as new methods.
+It covers information, commands, programs that keep running, files, port streams and listening ports, terminals that outlive a disconnect, and credentials.
 
 ## Why gRPC
 
@@ -24,7 +24,6 @@ The services are in [`boxface/guest/v1/guest.proto`](../crates/boxface-proto/pro
 | --- | --- | --- |
 | agent port, `1026` in the image | host → guest | the gRPC connection |
 | ready port, `1024` | guest → host | the ready signal |
-| broker port, `1025` | guest → host | the credential broker, unchanged until the guest agent takes it over |
 
 The ports are set in the guest agent's configuration and the host's ([configuration](configuration.md)).
 

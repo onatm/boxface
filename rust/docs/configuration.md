@@ -1,6 +1,6 @@
 # Configuration
 
-Boxface's binaries each read one TOML file: the server (`boxface`), the worker (`boxface-worker`) and the guest agent (`boxface-guest`, inside the image); [`boxfacectl`](boxfacectl.md#configuration-boxfacectltoml) reads its own. The server and the worker read theirs as built in 3c and 3b.
+Boxface's binaries each read one TOML file: the server (`boxface`), the worker (`boxface-worker`) and the guest agent (`boxface-guest`, inside the image); [`boxfacectl`](boxfacectl.md#configuration-boxfacectltoml) reads its own.
 
 ## The rules
 
@@ -87,7 +87,7 @@ deliver_every = "1m"
 
 | Key | Meaning |
 | --- | --- |
-| `database.sqlite.path` | the SQLite file; made on the first start. Postgres comes in Phase 3h |
+| `database.sqlite.path` | the SQLite file; made on the first start |
 | `worker.socket`, `worker.connect_timeout` | the worker's Unix socket, and how long connecting to it may take |
 | `guest.connect_timeout`, `guest.keepalive` | how long connecting to an environment's guest agent may take, and how often an idle connection to it is pinged. The worker says where each is; the server's user must be in the worker's `guest.group` |
 | `listeners` | where the API listens: one or more, each with one transport and one identity |
@@ -109,7 +109,7 @@ deliver_every = "1m"
 
 The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles every `reconcile_every`, steps the builder every `check_every`, prunes every `prune_every`, gives running environments their owner's secrets every `deliver_every` and as they change, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
 
-Commands and files in a guest through the API come with the guest agent's tunnel, later in 3d. Per-owner limits come with many users in Phase 4. An idle timeout comes with the first TLS listener open beyond the host: the header timeout stops a client that never finishes a request, and an idle limit must spare event streams, which stay open while an operation runs, so it means closing idle HTTP/1 connections and pinging HTTP/2 ones.
+Per-owner limits come with many users. An idle timeout comes with the first TLS listener open beyond the host: the header timeout stops a client that never finishes a request, and an idle limit must spare event streams, which stay open while an operation runs, so it means closing idle HTTP/1 connections and pinging HTTP/2 ones.
 
 ### Running it
 
