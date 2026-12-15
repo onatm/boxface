@@ -11,7 +11,7 @@ use std::time::Duration;
 use boxface_api::{Listener, Transport, serve};
 use boxface_core::{Limits, OwnerId};
 use boxface_identity::Local;
-use boxface_identity_tailscale::{LOGIN_HEADER, Login, Tailscale};
+use boxface_tailscale::{LOGIN_HEADER, Login, Tailscale};
 
 /// A server with the Tailscale socket and the host's, and their paths.
 async fn serve_both(tailscaled_uid: u32) -> (PathBuf, PathBuf, tempfile::TempDir) {

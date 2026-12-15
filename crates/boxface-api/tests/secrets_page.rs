@@ -24,6 +24,7 @@ impl Identity for Alice {
         Ok(Some(Caller {
             principal: alice(),
             authority: Authority::Owner,
+            via: boxface_api::Via::Host,
         }))
     }
 }

@@ -1,6 +1,6 @@
 [package]
-name = "boxface-identity-tailscale"
-description = "Tailscale's identity for Boxface's API: the login `tailscale serve` passes on, trusted only from tailscaled"
+name = "boxface-tailscale"
+description = "Tailscale for Boxface: the identity for the login `tailscale serve` passes on, and tailscaled's state, read from its local API"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,13 @@ async-trait.workspace = true
 boxface-api.workspace = true
 boxface-core.workspace = true
 http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 
 [dev-dependencies]
 axum.workspace = true
@@ -24,4 +30,4 @@ boxface-api = { workspace = true, features = ["server"] }
 boxface-identity.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

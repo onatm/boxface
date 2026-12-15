@@ -7,11 +7,15 @@
 //! - `boxface init <config> <owner>` writes a complete configuration file for `owner`, and the
 //!   secrets key it names; it refuses to replace either.
 //! - `boxface key <path>` makes a secrets key, mode 0600, refusing to replace one.
+//! - `boxface tailscale <config>`, as root, adds a listener for this host's Tailscale login to
+//!   the configuration, unless there is one, and points `tailscale serve` at it.
 
+mod access;
 mod config;
 mod deliver;
 mod guests;
 mod init;
+mod setup;
 
 use std::io::IsTerminal;
 use std::os::unix::fs::PermissionsExt;
@@ -23,16 +27,16 @@ use boxface_api::{Listener, Tls, Transport};
 use boxface_catalog::{BuildStep, Builder, Catalog, FlakeLock};
 use boxface_core::{Boxface, NoSharing, OwnerId};
 use boxface_identity::Local;
-use boxface_identity_tailscale::Tailscale;
 use boxface_secrets::{KeyFile, Secrets};
 use boxface_store::SqliteStore;
+use boxface_tailscale::Tailscale;
 use boxface_worker::WorkerClient;
 use config::{Config, Database, IdentityConfig, ListenerConfig, TransportConfig};
 
 type Failure = Box<dyn std::error::Error>;
 
-const USAGE: &str =
-    "usage: boxface serve <config> | boxface init <config> <owner> | boxface key <path>";
+const USAGE: &str = "usage: boxface serve <config> | boxface init <config> <owner> | \
+                     boxface key <path> | boxface tailscale <config>";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -47,6 +51,7 @@ async fn main() -> ExitCode {
         ["serve", config] => serve(Path::new(config)).await,
         ["init", config, owner] => init(Path::new(config), owner),
         ["key", path] => key(Path::new(path)),
+        ["tailscale", config] => setup::tailscale(Path::new(config)).await,
         _ => Err(USAGE.into()),
     };
     match result {
@@ -119,6 +124,9 @@ async fn serve(path: &Path) -> Result<(), Failure> {
         .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::secrets(secrets.clone()))
         .merge(boxface_api::secrets_page(secrets.clone()))
+        .merge(boxface_api::access_page(std::sync::Arc::new(
+            access::Ways::new(path, &config),
+        )))
         .merge(boxface_api::host(config.limits));
     let mut listeners = Vec::new();
     for listener in &config.listeners {

@@ -27,7 +27,8 @@ keepalive = "30s"
 unix = { path = "/run/boxface/api.sock", mode = "0660", group = "boxface" }
 identity = { local = { owner = "{owner}" } }
 
-# For `tailscale serve`, a socket of its own, which tailscaled connects to as root:
+# For `tailscale serve`, a socket of its own, which tailscaled connects to as root;
+# `boxface tailscale` adds it, with this host's login:
 # [[listeners]]
 # unix = { path = "/run/boxface/tailscale.sock", mode = "0600", group = "boxface" }
 # identity = { tailscale = { tailscaled_uid = 0, login = "you@example.com", owner = "{owner}" } }
@@ -70,6 +71,13 @@ prune_grace = "15m"
 # again every deliver_every, which also reaches a guest agent that restarted.
 key_file = "/var/lib/boxface/server/secrets.key"
 deliver_every = "1m"
+
+[tailscale]
+# tailscaled's local API, and how long it may take to answer. The access page reads this
+# host's tailnet state from it, and `boxface tailscale` sets the tailscale listener up from
+# it; neither changes tailscaled's settings. Leave the table out to name no Tailscale way.
+socket = "/var/run/tailscale/tailscaled.sock"
+timeout = "2s"
 "#;
 
 /// The template, for `owner`.

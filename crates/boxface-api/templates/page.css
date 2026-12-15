@@ -26,3 +26,12 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .notice, .error { padding: 0.6rem 0.8rem; border-radius: 6px; border: 1px solid; }
 .notice { border-color: var(--ok); }
 .error { border-color: var(--danger); color: var(--danger); }
+nav { display: flex; gap: 1rem; margin-bottom: 1.5rem; }
+nav a { color: var(--muted); text-decoration: none; }
+nav a[aria-current] { color: inherit; font-weight: 500; }
+a { color: inherit; }
+ol { margin: 0; padding-left: 1.25rem; display: grid; gap: 0.6rem; }
+article > p { margin: 0; }
+.url { font-family: ui-monospace, monospace; }
+pre { margin: 0.35rem 0 0; padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; }
+pre code { font-size: 0.85em; white-space: pre; }

@@ -1,8 +1,10 @@
 //! The routers, and the errors they answer with.
 
+mod access_page;
 mod catalog;
 mod environments;
 mod guests;
+mod pages;
 mod secrets;
 mod secrets_page;
 mod serve;
@@ -19,6 +21,7 @@ use boxface_core::{Error, Limits, Refusal, WorkerError};
 use crate::Identity;
 use crate::wire::{ApiError, Capabilities, ErrorBody, ErrorCode, LimitsView};
 
+pub use access_page::{Access, Step, Way};
 pub use guests::{GuestConnection, GuestError, GuestStream, Guests};
 pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 
@@ -88,6 +91,17 @@ pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
 /// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
 pub fn secrets_page(secrets: boxface_secrets::Secrets) -> Router {
     guarded(secrets_page::router(secrets))
+}
+
+/// The access page, for a browser: `GET /access` says how the caller came, from their
+/// [`Caller`](crate::Caller)'s [`Via`](crate::Via), and the ways `access` names to reach the
+/// API from elsewhere, each with where it stands and what is left to do. It changes nothing:
+/// setting a way up is done on the host. Plain HTML, protected as the [`secrets_page`] is;
+/// the two link to each other.
+///
+/// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
+pub fn access_page(access: Arc<dyn Access>) -> Router {
+    guarded(access_page::router(access))
 }
 
 /// The host: `GET /v1/capabilities` (the version and `limits`), which asks the request's
