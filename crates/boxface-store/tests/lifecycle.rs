@@ -11,7 +11,7 @@ use boxface_core::{
     Principal, Progress, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
 };
 use boxface_store::SqliteStore;
-use boxface_testing::FakeWorker;
+use boxface_testing::{Call, FakeWorker, FaultyStore};
 
 fn principal(owner: &str) -> Principal {
     Principal {
@@ -371,6 +371,129 @@ async fn reconcile_stops_an_environment_whose_vm_is_gone() {
         ObservedState::Running
     );
     assert!(boxface.reconcile().await.unwrap().is_empty());
+}
+
+/// `Boxface` on a store whose calls a test can fail, with the store to fail them.
+async fn faulty_on(worker: &FakeWorker) -> (Boxface, FaultyStore<SqliteStore>) {
+    let store = FaultyStore::new(SqliteStore::memory().await.unwrap());
+    let boxface = Boxface::builder(store.clone(), worker.clone(), NoSharing).build();
+    (boxface, store)
+}
+
+/// Waits until the worker has started `step` on `id`.
+async fn started(worker: &FakeWorker, id: boxface_core::EnvironmentId, step: Step) {
+    for _ in 0..500 {
+        if worker.calls().contains(&(step, id)) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{step:?} did not start");
+}
+
+/// Checks an operation is still unfinished a while after its runner stopped.
+async fn left_unfinished(boxface: &Boxface, owner: &Principal, id: OperationId) {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let operation = boxface
+        .store()
+        .operation(&owner.owner, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!operation.state.is_finished(), "{:?}", operation.state);
+}
+
+#[tokio::test]
+async fn a_step_the_store_failed_to_record_is_run_again_not_failed() {
+    let worker = FakeWorker::new();
+    worker.hold(Step::StartVm);
+    let (boxface, store) = faulty_on(&worker).await;
+    let alice = principal("alice");
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    started(&worker, created.target, Step::StartVm).await;
+
+    // The VM starts, but the store can't record it.
+    store.fail(Call::CompleteStep, 1);
+    worker.release(Step::StartVm, 2);
+    left_unfinished(&boxface, &alice, created.id).await;
+
+    boxface.kick().await.unwrap();
+    let created = finished(&boxface, &alice, created.id).await;
+    assert_eq!(created.state, OperationState::Succeeded);
+    assert_eq!(
+        worker.steps(created.target),
+        [
+            Step::CreateDisk,
+            Step::CreateNetwork,
+            Step::StartVm,
+            Step::StartVm,
+            Step::WaitReady
+        ]
+    );
+    assert_eq!(
+        environment_of(&boxface, &alice, &created).await.observed,
+        ObservedState::Running
+    );
+}
+
+#[tokio::test]
+async fn an_operation_the_store_failed_to_begin_or_finish_runs_at_the_next_kick() {
+    let worker = FakeWorker::new();
+    let (boxface, store) = faulty_on(&worker).await;
+    let alice = principal("alice");
+
+    store.fail(Call::Begin, 1);
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    left_unfinished(&boxface, &alice, created.id).await;
+    boxface.kick().await.unwrap();
+    assert_eq!(
+        finished(&boxface, &alice, created.id).await.state,
+        OperationState::Succeeded
+    );
+
+    store.fail(Call::Finish, 1);
+    let stop = boxface.stop(&alice, created.target, None).await.unwrap();
+    left_unfinished(&boxface, &alice, stop.id).await;
+    boxface.kick().await.unwrap();
+    assert_eq!(
+        finished(&boxface, &alice, stop.id).await.state,
+        OperationState::Succeeded
+    );
+    assert_eq!(
+        environment_of(&boxface, &alice, &created).await.observed,
+        ObservedState::stopped()
+    );
+}
+
+#[tokio::test]
+async fn a_request_that_came_while_reconcile_failed_still_runs() {
+    let worker = FakeWorker::new();
+    let (boxface, store) = faulty_on(&worker).await;
+    let alice = principal("alice");
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    finished(&boxface, &alice, created.id).await;
+
+    // Reconcile holds the environment while it removes a lost VM's network.
+    worker.lose(created.target);
+    worker.hold(Step::RemoveNetwork);
+    let reconciling = {
+        let boxface = boxface.clone();
+        tokio::spawn(async move { boxface.reconcile().await })
+    };
+    started(&worker, created.target, Step::RemoveNetwork).await;
+    let delete = boxface
+        .delete(&alice, created.target, DiskDisposal::Retain, None)
+        .await
+        .unwrap();
+
+    // Then the store fails to mark it stopped.
+    store.fail(Call::StopLost, 1);
+    worker.release(Step::RemoveNetwork, 3);
+    assert!(reconciling.await.unwrap().is_err());
+    assert_eq!(
+        finished(&boxface, &alice, delete.id).await.state,
+        OperationState::Succeeded
+    );
 }
 
 #[tokio::test]

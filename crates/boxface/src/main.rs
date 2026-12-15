@@ -201,7 +201,8 @@ fn std_tcp(address: &std::net::SocketAddr) -> Result<tokio::net::TcpListener, Fa
     Ok(tokio::net::TcpListener::from_std(listener)?)
 }
 
-/// Every `every`, from now: environments whose VMs are gone are stopped.
+/// Every `every`, from now: environments whose VMs are gone are stopped, and operations a store
+/// failure left unfinished run again.
 async fn reconcile(boxface: Boxface, every: Duration) {
     let mut ticks = ticks(every);
     loop {
@@ -213,6 +214,9 @@ async fn reconcile(boxface: Boxface, every: Duration) {
                 }
             }
             Err(error) => tracing::warn!(%error, "reconciling failed"),
+        }
+        if let Err(error) = boxface.kick().await {
+            tracing::warn!(%error, "running unfinished operations again failed");
         }
     }
 }

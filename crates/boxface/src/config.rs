@@ -131,7 +131,8 @@ pub enum IdentityConfig {
 pub struct Lifecycle {
     /// How long to wait before trying a step again when the worker didn't answer.
     pub retry_every: Duration,
-    /// How often environments whose VMs are gone are found and stopped.
+    /// How often environments whose VMs are gone are found and stopped, and operations a store
+    /// failure left unfinished are run again.
     pub reconcile_every: Duration,
 }
 

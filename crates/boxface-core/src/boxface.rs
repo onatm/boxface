@@ -324,8 +324,9 @@ impl Boxface {
         self.inner.changes.subscribe()
     }
 
-    /// Runs every unfinished operation: at start, to pick up what was running before a restart,
-    /// and whenever an operation may have been left waiting.
+    /// Runs every unfinished operation that isn't running: at start, to pick up what was running
+    /// before a restart, and from then on as often as the app chooses, since an operation whose
+    /// runner the store failed waits for it. One already running is left to its runner.
     pub async fn kick(&self) -> Result<(), Error> {
         let mut targets: Vec<EnvironmentId> = Vec::new();
         for operation in self.inner.store.unfinished().await? {
@@ -349,7 +350,9 @@ impl Boxface {
 
     /// Compares the environments the store has running, with nothing to run, against the VMs
     /// the worker has running. One whose VM is gone has its network removed and is marked
-    /// stopped, and stays stopped: nothing restarts it on its own. Returns the ones stopped.
+    /// stopped, and stays stopped: nothing restarts it on its own. Returns the ones stopped. A
+    /// request that came while it held an environment runs when it lets go, even on an error;
+    /// the environments not reached after an error wait for the next call.
     ///
     /// Boxface doesn't call it on a schedule: the app does, as often as it chooses.
     pub async fn reconcile(&self) -> Result<Vec<Environment>, Error> {
@@ -365,9 +368,9 @@ impl Boxface {
             }
             let result = self.inner.stop_lost(&environment).await;
             self.inner.busy.lock().await.remove(&environment.id);
-            stopped.extend(result?);
-            // A request may have come while it was held.
+            // A request may have come while it was held, and runs even if this failed.
             self.run_environment(environment.id).await;
+            stopped.extend(result?);
         }
         Ok(stopped)
     }
@@ -375,7 +378,7 @@ impl Boxface {
 
 impl Inner {
     /// Runs `target`'s operations until none is left. If the store fails, the task ends and the
-    /// operation stays unfinished, for the next [`Boxface::kick`].
+    /// operation stays unfinished, for the next [`Boxface::kick`], which the app calls again.
     async fn run_environment(self: Arc<Self>, target: EnvironmentId) {
         loop {
             match self.next(target).await {
@@ -412,27 +415,18 @@ impl Inner {
         Ok(next)
     }
 
-    /// Runs an operation from its first step not done, and finishes it.
+    /// Runs an operation from its first step not done, and finishes it. If the store fails, the
+    /// operation is left unfinished, not failed: what the worker did is done again when it next
+    /// runs, as its steps may be.
     async fn run(&self, operation: &Operation) -> Result<(), StoreError> {
         self.store.begin(operation.id, Timestamp::now()).await?;
         self.changed();
-        let outcome = self.steps(operation).await;
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            // The store failed mid-way: record it on the operation if the store lets us.
-            Err(error) => Err(Failure {
-                error: OperationError::Internal {
-                    message: error.to_string(),
-                },
-                cleanup: Cleanup::NotDone,
-            }),
-        };
-        let finished = self
-            .store
+        let outcome = self.steps(operation).await?;
+        self.store
             .finish(operation.id, outcome, Timestamp::now())
-            .await;
+            .await?;
         self.changed();
-        finished
+        Ok(())
     }
 
     /// Wakes the watchers, which read the store again.
