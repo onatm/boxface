@@ -18,10 +18,10 @@ use boxface_core::{
     ObservedState, OwnerId, ProfileDriveId, Resources, Retention, Step, Timestamp, Worker,
     WorkerError, async_trait,
 };
-use boxface_worker::{
-    Backend, BackendError, GuestSocket, Inventory, Peers, VmSpec, VmState, WorkerClient,
-    WorkerServer,
-};
+use boxface_worker::{GuestSocket, Inventory, VmSpec, VmState, WorkerClient};
+
+use crate::server::{Peers, WorkerServer};
+use crate::{Backend, BackendError};
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
 

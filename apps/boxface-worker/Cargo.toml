@@ -1,0 +1,49 @@
+[package]
+name = "boxface-worker-daemon"
+description = "Boxface's worker: the root process that runs VMs, networks and disks on a KVM host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "boxface-worker"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+async-trait.workspace = true
+boxface-catalog.workspace = true
+boxface-core.workspace = true
+boxface-worker.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+nix = { workspace = true, features = ["fs", "user"] }
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic.workspace = true
+tonic-prost.workspace = true
+tower = { workspace = true, features = ["util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+boxface-client.workspace = true
+boxface-proto.workspace = true
+boxface-store = { workspace = true, features = ["sqlite"] }
+tempfile.workspace = true

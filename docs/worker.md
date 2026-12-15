@@ -2,7 +2,7 @@
 
 The worker is the process that changes the host for Boxface: it runs VMs, gives them networks, and makes and removes their data disks. It runs as root, so Boxface itself doesn't have to. Boxface reaches it over a Unix socket, and the worker checks each caller before it does anything.
 
-`boxface-worker` holds both sides: what a worker does (`Backend`), the server that serves it (`WorkerServer`), and the client Boxface calls it through (`WorkerClient`).
+Boxface ships the worker as the `boxface-worker` binary, built from `apps/boxface-worker`. The `boxface-worker` crate is the caller's side: the client Boxface calls it through (`WorkerClient`), what the calls carry, and the worker's configuration (`Config`).
 
 ## Calls
 
@@ -30,7 +30,7 @@ The protocol is gRPC over the Unix socket, defined in `boxface/worker/v1/worker.
 
 ## Who may call
 
-`WorkerServer::new(backend, Peers::uids([...]))` names the users who may call, by uid. Each call reads the caller's credentials from the socket; a caller who isn't named, or whose credentials can't be read, gets `PERMISSION_DENIED` before the backend is asked anything. Nobody is named by default, root included. Who may open the socket at all is set on the socket itself, by whoever makes it.
+The worker serves only the users its configuration's `[socket] users` names. Each call reads the caller's credentials from the socket; a caller who isn't named, or whose credentials can't be read, gets `PERMISSION_DENIED` before the backend is asked anything. Nobody is named by default, root included. Who may open the socket at all is set on the socket itself: its group, `[socket] group`, with mode 0660.
 
 ## The client
 
@@ -45,13 +45,9 @@ let boxface = Boxface::builder(store, worker, NoSharing)
 
 A worker that can't be reached is `WorkerError::Unavailable`, which `retry_every` tries again; a call the worker refused or failed is `WorkerError::Failed`, with the worker's message.
 
-## Backends
+## Firecracker
 
-A `Backend` is the trait the server serves: one async method per call, each returning `BackendError` with a message the caller reads. Tests serve a fake one over a socket in a temporary directory, on any OS.
-
-### Firecracker
-
-`firecracker::Firecracker` is the backend for KVM hosts, and runs as root on Linux. `Firecracker::start(config)` sets the host up: it makes the state directories, turns on IPv4 forwarding, applies the nftables ruleset, and listens again for the ready signal of VMs still running from before. Every value in `FirecrackerConfig` is stated; [the worker's configuration](configuration.md#worker-etcboxfaceworkertoml) lists them.
+The worker runs VMs with Firecracker, as root on a Linux host with KVM. At start it sets the host up: it makes the state directories, turns on IPv4 forwarding, applies the nftables ruleset, and listens again for the ready signal of VMs still running from before. Every value is stated; [the worker's configuration](configuration.md#worker-etcboxfaceworkertoml) lists them.
 
 | Part | How |
 | --- | --- |
@@ -76,4 +72,4 @@ Each owner's cache is named by a hash of the owner, so the owner id never become
 
 ### The binary
 
-`boxface-worker serve <config>` reads [`worker.toml`](configuration.md#worker-etcboxfaceworkertoml), starts the Firecracker backend, makes the socket (owned by root and the configured group, mode 0660), serves the configured users, and tells systemd it is ready (`Type=notify`). It stops on `SIGTERM` or `SIGINT` at once, without waiting for calls in flight: they end with `UNAVAILABLE`, and since every call is idempotent and the state is on the host, the caller retries them once a worker serves again. VMs and builds keep running in their own units; a worker that starts listens again for the ready signal of VMs still booting, which the guest repeats until it is heard. `boxface-worker init <config>` writes a complete file, and never replaces one.
+`boxface-worker serve <config>` reads [`worker.toml`](configuration.md#worker-etcboxfaceworkertoml), sets up the host, makes the socket (owned by root and the configured group, mode 0660), serves the configured users, and tells systemd it is ready (`Type=notify`). It stops on `SIGTERM` or `SIGINT` at once, without waiting for calls in flight: they end with `UNAVAILABLE`, and since every call is idempotent and the state is on the host, the caller retries them once a worker serves again. VMs and builds keep running in their own units; a worker that starts listens again for the ready signal of VMs still booting, which the guest repeats until it is heard. `boxface-worker init <config>` writes a complete file, and never replaces one.

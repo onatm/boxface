@@ -2,78 +2,37 @@
 //! ruleset.
 
 use std::net::Ipv4Addr;
-use std::str::FromStr;
 
-use boxface_core::{EnvironmentId, InvalidValue};
+use boxface_worker::{NftTable, Pool, TapPrefix};
 
-/// The IPv4 range each environment gets a /30 from: the host's address is the first of it,
-/// the guest's the second. The last /30 is kept for profile builds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pool {
-    base: Ipv4Addr,
-    bits: u8,
-}
-
-impl Pool {
-    /// The pool `base/bits`. `base` must have no bits set past the prefix, and the prefix must
-    /// leave room for at least two /30s.
-    pub fn new(base: Ipv4Addr, bits: u8) -> Result<Self, InvalidValue> {
-        if bits > 29 {
-            return Err(InvalidValue::new("pool", "a pool must be /29 or larger"));
-        }
-        let mask = u32::MAX.checked_shl(32 - u32::from(bits)).unwrap_or(0);
-        if u32::from(base) & !mask != 0 {
-            return Err(InvalidValue::new("pool", "has bits set past its prefix"));
-        }
-        Ok(Self { base, bits })
-    }
-
-    /// How many /30s it holds.
-    pub fn slots(self) -> u32 {
-        1 << (32 - u32::from(self.bits) - 2)
-    }
-
-    /// The addresses of slot `index`, if the pool has it.
-    pub(crate) fn slot(self, index: u32) -> Option<Addressing> {
-        (index < self.slots()).then(|| {
-            let first = u32::from(self.base) + index * 4;
-            Addressing {
-                index,
-                host: Ipv4Addr::from(first + 1),
-                guest: Ipv4Addr::from(first + 2),
-            }
-        })
-    }
-
-    /// The slot kept for profile builds: the last.
-    pub(crate) fn build_slot(self) -> Addressing {
-        let last = self.slots() - 1;
-        let first = u32::from(self.base) + last * 4;
+/// The addresses of slot `index`, if the pool has it: the host's address is the first of the
+/// /30, the guest's the second.
+pub(crate) fn slot(pool: Pool, index: u32) -> Option<Addressing> {
+    (index < pool.slots()).then(|| {
+        let first = u32::from(pool.base()) + index * 4;
         Addressing {
-            index: last,
+            index,
             host: Ipv4Addr::from(first + 1),
             guest: Ipv4Addr::from(first + 2),
         }
+    })
+}
+
+/// The slot kept for profile builds: the last.
+pub(crate) fn build_slot(pool: Pool) -> Addressing {
+    let last = pool.slots() - 1;
+    let first = u32::from(pool.base()) + last * 4;
+    Addressing {
+        index: last,
+        host: Ipv4Addr::from(first + 1),
+        guest: Ipv4Addr::from(first + 2),
     }
 }
 
-impl std::fmt::Display for Pool {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.base, self.bits)
-    }
-}
-
-impl FromStr for Pool {
-    type Err = InvalidValue;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let invalid = || InvalidValue::new("pool", "must be an IPv4 prefix such as 172.20.0.0/16");
-        let (base, bits) = s.split_once('/').ok_or_else(invalid)?;
-        Self::new(
-            base.parse().map_err(|_| invalid())?,
-            bits.parse().map_err(|_| invalid())?,
-        )
-    }
+/// The tap device of profile builds. Its name has letters past `f`, so it is never an
+/// environment's.
+pub(crate) fn build_device(taps: &TapPrefix) -> String {
+    format!("{}build", taps.as_str())
 }
 
 /// One environment's addresses.
@@ -96,86 +55,12 @@ impl Addressing {
         format!("06:00:{a:02x}:{b:02x}:{c:02x}:{d:02x}")
     }
 }
-
-/// The start of every tap device's name: one to three lowercase letters or digits, so that a
-/// name with an environment's id fits Linux's 15 characters.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TapPrefix(String);
-
-impl TapPrefix {
-    /// The tap device of `environment`: the prefix, then as much of its id as fits.
-    pub fn device(&self, environment: EnvironmentId) -> String {
-        let mut name = self.0.clone();
-        name.extend(
-            environment
-                .as_uuid()
-                .simple()
-                .to_string()
-                .chars()
-                .take(15 - self.0.len()),
-        );
-        name
-    }
-
-    /// The tap device of profile builds. Its name has letters past `f`, so it is never an
-    /// environment's.
-    pub(crate) fn build_device(&self) -> String {
-        format!("{}build", self.0)
-    }
-
-    /// Matches every device of this prefix, in nftables.
-    fn wildcard(&self) -> String {
-        format!("{}*", self.0)
-    }
-}
-
-impl FromStr for TapPrefix {
-    type Err = InvalidValue;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let valid = (1..=3).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-        if valid {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(InvalidValue::new(
-                "tap prefix",
-                "must be one to three lowercase letters or digits",
-            ))
-        }
-    }
-}
-
-/// The name of the nftables table the worker owns: lowercase letters, digits and `_`, at
-/// most 32. Applying the ruleset replaces the whole table, so no other program may use it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NftTable(String);
-
-impl FromStr for NftTable {
-    type Err = InvalidValue;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let valid = (1..=32).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-        if valid {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(InvalidValue::new(
-                "nftables table",
-                "must be up to 32 lowercase letters, digits or underscores",
-            ))
-        }
-    }
-}
-
 /// The host's nftables ruleset, applied whole at start. VMs may reach the internet, through
 /// the host's address translation, and nothing else: not the host itself, not each other, not
 /// private or link-local ranges, and not a tailnet.
 pub(crate) fn ruleset(table: &NftTable, pool: Pool, taps: &TapPrefix) -> String {
-    let table = &table.0;
-    let taps = taps.wildcard();
+    let table = table.as_str();
+    let taps = format!("{}*", taps.as_str());
     format!(
         r#"table inet {table}
 delete table inet {table}
@@ -202,7 +87,6 @@ table inet {table} {{
 "#
     )
 }
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -213,43 +97,17 @@ mod tests {
     fn a_pool_hands_out_slash_30s_and_keeps_the_last_for_builds() {
         let pool: Pool = "172.20.0.0/16".parse().unwrap();
         assert_eq!(pool.slots(), 16384);
-        let first = pool.slot(0).unwrap();
+        let first = slot(pool, 0).unwrap();
         assert_eq!(first.host, Ipv4Addr::new(172, 20, 0, 1));
         assert_eq!(first.guest, Ipv4Addr::new(172, 20, 0, 2));
-        assert_eq!(pool.slot(1).unwrap().guest, Ipv4Addr::new(172, 20, 0, 6));
-        assert_eq!(pool.slot(16384), None);
-        assert_eq!(pool.build_slot().host, Ipv4Addr::new(172, 20, 255, 253));
+        assert_eq!(slot(pool, 1).unwrap().guest, Ipv4Addr::new(172, 20, 0, 6));
+        assert_eq!(slot(pool, 16384), None);
+        assert_eq!(build_slot(pool).host, Ipv4Addr::new(172, 20, 255, 253));
         assert_eq!(
             first.boot_arg(),
             "ip=172.20.0.2::172.20.0.1:255.255.255.252::eth0:off"
         );
         assert_eq!(first.guest_mac(), "06:00:ac:14:00:02");
-    }
-
-    #[test]
-    fn a_pool_must_be_a_prefix_with_room() {
-        for bad in [
-            "172.20.0.1/16",
-            "172.20.0.0/30",
-            "172.20.0.0",
-            "x/16",
-            "172.20.0.0/33",
-        ] {
-            assert!(bad.parse::<Pool>().is_err(), "{bad}");
-        }
-        assert!("10.0.0.0/29".parse::<Pool>().is_ok());
-    }
-
-    #[test]
-    fn a_tap_device_name_fits_in_15_characters() {
-        let prefix: TapPrefix = "bfx".parse().unwrap();
-        let id: EnvironmentId = "0190c6f0-1234-7abc-8def-0123456789ab".parse().unwrap();
-        assert_eq!(prefix.device(id), "bfx0190c6f01234");
-        let short: TapPrefix = "b".parse().unwrap();
-        assert_eq!(short.device(id).len(), 15);
-        for bad in ["", "bfxy", "BFX", "b-x"] {
-            assert!(bad.parse::<TapPrefix>().is_err(), "{bad}");
-        }
     }
 
     #[test]
@@ -272,7 +130,7 @@ mod ops {
 
     use boxface_core::EnvironmentId;
 
-    use super::Addressing;
+    use super::{Addressing, build_slot, slot};
     use crate::BackendError;
     use crate::firecracker::command::{self, Link, Unit};
     use crate::firecracker::{Firecracker, io, unit_name};
@@ -296,7 +154,7 @@ mod ops {
                 .trim()
                 .parse()
                 .map_err(|_| BackendError::new(format!("{}: not a slot", path.display())))?;
-            self.config.pool.slot(index).map(Some).ok_or_else(|| {
+            slot(self.config.pool, index).map(Some).ok_or_else(|| {
                 BackendError::new(format!(
                     "{}: slot {index} is outside the pool {}",
                     path.display(),
@@ -318,11 +176,10 @@ mod ops {
                 }
             }
             let pool = self.config.pool;
-            let index = (0..pool.build_slot().index)
+            let index = (0..build_slot(pool).index)
                 .find(|index| !used.contains(index))
                 .ok_or_else(|| BackendError::new(format!("the network pool {pool} is full")))?;
-            let addressing = pool
-                .slot(index)
+            let addressing = slot(pool, index)
                 .ok_or_else(|| BackendError::new(format!("slot {index} is outside {pool}")))?;
 
             let dir = self.environment_dir(environment);

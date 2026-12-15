@@ -10,7 +10,7 @@ Boxface runs on one Linux host with KVM: the worker as root, running Firecracker
 ## Building
 
 ```sh
-cargo build --release -p boxface -p boxface-worker -p boxfacectl
+cargo build --release -p boxface -p boxface-worker-daemon -p boxfacectl
 task guest                     # the guest agent, static, at bin/linux-amd64/boxface-guest
 ```
 

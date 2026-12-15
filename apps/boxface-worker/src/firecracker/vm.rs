@@ -393,8 +393,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::firecracker::FirecrackerConfig;
     use boxface_core::{DiskId, ImageId, ProfileDriveId};
+    use boxface_worker::FirecrackerConfig;
     use std::time::Duration;
 
     fn backend() -> Firecracker {
@@ -417,7 +417,7 @@ mod tests {
                 ready_port: 1024,
                 agent_port: 1026,
                 guest_group: "boxface".into(),
-                builds: crate::firecracker::BuildsConfig {
+                builds: boxface_worker::BuildsConfig {
                     image: "/var/lib/boxface/images/builder".into(),
                     cache_gib: 40,
                     output_gib: 16,
@@ -449,7 +449,7 @@ mod tests {
             vcpus: 2.try_into().unwrap(),
             memory: 2048.try_into().unwrap(),
         };
-        let addressing = backend.config.pool.slot(3).unwrap();
+        let addressing = crate::firecracker::network::slot(backend.config.pool, 3).unwrap();
         let json = serde_json::to_value(backend.vm_config(&vm, addressing)).unwrap();
         let dir = format!("/var/lib/boxface/worker/environments/{environment}");
         assert_eq!(

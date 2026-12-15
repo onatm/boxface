@@ -1,6 +1,6 @@
 [package]
 name = "boxface-worker"
-description = "Boxface's worker: the root process that runs VMs, networks and disks, its protocol, and a client for the lifecycle"
+description = "Calling Boxface's worker: its protocol, a client for the lifecycle and the catalog, and its configuration"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
