@@ -100,7 +100,7 @@ deliver_every = "1m"
 | `lifecycle.retry_every` | how long to wait before trying a step again when the worker didn't answer |
 | `lifecycle.reconcile_every` | how often environments whose VMs are gone are found and stopped |
 | `limits` | the host's totals across every environment not deleted: how many, and their vCPUs, memory and disk |
-| `catalog.flake_lock` | the flake lock every profile is pinned to: nixpkgs and home-manager, each to a GitHub commit. Go's is `internal/profiles/flake.lock` |
+| `catalog.flake_lock` | the flake lock every profile is pinned to: nixpkgs and home-manager, each to a GitHub commit. The repository's is `images/profile/flake.lock`, which `install.sh` copies |
 | `builds.vcpus`, `builds.memory_mib`, `builds.timeout` | each profile build VM's size and time limit |
 | `builds.check_every` | how often the builder looks at the build running, or starts the next |
 | `builds.prune_every`, `builds.prune_grace` | how often profile drives nothing keeps are removed, and how recently a drive changed that spares it |

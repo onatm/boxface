@@ -380,12 +380,12 @@ async fn a_profile_drive_is_built_and_attached_to_a_vm() {
     // as the fourth drive.
     let guest = guest(&worker, &env).await;
     let read_only = guest
-        .read(&GuestPath::try_from("/sys/block/vdd/ro").unwrap(), 0, None)
+        .read(&GuestPath::try_from("/sys/block/vdc/ro").unwrap(), 0, None)
         .await
         .unwrap();
     assert_eq!(
         read_only.bytes, b"1\n",
-        "the profile drive is vdd, read-only"
+        "the profile drive is vdc, read-only"
     );
     // And an image that mounts it uses it: the profile's packages and its dotfiles' commit.
     let (code, output) = run(&guest, &["/nix/profile/bin/hello"]).await;

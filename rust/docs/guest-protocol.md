@@ -32,7 +32,7 @@ The ports are set in the guest agent's configuration and the host's ([configurat
 
 **Only the host may connect.** The guest agent serves connections from CID 2 only. A connection from inside the guest, through vsock loopback, is closed at once.
 
-**Ready.** Once it listens, the guest agent tells systemd (`Type=notify`). `boxface-ready.service`, ordered after it and after SSH, then connects to host CID 2 on the ready port, writes `ready\n` and closes, retrying until it is delivered. It is the Go version's ready signal, unchanged, so the worker's side doesn't change; the guest agent only delays it until it can be reached.
+**Ready.** Once it listens, the guest agent tells systemd (`Type=notify`). `boxface-ready.service`, ordered after it and after SSH, then connects to host CID 2 on the ready port, writes `ready\n` and closes, retrying until it is delivered.
 
 ## Versions
 

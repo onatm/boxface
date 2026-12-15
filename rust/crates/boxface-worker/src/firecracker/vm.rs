@@ -22,8 +22,6 @@ pub(super) const READY: &str = "ready";
 const VSOCK: &str = "vsock.sock";
 /// Firecracker's API socket.
 const API: &str = "api.sock";
-/// The keys drive: kept empty, since the image's contract still has one at `vdc`.
-const KEYS: &str = "keys.img";
 
 /// Firecracker's configuration file, as much of it as Boxface sets.
 #[derive(Serialize)]
@@ -87,9 +85,8 @@ impl Firecracker {
         self.config.images.join(vm.image.hex())
     }
 
-    /// The configuration of `vm`. Drives keep the image's order: root, data, keys, profile.
+    /// The configuration of `vm`: its drives are root, data and, if it has one, profile.
     fn vm_config(&self, vm: &VmSpec, addressing: Addressing) -> Config {
-        let dir = self.environment_dir(vm.environment);
         let image = self.image_dir(vm);
         let mut drives = vec![
             Drive {
@@ -104,7 +101,6 @@ impl Firecracker {
                 is_root_device: false,
                 is_read_only: false,
             },
-            Drive::read_only("keys", dir.join(KEYS)),
         ];
         if let Some(profile) = &vm.profile {
             drives.push(Drive::read_only("profile", self.profile_path(profile)));
@@ -144,7 +140,7 @@ impl Firecracker {
         })?;
         let config = self.vm_config(vm, addressing);
         for drive in &config.drives {
-            if drive.drive_id != "keys" && !exists(&drive.path_on_host).await? {
+            if !exists(&drive.path_on_host).await? {
                 return Err(BackendError::new(format!(
                     "{}: not found",
                     drive.path_on_host.display()
@@ -158,11 +154,6 @@ impl Firecracker {
         tokio::fs::write(&config_path, json)
             .await
             .map_err(|e| io(&config_path, e))?;
-        let keys = dir.join(KEYS);
-        tokio::fs::write(&keys, [0u8; 4096])
-            .await
-            .map_err(|e| io(&keys, e))?;
-        chown(&keys, Some(self.vm_uid), Some(self.vm_gid)).map_err(|e| io(&keys, e))?;
         for stale in [READY, API] {
             remove_file(&dir.join(stale)).await?;
         }
@@ -471,7 +462,6 @@ mod tests {
                 "drives": [
                     {"drive_id": "rootfs", "path_on_host": format!("/var/lib/boxface/images/{hex}/rootfs.ext4"), "is_root_device": true, "is_read_only": true},
                     {"drive_id": "data", "path_on_host": format!("/var/lib/boxface/worker/disks/{disk}.ext4"), "is_root_device": false, "is_read_only": false},
-                    {"drive_id": "keys", "path_on_host": format!("{dir}/keys.img"), "is_root_device": false, "is_read_only": true},
                     {"drive_id": "profile", "path_on_host": format!("/var/lib/boxface/worker/profiles/{}.img", profile.hex()), "is_root_device": false, "is_read_only": true},
                 ],
                 "machine-config": {"vcpu_count": 2, "mem_size_mib": 2048},
