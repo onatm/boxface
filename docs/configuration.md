@@ -41,7 +41,8 @@ keepalive = "30s"
 unix = { path = "/run/boxface/api.sock", mode = "0660", group = "boxface" }
 identity = { local = { owner = "you" } }
 
-# For `tailscale serve`, a socket of its own, which tailscaled connects to as root:
+# For `tailscale serve`, a socket of its own, which tailscaled connects to as root;
+# `boxface tailscale` adds it, with this host's login:
 # [[listeners]]
 # unix = { path = "/run/boxface/tailscale.sock", mode = "0600", group = "boxface" }
 # identity = { tailscale = { tailscaled_uid = 0, login = "you@example.com", owner = "you" } }
@@ -84,6 +85,13 @@ prune_grace = "15m"
 # again every deliver_every, which also reaches a guest agent that restarted.
 key_file = "/var/lib/boxface/server/secrets.key"
 deliver_every = "1m"
+
+[tailscale]
+# tailscaled's local API, and how long it may take to answer. The access page reads this
+# host's tailnet state from it, and `boxface tailscale` sets the tailscale listener up from
+# it; neither changes tailscaled's settings. Leave the table out to name no Tailscale way.
+socket = "/var/run/tailscale/tailscaled.sock"
+timeout = "2s"
 ```
 
 | Key | Meaning |
@@ -96,7 +104,7 @@ deliver_every = "1m"
 | `listeners[].tcp` | plain HTTP on `address`, which must be loopback |
 | `listeners[].tls` | TLS on `address`, with the PEM `certificate` chain and `key` files |
 | `listeners[].identity.local` | every caller on this host is `owner`: on a Unix socket, or `tcp` on loopback. Refused on `tls` |
-| `listeners[].identity.tailscale` | the Tailscale user `tailscale serve` passes on: requests from `tailscaled_uid` (0 where tailscaled runs as root) carrying `login` are `owner`'s, and no one else's. On a Unix socket of its own, which `tailscale serve` connects to |
+| `listeners[].identity.tailscale` | the Tailscale user `tailscale serve` passes on: requests from `tailscaled_uid` (0 where tailscaled runs as root) carrying `login` are `owner`'s, and no one else's. On a Unix socket of its own, which `tailscale serve` connects to. `boxface tailscale` adds it ([over Tailscale](install.md#over-tailscale)) |
 | `server.header_timeout` | how long a client may take to send a request's headers, a TLS handshake included |
 | `lifecycle.retry_every` | how long to wait before trying a step again when the worker didn't answer |
 | `lifecycle.reconcile_every` | how often environments whose VMs are gone are found and stopped, and operations left unfinished by a store failure are run again (`kick`) |
@@ -107,6 +115,7 @@ deliver_every = "1m"
 | `builds.prune_every`, `builds.prune_grace` | how often profile drives nothing keeps are removed, and how recently a drive changed that spares it |
 | `secrets.key_file` | the 32-byte key [secrets](secrets.md) are sealed with, mode 0600. `boxface init` or `boxface key <path>` makes it; the server never does |
 | `secrets.deliver_every` | how often every running environment is given its owner's secrets again, besides when it starts and when they change; this also reaches a guest agent that restarted ([giving them out](secrets.md#giving-them-out)) |
+| `tailscale.socket`, `tailscale.timeout` | tailscaled's local API, and how long it may take to answer: the access page reads this host's tailnet state from it, and `boxface tailscale` sets the Tailscale listener up from it. Neither changes tailscaled's settings. Optional: without the table, the access page names no Tailscale way |
 
 The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles and runs again what a store failure left unfinished every `reconcile_every`, steps the builder every `check_every`, prunes every `prune_every`, gives running environments their owner's secrets every `deliver_every` and as they change, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
 

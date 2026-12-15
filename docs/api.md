@@ -11,6 +11,7 @@ let app = axum::Router::new()
     .merge(boxface_api::catalog(catalog))
     .merge(boxface_api::secrets(secrets.clone()))
     .merge(boxface_api::secrets_page(secrets))
+    .merge(boxface_api::access_page(Arc::new(ways)))
     .merge(boxface_api::host(limits));
 let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
 serve(app, listeners, Duration::from_secs(10), shutdown).await?;
@@ -67,12 +68,23 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 A secret's value is never sent through the API: it is entered in a browser, on the page `secrets_page` serves at `/secrets`. The page lists the caller's secrets and has a form to make one (its variable, its value, and who gets it: every program, or only the commands typed, such as `gh git`), to replace a value, to change who gets one, and to remove one, ticking a box first. It is plain HTML, with no JavaScript, and is served at the root of its origin.
 
-- **Who:** each request asks its listener's identity, as the API's routes do. A browser reaches it through `tailscale serve`, or a loopback TCP listener, through `ssh -L` from elsewhere.
+- **Who:** each request asks its listener's identity, as the API's routes do. A browser reaches it through `tailscale serve`, or through `ssh -L` to the host's socket or a loopback TCP listener.
 - **Values:** a value is sealed as it is saved, and never shown back, on the page or in a form it refuses.
 - **Other sites:** a `POST` is refused (`403`) when `Sec-Fetch-Site` says it came from another site, or, without it, when `Origin` names another host than the one asked, as Go's `http.CrossOriginProtection` does. No cookie or token is needed.
 - **Every answer** carries `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 
+Its header links to the [access page](#the-access-page).
+
 Making a secret refuses a variable that is saved already, so a typo never replaces another's value; replacing a value keeps who gets it. After a change the page sends the browser back to `/secrets` (`303`), so reloading never sends the form again.
+## The access page
+
+`access_page` serves `/access`, for a browser: how the caller came, and the ways to reach the API from elsewhere, each with where it stands and what is left to do. It changes nothing; setting a way up is done on the host. It is plain HTML, protected as the secrets page is, and each request asks its listener's identity.
+
+- **How the caller came** is their `Caller`'s `Via`, which the identity that recognised them says: `Host`, from this host or a tunnel to it, or `Network { network, login }`, such as Tailscale and the login it vouched for.
+- **The ways in** come from an `Access` the app gives, whose `ways(caller)` returns each `Way`: its name, its state in a sentence, its URL once it has one, and its `Step`s, each a sentence with the command that does it, if there is one. The page shows them in that order.
+
+Boxface's server names two: Tailscale, from its configuration and tailscaled's state, read with `boxface_tailscale::Tailscaled` (signed in or not, HTTPS certificates, its listener, and whether `tailscale serve` sends requests to it); and an SSH tunnel to the host's socket. See [reaching it from elsewhere](install.md#reaching-it-from-elsewhere).
+
 ## Terminals
 
 A terminal is a program on a PTY in the guest that outlives its clients: the [guest agent](guest-protocol.md#terminals) keeps it by name until its program exits or it is closed, and any number of clients attach to it at once, each getting the end of its output that it kept, and each able to type. Its WebSocket carries:
@@ -112,11 +124,11 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 
 An `Identity` gets each request's headers and its `Peer`, which the listener puts there: `Unix { uid }` with the caller's user id from the socket's credentials, or `Tcp { address }`. A client can't set it. `caller` returns the `Caller`, or `None` for a request it doesn't recognise, which is `401`.
 
-A `Caller` is a `Principal`, which core sees, and an `Authority`: `Owner`, for their own environments and templates only, or `Admin`, for the host's images and aliases too. `Caller::admin` makes the catalog's `Admin` from one whose authority is `Admin`. `Local` and `Tailscale` have one user, who is the admin; an auth server's tokens will say it with a claim.
+A `Caller` is a `Principal`, which core sees, and an `Authority`: `Owner`, for their own environments and templates only, or `Admin`, for the host's images and aliases too. `Caller::admin` makes the catalog's `Admin` from one whose authority is `Admin`. Its `Via` says how they came, for a page to tell them, never to decide what they may do: `Local` says `Host`, and `Tailscale` says `Network` with the login. `Local` and `Tailscale` have one user, who is the admin; an auth server's tokens will say it with a claim.
 
 Each listener has exactly one identity, so a request is judged only by the identity of the listener it came on, as PostgreSQL's `pg_hba.conf` picks one rule by how a connection arrives. That matters for a proxy on the host: `tailscale serve` connects as a local process, so the socket it connects to gets the identity that trusts its headers, and no other, while the host's own socket gets `Local`. Nothing decides between identities, so their order can't let a request in.
 
-- **`boxface_identity_tailscale::Tailscale`:** one user over the tailnet, on the socket `tailscale serve` connects to. `tailscale serve` removes any `Tailscale-User-*` headers a client sent and sets `Tailscale-User-Login` for a device a user owns. `Tailscale::new(tailscaled_uid, login, owner)` trusts that header only from a peer with tailscaled's user id: the named login is `owner`'s, and any other login, none (a tagged device), or another peer, is `401`. Tailscale's docs ask for the same: a backend that trusts these headers listens only where nothing but `tailscale serve` reaches it.
+- **`boxface_tailscale::Tailscale`:** one user over the tailnet, on the socket `tailscale serve` connects to. `tailscale serve` removes any `Tailscale-User-*` headers a client sent and sets `Tailscale-User-Login` for a device a user owns. `Tailscale::new(tailscaled_uid, login, owner)` trusts that header only from a peer with tailscaled's user id: the named login is `owner`'s, and any other login, none (a tagged device), or another peer, is `401`. Tailscale's docs ask for the same: a backend that trusts these headers listens only where nothing but `tailscale serve` reaches it. `Tailscaled`, in the same crate, reads tailscaled's local API, for the access page: `status` (its state, this host's login and name, whether it has HTTPS certificates) and `served` (where `tailscale serve` sends each URL). On Linux any local user may read these; it changes nothing.
 - **`boxface_identity::Local`:** no users. Every request over a Unix socket, or over TCP from a loopback address, is the one owner's; any other is `401`, so a listener on another address answers nothing even if one is started. Who may open a Unix socket is its permissions, which the app sets. It doesn't go on a proxy's socket.
 
 ## Listeners

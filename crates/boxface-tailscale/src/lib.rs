@@ -1,4 +1,5 @@
-//! Tailscale's identity for Boxface's API.
+//! Tailscale for Boxface: the identity for requests `tailscale serve` passes on, and
+//! [`Tailscaled`], which reads tailscaled's state for a page to show.
 //!
 //! `tailscale serve` proxies requests from the tailnet to a local socket. It removes any
 //! `Tailscale-User-*` headers a client sent and, for a request from a device a user owns,
@@ -10,12 +11,19 @@
 //! id. A request with the login it names is the owner's; any other login, none (a tagged
 //! device, or a shared device's user who isn't the owner), or another peer, is `401`.
 //!
-//! Tailscale is another product, not a standard, so this identity has a crate of its own.
+//! [`Tailscaled`] reads tailscaled's local API: whether this host is on a tailnet, as whom
+//! and under what name, and where `tailscale serve` sends requests. It changes nothing.
+//!
+//! Tailscale is another product, not a standard, so it has a crate of its own.
+
+mod tailscaled;
 
 use async_trait::async_trait;
-use boxface_api::{Authority, Caller, Identity, IdentityError, Peer};
+use boxface_api::{Authority, Caller, Identity, IdentityError, Peer, Via};
 use boxface_core::{OwnerId, Principal};
 use http::request::Parts;
+
+pub use tailscaled::{Served, State, Status, Tailscaled, TailscaledError};
 
 /// The header `tailscale serve` sets to the login of the user whose device sent the request.
 pub const LOGIN_HEADER: &str = "tailscale-user-login";
@@ -100,6 +108,10 @@ impl Identity for Tailscale {
             },
             // The one user is the host's admin.
             authority: Authority::Admin,
+            via: Via::Network {
+                network: "Tailscale".into(),
+                login: self.login.to_string(),
+            },
         }))
     }
 }

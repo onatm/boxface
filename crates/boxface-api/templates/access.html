@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Access · Boxface</title>
+<link rel="stylesheet" href="/access/page.css">
+</head>
+<body>
+<main>
+<nav><a href="/secrets">Secrets</a> <a href="/access" aria-current="page">Access</a></nav>
+<header>
+<h1>Access</h1>
+<p class="who">{{ owner }}</p>
+</header>
+<p class="lead">{{ connected }}</p>
+{% if ways.is_empty() %}<p class="empty">This server names no ways in.</p>{% endif %}
+{% for way in ways %}
+<section>
+<h2>{{ way.name }}</h2>
+<article>
+<p>{{ way.state }}</p>
+{% if let Some(url) = way.url %}<p class="url"><a href="{{ url }}">{{ url }}</a></p>{% endif %}
+{% if !way.steps.is_empty() %}<ol>
+{% for step in way.steps %}<li>{{ step.text }}{% if let Some(command) = step.command %}<pre><code>{{ command }}</code></pre>{% endif %}</li>
+{% endfor %}</ol>{% endif %}
+</article>
+</section>
+{% endfor %}
+</main>
+</body>
+</html>

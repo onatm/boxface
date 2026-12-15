@@ -656,6 +656,7 @@ impl Identity for Owner {
                 owner: OwnerId::try_from("someone").unwrap(),
             },
             authority: Authority::Owner,
+            via: boxface_api::Via::Host,
         }))
     }
 }

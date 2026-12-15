@@ -53,7 +53,44 @@ boxfacectl setup base main          # imports it, points `main` at it, saves a `
 boxfacectl create dev && boxfacectl connect dev
 ```
 
-From another machine, either add the Tailscale listener that `boxface.toml` suggests and run `tailscale serve` to it, or forward the socket over SSH.
+## Reaching it from elsewhere
+
+The access page, at `/access`, says how you're connected and where each way in stands, with the commands left to run on this host. It changes nothing: each way is set up on the host.
+
+### Over Tailscale
+
+`tailscale serve` puts the API on your tailnet at `https://<host>.<tailnet>.ts.net`, with a certificate Tailscale issues, and passes on the login of the user whose device sent each request. The server lets that one login in, as its owner, and no one else.
+
+1. Install Tailscale on the host, sign it in to your tailnet, and open the link `tailscale up` prints:
+
+   ```sh
+   curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up
+   ```
+
+2. On the admin console's [DNS page](https://login.tailscale.com/admin/dns), turn on MagicDNS and HTTPS certificates.
+3. On the host, set Boxface up for it, and restart the server to listen:
+
+   ```sh
+   sudo boxface tailscale /etc/boxface/boxface.toml && sudo systemctl restart boxface
+   ```
+
+   `boxface tailscale` reads this host's login and name from tailscaled, through `[tailscale]` in `boxface.toml`. Unless there is a Tailscale listener already, it adds one for that login and the owner, on `tailscale.sock` beside the host's socket. Then it runs `tailscale serve --bg unix:/run/boxface/tailscale.sock`. While the host isn't signed in, or has no HTTPS certificates, it refuses and says why.
+4. On another device on the tailnet, point `boxfacectl` at it, or open its `/access` or `/secrets` in a browser:
+
+   ```sh
+   boxfacectl init --url https://<host>.<tailnet>.ts.net
+   ```
+
+The first request after `tailscale serve` starts can take several seconds, while Tailscale gets the certificate. A request from another login, or from a tagged device, is `401`. To stop serving, run `sudo tailscale serve --https=443 off`.
+
+### Over SSH
+
+From any computer that can SSH to the host as root, or as a user in the `boxface` group, forward a local port to the host's socket:
+
+```sh
+ssh -N -L 8080:/run/boxface/api.sock you@host
+boxfacectl init --url http://localhost:8080        # or open http://localhost:8080/access
+```
 
 ## Checking it
 

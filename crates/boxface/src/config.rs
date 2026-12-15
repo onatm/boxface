@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use boxface_catalog::BuildLimits;
 use boxface_core::{Limits, OwnerId};
-use boxface_identity_tailscale::Login;
+use boxface_tailscale::Login;
 use serde::Deserialize;
 
 /// The server's configuration. Each table is one piece of the composition.
@@ -33,6 +33,18 @@ pub struct Config {
     pub builds: Builds,
     /// Secrets: their key, and how they reach running environments.
     pub secrets: SecretsConfig,
+    /// tailscaled's local API, which the access page and `boxface tailscale` read; without
+    /// it, the access page names no Tailscale way.
+    pub tailscale: Option<TailscaleConfig>,
+}
+
+/// tailscaled's local API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TailscaleConfig {
+    /// Its socket.
+    pub socket: PathBuf,
+    /// How long it may take to answer.
+    pub timeout: Duration,
 }
 
 /// Secrets.
@@ -211,6 +223,7 @@ struct File {
     builds: RawBuilds,
     #[serde(default)]
     secrets: RawSecrets,
+    tailscale: Option<RawTailscaled>,
 }
 
 #[derive(Default, Deserialize)]
@@ -337,6 +350,13 @@ struct RawSecrets {
     deliver_every: Option<String>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTailscaled {
+    socket: Option<PathBuf>,
+    timeout: Option<String>,
+}
+
 /// Reads keys, collecting every missing one so all are named at once.
 #[derive(Default)]
 struct Keys {
@@ -447,6 +467,17 @@ impl std::str::FromStr for Config {
             duration,
         )?;
 
+        let tailscale = match file.tailscale {
+            None => None,
+            Some(raw) => {
+                let socket = keys.take("tailscale.socket", raw.socket);
+                let timeout = keys.parse("tailscale.timeout", raw.timeout, duration)?;
+                socket
+                    .zip(timeout)
+                    .map(|(socket, timeout)| TailscaleConfig { socket, timeout })
+            }
+        };
+
         if file.listeners.is_empty() {
             keys.missing.push("listeners".into());
         }
@@ -519,6 +550,7 @@ impl std::str::FromStr for Config {
                     key_file,
                     deliver_every,
                 },
+                tailscale,
             }),
             _ => Err(ConfigError::Missing(keys.missing)),
         }
@@ -728,6 +760,26 @@ mod tests {
         assert_eq!(config.limits.environments, Some(4));
         assert_eq!(config.builds.prune_grace, Duration::from_secs(15 * 60));
         assert_eq!(config.builds.limits.timeout, Duration::from_secs(3600));
+        assert_eq!(
+            config.tailscale,
+            Some(TailscaleConfig {
+                socket: "/var/run/tailscale/tailscaled.sock".into(),
+                timeout: Duration::from_secs(2),
+            })
+        );
+    }
+
+    #[test]
+    fn the_tailscale_table_may_be_left_out_but_not_half_stated() {
+        let template = template();
+        let start = template.find("[tailscale]").unwrap();
+        let without = &template[..start];
+        assert_eq!(without.parse::<Config>().unwrap().tailscale, None);
+        let half = format!("{without}[tailscale]\nsocket = \"/run/t.sock\"\n");
+        assert_eq!(
+            half.parse::<Config>().unwrap_err().to_string(),
+            "missing keys: tailscale.timeout"
+        );
     }
 
     #[test]
@@ -743,7 +795,7 @@ mod tests {
     fn the_tailscale_listener_it_suggests_is_valid() {
         let tailscale = template()
             .lines()
-            .skip_while(|line| !line.starts_with("# For `tailscale serve`"))
+            .skip_while(|line| !line.starts_with("# `boxface tailscale` adds it"))
             .skip(1)
             .take(3)
             .map(|line| line.trim_start_matches("# "))

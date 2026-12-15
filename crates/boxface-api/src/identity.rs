@@ -31,6 +31,8 @@ pub struct Caller {
     pub principal: Principal,
     /// What they may change beyond their own resources.
     pub authority: Authority,
+    /// How they came, as the identity that recognised them says.
+    pub via: Via,
 }
 
 impl Caller {
@@ -41,6 +43,22 @@ impl Caller {
             Authority::Owner => None,
         }
     }
+}
+
+/// How a caller came, as the identity that recognised them says: for a page to tell them,
+/// never to decide what they may do.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Via {
+    /// From this host: a process here, or a tunnel to it, such as SSH's.
+    Host,
+    /// Over a network that vouched for the user, such as a tailnet.
+    Network {
+        /// The network, such as `Tailscale`.
+        network: String,
+        /// The login it vouched for.
+        login: String,
+    },
 }
 
 /// What a caller may change beyond their own environments and templates. An identity says it:

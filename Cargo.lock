@@ -292,10 +292,10 @@ dependencies = [
  "boxface-client",
  "boxface-core",
  "boxface-identity",
- "boxface-identity-tailscale",
  "boxface-proto",
  "boxface-secrets",
  "boxface-store",
+ "boxface-tailscale",
  "boxface-worker",
  "nix 0.32.0",
  "serde",
@@ -462,22 +462,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "boxface-identity-tailscale"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "axum",
- "boxface-api",
- "boxface-core",
- "boxface-identity",
- "http",
- "reqwest",
- "tempfile",
- "thiserror",
- "tokio",
-]
-
-[[package]]
 name = "boxface-manifatura"
 version = "0.0.0"
 dependencies = [
@@ -536,6 +520,27 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "boxface-tailscale"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "boxface-api",
+ "boxface-core",
+ "boxface-identity",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
  "tokio",
 ]
 

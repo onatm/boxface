@@ -5,7 +5,7 @@
 use askama::Template;
 use axum::extract::rejection::FormRejection;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -13,18 +13,19 @@ use axum::{Extension, Form, Router};
 use boxface_secrets::{Commands, Scope, Secret, SecretValue, Secrets, SecretsError, Variable};
 use serde::Deserialize;
 
+use super::pages;
 use crate::Caller;
 
 pub(super) fn router(secrets: Secrets) -> Router {
     Router::new()
         .route("/secrets", get(page).post(create))
-        .route("/secrets/page.css", get(stylesheet))
+        .route("/secrets/page.css", get(pages::stylesheet))
         .route("/secrets/{variable}/value", post(replace))
         .route("/secrets/{variable}/scope", post(scope))
         .route("/secrets/{variable}/remove", post(remove))
         .with_state(secrets)
         .layer(middleware::from_fn(same_origin))
-        .layer(middleware::from_fn(protect))
+        .layer(middleware::from_fn(pages::protect))
 }
 
 /// The page, as it is rendered.
@@ -201,13 +202,6 @@ async fn page(
         Draft::default(),
     )
     .await
-}
-
-async fn stylesheet() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("../../templates/secrets.css"),
-    )
 }
 
 /// Makes a secret; one that is there already is refused, so a typo never replaces another's
@@ -438,30 +432,10 @@ fn from_another_site(headers: &HeaderMap, authority: Option<&str>) -> bool {
     !matches!((origin_host, host), (Some(o), Some(h)) if o.eq_ignore_ascii_case(h))
 }
 
-/// What every answer of the page carries: nothing outside it loads or frames it, forms post
-/// only to it, and nothing is cached or sent on as a referrer.
-async fn protect(request: Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    for (name, value) in [
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; \
-             base-uri 'none'",
-        ),
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::X_FRAME_OPTIONS, "DENY"),
-    ] {
-        headers.insert(name, HeaderValue::from_static(value));
-    }
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
 
     fn headers(list: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
