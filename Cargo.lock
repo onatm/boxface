@@ -430,6 +430,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxface-example-server"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "boxface-api",
+ "boxface-catalog",
+ "boxface-core",
+ "boxface-identity",
+ "boxface-store",
+ "boxface-worker",
+ "tokio",
+]
+
+[[package]]
 name = "boxface-guest"
 version = "0.0.0"
 dependencies = [

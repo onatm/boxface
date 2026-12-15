@@ -6,7 +6,7 @@ Boxface in Rust is a set of library crates and thin binaries. A server is compos
 
 ## Layout
 
-Libraries are in `crates/`: Boxface's server is built from them, and so is any product built on Boxface. The binaries Boxface ships are in `apps/`, each composing the libraries. `images/` builds the VM images and the profile builder, and `deploy/` installs a host.
+Libraries are in `crates/`: Boxface's server is built from them, and so is any product built on Boxface. The binaries Boxface ships are in `apps/`, each composing the libraries. [`examples/server`](examples/server) is a server composed only from the libraries, which CI builds. `images/` builds the VM images and the profile builder, and `deploy/` installs a host.
 
 ### Libraries
 
