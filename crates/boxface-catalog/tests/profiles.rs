@@ -35,10 +35,10 @@ fn spec(names: &[&str]) -> ProfileSpec {
 }
 
 #[test]
-fn packages_are_sorted_once_each_without_the_required_ones() {
-    let listed = packages(&["ripgrep", "git", "fd", "ripgrep", "tmux"]);
+fn packages_are_sorted_once_each() {
+    let listed = packages(&["ripgrep", "git", "fd", "ripgrep"]);
     let names: Vec<&str> = listed.as_slice().iter().map(NixAttribute::as_str).collect();
-    assert_eq!(names, ["fd", "ripgrep"]);
+    assert_eq!(names, ["fd", "git", "ripgrep"]);
     let many: Vec<NixAttribute> = (0..301)
         .map(|n| NixAttribute::try_from(format!("p{n}")).unwrap())
         .collect();
@@ -117,7 +117,7 @@ fn the_flake_pins_what_the_lock_pins_and_lists_the_packages() {
     assert!(
         flake
             .nix
-            .contains("home.packages = with pkgs; [ git tmux ripgrep ];")
+            .contains("home.packages = with pkgs; [ ripgrep ];")
     );
     assert!(flake.nix.contains("config.allowUnfree = false;"));
     assert!(!flake.nix.contains("./user.nix"));
@@ -132,6 +132,7 @@ fn the_flake_pins_what_the_lock_pins_and_lists_the_packages() {
     let flake = lock.flake(&module);
     assert!(flake.nix.contains("./user.nix"));
     assert!(flake.nix.contains("config.allowUnfree = true;"));
+    assert!(flake.nix.contains("home.packages = with pkgs; [  ];"));
     assert_eq!(
         flake.user.as_deref(),
         Some("{ programs.git.enable = true; }")

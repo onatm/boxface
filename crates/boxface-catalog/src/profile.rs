@@ -6,10 +6,6 @@ use sha2::{Digest, Sha256};
 
 use boxface_core::text_value;
 
-/// The packages every profile has, which Boxface's guest uses: `git` and `tmux`. A spec that
-/// lists them lists nothing more.
-pub const REQUIRED_PACKAGES: [&str; 2] = ["git", "tmux"];
-
 /// The most packages a spec lists.
 const MAX_PACKAGES: usize = 300;
 /// The longest module, in bytes.
@@ -33,9 +29,9 @@ pub struct ProfileSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Home {
-    /// These packages, and [`REQUIRED_PACKAGES`].
+    /// These packages.
     Packages(Packages),
-    /// A Home Manager module, `user.nix`, beside [`REQUIRED_PACKAGES`].
+    /// A Home Manager module, `user.nix`.
     Module(Module),
 }
 
@@ -58,7 +54,7 @@ impl Unfree {
     }
 }
 
-/// A spec's packages, sorted, each once, without [`REQUIRED_PACKAGES`]: at most 300 as given.
+/// A spec's packages, sorted, each once: at most 300 as given.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<NixAttribute>", into = "Vec<NixAttribute>")]
 pub struct Packages(Vec<NixAttribute>);
@@ -77,7 +73,6 @@ impl TryFrom<Vec<NixAttribute>> for Packages {
         if packages.len() > MAX_PACKAGES {
             return Err(InvalidValue::new("packages", "must be at most 300"));
         }
-        packages.retain(|package| !REQUIRED_PACKAGES.contains(&package.as_str()));
         packages.sort();
         packages.dedup();
         Ok(Self(packages))
@@ -325,16 +320,20 @@ impl FlakeLock {
     }
 
     /// The flake for `spec`: a Home Manager configuration for the guest's `dev` user, with
-    /// [`REQUIRED_PACKAGES`], the spec's packages or module, and nixpkgs and Home Manager as
+    /// the spec's packages or module, and nixpkgs and Home Manager as
     /// this lock pins them.
     pub fn flake(&self, spec: &ProfileSpec) -> Flake {
-        let mut packages: Vec<&str> = REQUIRED_PACKAGES.to_vec();
-        let (user, modules) = match &spec.home {
-            Home::Packages(listed) => {
-                packages.extend(listed.as_slice().iter().map(NixAttribute::as_str));
-                (None, "")
-            }
-            Home::Module(module) => (Some(module.as_str().to_owned()), "            ./user.nix\n"),
+        let (packages, user, modules): (Vec<&str>, _, _) = match &spec.home {
+            Home::Packages(listed) => (
+                listed.as_slice().iter().map(NixAttribute::as_str).collect(),
+                None,
+                "",
+            ),
+            Home::Module(module) => (
+                Vec::new(),
+                Some(module.as_str().to_owned()),
+                "            ./user.nix\n",
+            ),
         };
         let (nixpkgs, home_manager) = (&self.nixpkgs, &self.home_manager);
         let nix = format!(
