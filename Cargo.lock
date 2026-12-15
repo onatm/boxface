@@ -447,6 +447,20 @@ dependencies = [
  "toml",
  "tonic",
  "tracing",
+]
+
+[[package]]
+name = "boxface-guest-daemon"
+version = "0.0.0"
+dependencies = [
+ "boxface-client",
+ "boxface-guest",
+ "boxface-proto",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tracing",
  "tracing-subscriber",
 ]
 

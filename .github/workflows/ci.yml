@@ -60,7 +60,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked --target x86_64-unknown-linux-musl -p boxface-guest
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl -p boxface-guest-daemon
       - name: The guest agent is static and starts
         run: |
           bin=target/x86_64-unknown-linux-musl/release/boxface-guest
