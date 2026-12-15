@@ -2,11 +2,11 @@ Boxface provides persistent development environments inside microVMs running on 
 
 ## Project Status
 
-Boxface is written in Rust, in the Cargo workspace in `rust/`; see [`rust/README.md`](./rust/README.md). `images/` builds the VM images and the profile builder.
+Boxface is written in Rust, a Cargo workspace of the crates in `crates/`; see [`README.md`](./README.md). `images/` builds the VM images and the profile builder.
 
 ## Project Documentation
 
-Consult docs only when relevant to the task. They are in `rust/docs/`, listed in [`rust/README.md`](./rust/README.md#documentation); start with the [philosophy](./rust/docs/philosophy.md).
+Consult docs only when relevant to the task. They are in `docs/`, listed in [`README.md`](./README.md#documentation); start with the [philosophy](./docs/philosophy.md).
 
 ## Operating Principles
 
@@ -45,7 +45,7 @@ Consult docs only when relevant to the task. They are in `rust/docs/`, listed in
 - Use Context7 for official documentation and Exa for discovery/recency.
 - `librarian`: external library research; keep guidance tech-agnostic unless the user specifies a stack.
 - `architect`: planning and architecture guidance; may delegate deep external research to `librarian`.
-- `scribbler`: maintain docs (`rust/docs/` and the READMEs).
+- `scribbler`: maintain docs (`docs/` and the READMEs).
 - `ui-ux-reviewer`: review UI/UX for usability, accessibility, and consistency.
 
 ## Development Workflow
@@ -54,18 +54,18 @@ Consult docs only when relevant to the task. They are in `rust/docs/`, listed in
 
 `Taskfile.yaml` is the source of truth for build, test, and lint commands.
 
-- `task rust:lint` - `cargo fmt --check`, clippy and rustdoc on the Rust workspace, warnings as errors
-- `task rust:test` - the Rust workspace's tests
-- `task rust:guest` - the guest agent as a static Linux binary, for images (`BOXFACE_GUEST`)
-- `rust/deploy/install.sh` - installs or upgrades Boxface on a host, as root; see [`rust/docs/install.md`](./rust/docs/install.md)
-- `boxface-acceptance` - the acceptance suite, as root on an installed host; see [Checking it](./rust/docs/install.md#checking-it)
+- `task lint` - `cargo fmt --check`, clippy and rustdoc on the workspace, warnings as errors
+- `task test` - the workspace's tests
+- `task guest` - the guest agent as a static Linux binary, for images (`BOXFACE_GUEST`)
+- `deploy/install.sh` - installs or upgrades Boxface on a host, as root; see [`docs/install.md`](./docs/install.md)
+- `boxface-acceptance` - the acceptance suite, as root on an installed host; see [Checking it](./docs/install.md#checking-it)
 
 ### Rust
 
-- Read [`rust/docs/philosophy.md`](./rust/docs/philosophy.md) before changing the Rust code; check a change against its questions.
+- Read [`docs/philosophy.md`](./docs/philosophy.md) before changing the Rust code; check a change against its questions.
 - Composition over configuration over convention: an app composes pieces; binaries read a file whose keys map onto that composition; nothing is assumed, and missing values stop startup.
 - Idiomatic Rust: states as enums carrying their data, `Option` for absence, a typed error per crate, newtypes for ids. `unwrap`, `expect` and `panic!` are denied outside tests.
-- Every public item has docs; a crate's `lib.rs` says what it is and links the guide in `rust/docs/` that covers it, and its `README.md` does the same.
+- Every public item has docs; a crate's `lib.rs` says what it is and links the guide in `docs/` that covers it, and its `README.md` does the same.
 - A crate is added in the phase that fills it, not before.
 
 ### Post-Implementation Checklist

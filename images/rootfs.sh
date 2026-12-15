@@ -37,8 +37,8 @@ end=$(date +%s)
 
 tree="$work/image/rootfs"
 for extra in ${EXTRA_TREES:-}; do cp -a --no-preserve=ownership "$extra"/. "$tree"/; done
-# The guest agent, a static binary (task rust:guest) that BOXFACE_GUEST names, with its unit, configuration and shims.
-guest_agent="${BOXFACE_GUEST:?name the guest agent, a static binary (task rust:guest)}"
+# The guest agent, a static binary (task guest) that BOXFACE_GUEST names, with its unit, configuration and shims.
+guest_agent="${BOXFACE_GUEST:?name the guest agent, a static binary (task guest)}"
 [ -x "$guest_agent" ] || { echo "BOXFACE_GUEST: $guest_agent is not an executable" >&2; exit 1; }
 cp -a --no-preserve=ownership "$here/guest-agent"/. "$tree"/
 install -D -m 0755 "$guest_agent" "$tree/usr/local/bin/boxface-guest"
