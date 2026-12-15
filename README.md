@@ -4,9 +4,11 @@ Boxface runs persistent development environments in Firecracker microVMs on a Li
 
 Boxface in Rust is a set of library crates and thin binaries. A server is composed from a store (SQLite or Postgres), a worker, an identity and an access check, so the same crates run Boxface on its own, with no users, one user or many, and inside an app that has users of its own. `boxface-manifatura` lets an agent built with [manifatura](https://github.com/onatm/manifatura) work in a VM, and gives each of its subagents a VM of its own.
 
-## Crates
+## Layout
 
-Each crate is added in the phase that builds it.
+Libraries are in `crates/`: Boxface's server is built from them, and so is any product built on Boxface. The binaries Boxface ships are in `apps/`, each composing the libraries. `images/` builds the VM images and the profile builder, and `deploy/` installs a host.
+
+### Libraries
 
 | Crate | What it is | Status |
 | --- | --- | --- |
@@ -22,11 +24,16 @@ Each crate is added in the phase that builds it.
 | [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built |
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations, the catalog and secrets |
 | [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments, operations, the catalog and secrets |
-| [`boxface`](crates/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
-| [`boxfacectl`](crates/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built |
 | [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
-| [`boxface-acceptance`](crates/boxface-acceptance) | The acceptance suite: an installed host, [checked end to end](docs/install.md#checking-it) as root | built |
 | [`boxface-testing`](crates/boxface-testing) | Test helpers: the guest agent over a Unix socket (`GuestHarness`), the store, catalog and secret checks (`StoreChecks`, `CatalogChecks`, `SecretChecks`), a fake worker (`FakeWorker`) | built in part |
+
+### Binaries
+
+| Crate | What it is | Status |
+| --- | --- | --- |
+| [`boxface`](apps/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
+| [`boxfacectl`](apps/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built |
+| [`boxface-acceptance`](apps/boxface-acceptance) | The acceptance suite: an installed host, [checked end to end](docs/install.md#checking-it) as root | built |
 
 ## Documentation
 

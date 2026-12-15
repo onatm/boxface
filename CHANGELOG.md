@@ -45,6 +45,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **Libraries and binaries apart.** Libraries, which Boxface's server and products built on Boxface compose, stay in `crates/`; the binaries Boxface ships are in `apps/`: `boxface`, `boxfacectl` and `boxface-acceptance`.
 - **A profile has what it lists.** Profiles no longer get `git` and `tmux` besides their packages or module, and `boxface-catalog`'s `REQUIRED_PACKAGES` is removed: Boxface uses neither in a guest. A spec that wants them lists them. Breaking.
 
 ### Removed
