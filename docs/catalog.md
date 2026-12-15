@@ -23,7 +23,7 @@ A profile is what an environment's home holds beyond its image: packages, or a H
 
 A `ProfileSpec` says what to build:
 
-- `home`: `{"packages": [...]}`, nixpkgs attribute names such as `ripgrep` or `python3Packages.requests` (at most 300, sorted and each kept once), or `{"module": "..."}`, a Home Manager module of at most 64 KiB, which lists its own packages. Every profile has `git` and `tmux`.
+- `home`: `{"packages": [...]}`, nixpkgs attribute names such as `ripgrep` or `python3Packages.requests` (at most 300, sorted and each kept once), or `{"module": "..."}`, a Home Manager module of at most 64 KiB, which lists its own packages. A profile has what it lists and nothing more: Boxface needs no package in it.
 - `unfree`: `"refused"` or `"allowed"`, always stated.
 - `dotfiles`, if any: a public `https` repository, without credentials, a query or a fragment, and a branch, tag or commit (the repository's default branch if left out), rendered into the home with chezmoi.
 

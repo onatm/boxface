@@ -39,7 +39,7 @@ pub use catalog::{Admin, Catalog, CatalogError, Choice, DefaultTemplate, Field};
 pub use name::{ImageAlias, ImageRef, ImportSource, ProfileName, TemplateName};
 pub use profile::{
     BuildInputs, Dotfiles, Flake, FlakeLock, GitRef, Home, Module, NixAttribute, Packages,
-    ProfileSpec, REQUIRED_PACKAGES, Repository, Unfree,
+    ProfileSpec, Repository, Unfree,
 };
 pub use store::{
     Added, CatalogStore, Drive, DriveState, Image, NamedTemplate, PendingBuild, Pointed, Profile,

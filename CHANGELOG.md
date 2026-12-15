@@ -39,6 +39,10 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **An agent in a VM.** `boxface-manifatura`'s `VmEnv` is manifatura's `Env` on a VM, through its guest agent: an agent's file tools and commands work in the VM while the agent and its keys stay outside. It passes manifatura's `EnvChecks` with every check on, in CI and against a real VM (`env_checks`).
 - **Guest agent in images.** `task rust:guest` builds the guest agent as a static Linux binary, and every image build adds it, with its systemd unit and `guest.toml`, from the binary `BOXFACE_GUEST` names. The ready signal then waits for the guest agent too, and the image contract checks its pieces.
 
+### Changed
+
+- **A profile has what it lists.** Profiles no longer get `git` and `tmux` besides their packages or module, and `boxface-catalog`'s `REQUIRED_PACKAGES` is removed: Boxface uses neither in a guest. A spec that wants them lists them. Breaking.
+
 ### Removed
 
 - **Values through the API.** `PUT /v1/secrets/{variable}`, `wire::SaveSecret`, `ApiClient::save_secret` and `SavedSecret`: a value is entered on the secrets page.
