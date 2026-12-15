@@ -3,7 +3,8 @@
 //! [`StoreChecks`] runs the checks every `LifecycleStore` must pass against a backend, each on
 //! a fresh store; [`CatalogChecks`] those every `CatalogStore` must, and [`SecretChecks`]
 //! those every `SecretStore` must. [`FakeWorker`] is a `Worker` and a `CatalogWorker` that
-//! runs nothing, for testing what drives one.
+//! runs nothing, for testing what drives one, and [`FaultyStore`] a `LifecycleStore` over
+//! another that fails the calls a test chooses, for testing what a store failure leaves.
 //!
 //! [`GuestHarness`] serves the guest agent on a Unix socket in a temporary directory and
 //! connects a [`Guest`] to it, so code that talks to a guest agent is tested on any machine,
@@ -21,11 +22,13 @@
 //! ```
 
 mod catalog;
+mod faulty;
 mod secrets;
 mod store;
 mod worker;
 
 pub use catalog::CatalogChecks;
+pub use faulty::{Call, FaultyStore};
 pub use secrets::SecretChecks;
 
 /// A `flake.lock` that pins nixpkgs and Home Manager to made-up commits: enough to generate a

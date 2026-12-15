@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **`FaultyStore`.** `boxface-testing`'s `FaultyStore` wraps a `LifecycleStore` and fails the calls a test names (`Call`), the next times they are made, keeping the real store's transactions.
 - **Docs for running Boxface.** `docs/images.md` (building images, their drives, the guest, dotfiles and the contract), `docs/security.md` (who is trusted, the processes, the network, secrets) and `docs/operations.md` (where things are, logs, restarts, disks), carried over from the Go version's design docs where they still hold.
 - **SSH through the API.** `boxfacectl ssh-proxy NAME` relays an environment's sshd on stdin and stdout, starting it if stopped, and `boxfacectl ssh-config --user USER` prints `Host` blocks that use it as their `ProxyCommand`, for `~/.ssh/config` to `Include`. `ssh`, `scp`, `rsync` and editors' remote modes reach environments with no port open on the host. See `docs/boxfacectl.md`.
 - **The acceptance suite.** `boxface-acceptance` checks an installed host end to end, as root on it: Go's lifecycle, network, audit and recovery checks, and what the Rust version added, terminals, port forwards, secrets, image imports and profiles. See `docs/install.md`.
@@ -52,6 +53,9 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **A store failure failed the operation.** When the store failed while an operation ran, such as after the worker started a VM, the runner finished it as failed, with the VM left running and the environment in error. It now leaves the operation unfinished, to run again from its first step not recorded.
+- **Work a store failure stranded waited for a restart.** `boxface` calls `kick` every `lifecycle.reconcile_every`, so an operation left unfinished runs once the store is back, with no restart and no other request.
+- **A request lost its wake-up when reconcile failed.** `reconcile` runs a request that came while it held an environment even when marking that environment stopped fails.
 - **A deleted environment by id.** `boxfacectl` looks an id up directly, so `delete ID --purge-data` purges the disk a delete kept; it searched only the list, which leaves deleted environments out.
 - **R4 left its staged image.** `boxface-acceptance` removes the directory it stages for the import that doesn't boot, which the import copies and leaves.
 - **Port streams held back what didn't end a line.** `PortStream::relay` now flushes what it writes to the local side, so a buffered writer such as stdout passes on binary data at once.

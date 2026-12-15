@@ -38,7 +38,8 @@ header_timeout = "10s"
 
 [lifecycle]
 # How long to wait before trying a step again when the worker didn't answer, and how often
-# environments whose VMs are gone are found and stopped.
+# environments whose VMs are gone are found and stopped, and operations the store failed on
+# are run again.
 retry_every = "5s"
 reconcile_every = "30s"
 

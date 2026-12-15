@@ -52,7 +52,8 @@ header_timeout = "10s"
 
 [lifecycle]
 # How long to wait before trying a step again when the worker didn't answer, and how often
-# environments whose VMs are gone are found and stopped.
+# environments whose VMs are gone are found and stopped, and operations the store failed on
+# are run again.
 retry_every = "5s"
 reconcile_every = "30s"
 
@@ -98,7 +99,7 @@ deliver_every = "1m"
 | `listeners[].identity.tailscale` | the Tailscale user `tailscale serve` passes on: requests from `tailscaled_uid` (0 where tailscaled runs as root) carrying `login` are `owner`'s, and no one else's. On a Unix socket of its own, which `tailscale serve` connects to |
 | `server.header_timeout` | how long a client may take to send a request's headers, a TLS handshake included |
 | `lifecycle.retry_every` | how long to wait before trying a step again when the worker didn't answer |
-| `lifecycle.reconcile_every` | how often environments whose VMs are gone are found and stopped |
+| `lifecycle.reconcile_every` | how often environments whose VMs are gone are found and stopped, and operations left unfinished by a store failure are run again (`kick`) |
 | `limits` | the host's totals across every environment not deleted: how many, and their vCPUs, memory and disk |
 | `catalog.flake_lock` | the flake lock every profile is pinned to: nixpkgs and home-manager, each to a GitHub commit. The repository's is `images/profile/flake.lock`, which `install.sh` copies |
 | `builds.vcpus`, `builds.memory_mib`, `builds.timeout` | each profile build VM's size and time limit |
@@ -107,7 +108,7 @@ deliver_every = "1m"
 | `secrets.key_file` | the 32-byte key [secrets](secrets.md) are sealed with, mode 0600. `boxface init` or `boxface key <path>` makes it; the server never does |
 | `secrets.deliver_every` | how often every running environment is given its owner's secrets again, besides when it starts and when they change; this also reaches a guest agent that restarted ([giving them out](secrets.md#giving-them-out)) |
 
-The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles every `reconcile_every`, steps the builder every `check_every`, prunes every `prune_every`, gives running environments their owner's secrets every `deliver_every` and as they change, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
+The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles and runs again what a store failure left unfinished every `reconcile_every`, steps the builder every `check_every`, prunes every `prune_every`, gives running environments their owner's secrets every `deliver_every` and as they change, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
 
 Per-owner limits come with many users. An idle timeout comes with the first TLS listener open beyond the host: the header timeout stops a client that never finishes a request, and an idle limit must spare event streams, which stay open while an operation runs, so it means closing idle HTTP/1 connections and pinging HTTP/2 ones.
 
