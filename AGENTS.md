@@ -6,7 +6,7 @@ Boxface is written in Rust, in the Cargo workspace in `rust/`; see [`rust/README
 
 ## Project Documentation
 
-Consult docs only when relevant to the task. They are in `rust/docs/`, listed in [`rust/README.md`](./rust/README.md#documentation); start with the [philosophy](./rust/docs/philosophy.md). Research results and the Go version's design docs are kept outside the repository, in `../boxface-research`.
+Consult docs only when relevant to the task. They are in `rust/docs/`, listed in [`rust/README.md`](./rust/README.md#documentation); start with the [philosophy](./rust/docs/philosophy.md).
 
 ## Operating Principles
 
@@ -72,7 +72,6 @@ Consult docs only when relevant to the task. They are in `rust/docs/`, listed in
 
 After implementing any feature or component:
 - [ ] Run relevant tests/lint/build commands
-- [ ] Record feasibility and measurement results in `../boxface-research/docs/research/`, named `YYYY-MM-<topic>.md`
 - [ ] Update docs when contracts, state, workflow, or behavior changes
 
 ### Code Style and Component Boundaries
