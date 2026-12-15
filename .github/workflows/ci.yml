@@ -33,11 +33,19 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-  test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+# Two jobs, not a matrix: check sees each one's result, and a matrix hides one cancelled leg.
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo test --workspace --all-features
+
+  test-macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -77,10 +85,10 @@ jobs:
           cat err
           grep -q 'unknown field' err
 
-  # The one check main requires: every job above passed.
+  # The one check main requires: every job above succeeded.
   check:
     if: always()
-    needs: [lint, test, msrv, guest]
+    needs: [lint, test-linux, test-macos, msrv, guest]
     runs-on: ubuntu-latest
     defaults:
       run:
