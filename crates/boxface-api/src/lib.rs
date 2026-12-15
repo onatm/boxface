@@ -7,9 +7,8 @@
 //! `secrets_page` and `access_page`, the second over an `Access` that names the ways in. An app nests the ones it has, next to its
 //! own, and serves them with `serve` on `Listener`s: Unix sockets and TCP, with TLS from
 //! certificate files. Each listener has one [`Identity`], which every route but `GET /health`
-//! asks who called; a request it doesn't recognise is `401`. Before that, each refuses (`403`) a
-//! request a browser says another site's page sent, a WebSocket handshake included, since
-//! the identities trust how a request came, not which page sent it.
+//! asks who called; a request it doesn't recognise is `401`. Every such route has CSRF
+//! protection: a cross-site request is `403`.
 //!
 //! Without the `server` feature, this crate is the types on the wire ([`wire`]) and
 //! [`Identity`], for a client or an identity that doesn't need the server.

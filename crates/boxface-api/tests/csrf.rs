@@ -1,5 +1,5 @@
-//! Another site's pages are refused on every guarded route, before any identity is asked;
-//! this site's pages and clients that aren't browsers pass.
+//! CSRF protection on a guarded route: cross-site requests and WebSocket handshakes are
+//! refused; same-origin and non-browser requests pass.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests may fail by panicking.
 
@@ -48,7 +48,7 @@ fn capabilities() -> axum::http::request::Builder {
 }
 
 #[tokio::test]
-async fn another_sites_page_is_refused() {
+async fn cross_site_requests_are_refused() {
     let form = Request::post("/v1/capabilities").header("sec-fetch-site", "cross-site");
     assert_eq!(status(form).await, StatusCode::FORBIDDEN);
     let fetch = capabilities()
@@ -64,7 +64,7 @@ async fn another_sites_page_is_refused() {
 }
 
 #[tokio::test]
-async fn this_sites_pages_and_other_clients_pass() {
+async fn same_origin_and_non_browser_requests_pass() {
     assert_eq!(status(capabilities()).await, StatusCode::OK);
     let page = capabilities().header("sec-fetch-site", "same-origin");
     assert_eq!(status(page).await, StatusCode::OK);

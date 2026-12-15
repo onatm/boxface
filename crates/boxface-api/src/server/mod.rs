@@ -2,13 +2,13 @@
 
 mod access_page;
 mod catalog;
+mod csrf;
 mod environments;
 mod guests;
 mod pages;
 mod secrets;
 mod secrets_page;
 mod serve;
-mod sites;
 
 use std::sync::Arc;
 
@@ -85,7 +85,7 @@ pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
 /// origin.
 ///
 /// - A value is never shown back: not on the page, and not in a form refused.
-/// - A form sent from another site's page is refused, as on every guarded route.
+/// - Cross-site forms are refused, as on every guarded route (CSRF protection).
 /// - Every answer forbids loading anything from elsewhere, framing and caching.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
@@ -128,13 +128,12 @@ impl std::fmt::Debug for ListenerIdentity {
     }
 }
 
-/// `router` with every route refusing what another site's page sent, then asking the
-/// request's identity.
+/// `router` with CSRF protection and the request's identity on every route.
 fn guarded(router: Router) -> Router {
     router
         .route_layer(axum::middleware::from_fn(authenticate))
         // Added last, so it runs first.
-        .route_layer(axum::middleware::from_fn(sites::this_site_only))
+        .route_layer(axum::middleware::from_fn(csrf::csrf))
 }
 
 /// Puts the [`Caller`](crate::Caller) in the request, or answers `401`.

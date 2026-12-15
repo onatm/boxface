@@ -1,6 +1,4 @@
-//! Refusing what another site's page sends. The identities trust how a request came: tailscaled
-//! adds the login of the device a request came from, whichever page sent it. So a page on
-//! another site, open in the owner's browser, could otherwise call the API as the owner.
+//! CSRF protection for every guarded route, WebSocket handshakes included.
 
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, header};
@@ -10,33 +8,25 @@ use axum::response::{IntoResponse, Response};
 use super::Failure;
 use crate::wire::{ApiError, ErrorCode};
 
-/// Refuses (`403`) a request a browser says another site's page sent, before any identity is
-/// asked. A WebSocket handshake is refused the same way, since browsers don't apply CORS to
-/// it. A client that isn't a browser, such as `boxfacectl`, sends neither header the check
-/// reads, and passes.
-pub(super) async fn this_site_only(request: Request, next: Next) -> Response {
+/// Refuses (`403`) a cross-site request before any identity is asked. Clients that aren't
+/// browsers send neither header [`cross_site`] reads, and pass.
+pub(super) async fn csrf(request: Request, next: Next) -> Response {
     let authority = request.uri().authority().map(|a| a.as_str().to_owned());
-    if from_another_site(request.method(), request.headers(), authority.as_deref()) {
+    if cross_site(request.method(), request.headers(), authority.as_deref()) {
         return Failure(ApiError::new(
             ErrorCode::Forbidden,
-            "refused: the request came from another site's page",
+            "refused: cross-site request",
         ))
         .into_response();
     }
     next.run(request).await
 }
 
-/// Whether a browser sent this from another site's page. A browser says where a request
-/// comes from with `Sec-Fetch-Site`; one too old to, or a WebSocket handshake in some
-/// browsers, has only `Origin`, which must name the host asked. Following a link here from
-/// elsewhere (a `GET` navigation) is allowed: it opens a page and changes nothing. As Go's
-/// `http.CrossOriginProtection`, but for every method, since a WebSocket handshake is a `GET`.
-///
-/// The host asked is `Host`, or `X-Forwarded-Host`, which a proxy sets: `tailscale serve`
-/// sends `Host: localhost` to a Unix socket, with the host the browser asked in
-/// `X-Forwarded-Host`. Another site's page can't send that header: a form or a WebSocket sets
-/// no headers, and a `fetch` that sets it is preflighted, and the preflight refused here.
-fn from_another_site(method: &Method, headers: &HeaderMap, authority: Option<&str>) -> bool {
+/// Whether a browser marks the request cross-site: by `Sec-Fetch-Site`, else by an `Origin`
+/// matching neither `Host` nor `X-Forwarded-Host` (`tailscale serve` sends `Host: localhost`
+/// to a Unix socket). A cross-site `GET` navigation passes. As Go's
+/// `http.CrossOriginProtection`, for every method.
+fn cross_site(method: &Method, headers: &HeaderMap, authority: Option<&str>) -> bool {
     let navigation = matches!(*method, Method::GET | Method::HEAD)
         && headers
             .get("sec-fetch-mode")
@@ -85,7 +75,7 @@ mod tests {
     const HOST: (&str, &str) = ("host", "box.example.ts.net");
 
     #[test]
-    fn this_sites_pages_and_clients_that_arent_browsers_pass() {
+    fn same_origin_and_non_browser_requests_pass() {
         let ours = [
             headers(&[("sec-fetch-site", "same-origin")]),
             headers(&[("sec-fetch-site", "none")]),
@@ -95,26 +85,22 @@ mod tests {
         ];
         for method in [Method::GET, Method::POST, Method::DELETE] {
             for h in &ours {
-                assert!(!from_another_site(&method, h, None), "{method} {h:?}");
+                assert!(!cross_site(&method, h, None), "{method} {h:?}");
             }
         }
         let h2 = headers(&[("origin", "https://box.example.ts.net")]);
-        assert!(!from_another_site(
-            &Method::POST,
-            &h2,
-            Some("box.example.ts.net")
-        ));
+        assert!(!cross_site(&Method::POST, &h2, Some("box.example.ts.net")));
         // As `tailscale serve` passes it on to a Unix socket.
         let served = headers(&[
             ("origin", "https://box.example.ts.net"),
             ("host", "localhost"),
             ("x-forwarded-host", "box.example.ts.net"),
         ]);
-        assert!(!from_another_site(&Method::GET, &served, None));
+        assert!(!cross_site(&Method::GET, &served, None));
     }
 
     #[test]
-    fn another_sites_requests_and_websockets_are_refused() {
+    fn cross_site_requests_and_websockets_are_refused() {
         let theirs = [
             headers(&[("sec-fetch-site", "cross-site")]),
             headers(&[("sec-fetch-site", "same-site")]),
@@ -139,18 +125,18 @@ mod tests {
         ];
         for method in [Method::GET, Method::POST] {
             for h in &theirs {
-                assert!(from_another_site(&method, h, None), "{method} {h:?}");
+                assert!(cross_site(&method, h, None), "{method} {h:?}");
             }
         }
     }
 
     #[test]
-    fn following_a_link_here_opens_a_page_but_posts_nothing() {
+    fn a_cross_site_navigation_passes_but_a_post_does_not() {
         let link = headers(&[
             ("sec-fetch-site", "cross-site"),
             ("sec-fetch-mode", "navigate"),
         ]);
-        assert!(!from_another_site(&Method::GET, &link, None));
-        assert!(from_another_site(&Method::POST, &link, None));
+        assert!(!cross_site(&Method::GET, &link, None));
+        assert!(cross_site(&Method::POST, &link, None));
     }
 }
