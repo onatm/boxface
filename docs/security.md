@@ -29,6 +29,8 @@ Each VM has its own tap and a `/30` from the worker's pool. The worker's nftable
 
 A guest's ports and sshd are reached only through the API, which checks the caller first: `boxfacectl connect`, port forwards and `ssh-proxy` all go that way. Build VMs are behind the same rules.
 
+The API refuses what another site's page sends, WebSocket handshakes included ([other sites](api.md#other-sites)). Its identities trust how a request came, such as the login tailscaled vouches for, so a page elsewhere, open in the owner's browser, could otherwise act as the owner.
+
 ## Secrets
 
 - **Stored sealed.** Each value is encrypted with the server's key, bound to its owner and variable ([secrets](secrets.md)), and entered only on the server's secrets page, never through the API or `boxfacectl`.

@@ -70,7 +70,7 @@ A secret's value is never sent through the API: it is entered in a browser, on t
 
 - **Who:** each request asks its listener's identity, as the API's routes do. A browser reaches it through `tailscale serve`, or through `ssh -L` to the host's socket or a loopback TCP listener.
 - **Values:** a value is sealed as it is saved, and never shown back, on the page or in a form it refuses.
-- **Other sites:** a `POST` is refused (`403`) when `Sec-Fetch-Site` says it came from another site, or, without it, when `Origin` names another host than the one asked, as Go's `http.CrossOriginProtection` does. No cookie or token is needed.
+- **Other sites:** a form another site's page sends is refused, as on every route ([other sites](#other-sites)). No cookie or token is needed.
 - **Every answer** carries `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 
 Its header links to the [access page](#the-access-page).
@@ -130,6 +130,17 @@ Each listener has exactly one identity, so a request is judged only by the ident
 
 - **`boxface_tailscale::Tailscale`:** one user over the tailnet, on the socket `tailscale serve` connects to. `tailscale serve` removes any `Tailscale-User-*` headers a client sent and sets `Tailscale-User-Login` for a device a user owns. `Tailscale::new(tailscaled_uid, login, owner)` trusts that header only from a peer with tailscaled's user id: the named login is `owner`'s, and any other login, none (a tagged device), or another peer, is `401`. Tailscale's docs ask for the same: a backend that trusts these headers listens only where nothing but `tailscale serve` reaches it. `Tailscaled`, in the same crate, reads tailscaled's local API, for the access page: `status` (its state, this host's login and name, whether it has HTTPS certificates) and `served` (where `tailscale serve` sends each URL). On Linux any local user may read these; it changes nothing.
 - **`boxface_identity::Local`:** no users. Every request over a Unix socket, or over TCP from a loopback address, is the one owner's; any other is `401`, so a listener on another address answers nothing even if one is started. Who may open a Unix socket is its permissions, which the app sets. It doesn't go on a proxy's socket.
+
+## Other sites
+
+Every route but `GET /health` refuses (`403`, `forbidden`) a request a browser says another site's page sent, before its identity is asked. The identities trust how a request came: over Tailscale, tailscaled adds the login of the device it came from, whichever page sent it. So without this, a page on another site, open in the owner's browser, could call the API as the owner, and open a terminal over a WebSocket, which browsers don't guard with CORS.
+
+- **`Sec-Fetch-Site`**, which browsers set, must be `same-origin` or `none` (typed into the address bar).
+- **`Origin`**, from a browser too old to send `Sec-Fetch-Site`, and on a WebSocket handshake in some browsers, must name the host asked: `Host`, or `X-Forwarded-Host`, which a proxy sets. `tailscale serve` sends a Unix socket `Host: localhost`, with the host the browser asked in `X-Forwarded-Host`. Another site's page can't send that header: a form or a WebSocket sets no headers, and a `fetch` that sets it is preflighted, and the preflight refused. `null` never matches.
+- **Following a link here** from elsewhere (a `GET` with `Sec-Fetch-Mode: navigate`) opens a page and changes nothing, so it passes.
+- **A client that isn't a browser**, such as `boxfacectl`, sends neither header and passes.
+
+It is Go's `http.CrossOriginProtection`, for every method: a WebSocket handshake is a `GET`.
 
 ## Listeners
 

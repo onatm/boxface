@@ -4,9 +4,9 @@
 
 use askama::Template;
 use axum::extract::rejection::FormRejection;
-use axum::extract::{Path, Query, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode, header};
-use axum::middleware::{self, Next};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::middleware;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
@@ -24,7 +24,6 @@ pub(super) fn router(secrets: Secrets) -> Router {
         .route("/secrets/{variable}/scope", post(scope))
         .route("/secrets/{variable}/remove", post(remove))
         .with_state(secrets)
-        .layer(middleware::from_fn(same_origin))
         .layer(middleware::from_fn(pages::protect))
 }
 
@@ -393,88 +392,9 @@ async fn render(
     }
 }
 
-/// Refuses a change sent from another site: a browser says where a request comes from with
-/// `Sec-Fetch-Site`, or else `Origin`, which must name the host asked. A request with neither
-/// didn't come from a browser page, so no other site sent it. As Go's
-/// `http.CrossOriginProtection`; no cookie or token is needed.
-async fn same_origin(request: Request, next: Next) -> Response {
-    let safe = matches!(
-        *request.method(),
-        Method::GET | Method::HEAD | Method::OPTIONS
-    );
-    let authority = request.uri().authority().map(|a| a.as_str().to_owned());
-    if !safe && from_another_site(request.headers(), authority.as_deref()) {
-        return (
-            StatusCode::FORBIDDEN,
-            "refused: the form was sent from another site",
-        )
-            .into_response();
-    }
-    next.run(request).await
-}
-
-fn from_another_site(headers: &HeaderMap, authority: Option<&str>) -> bool {
-    if let Some(site) = headers.get("sec-fetch-site") {
-        return !matches!(site.as_bytes(), b"same-origin" | b"none");
-    }
-    let Some(origin) = headers.get(header::ORIGIN) else {
-        return false;
-    };
-    let host = headers
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .or(authority);
-    let origin_host = origin
-        .to_str()
-        .ok()
-        .and_then(|o| o.split_once("://"))
-        .map(|(_, host)| host);
-    !matches!((origin_host, host), (Some(o), Some(h)) if o.eq_ignore_ascii_case(h))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderValue;
-
-    fn headers(list: &[(&'static str, &'static str)]) -> HeaderMap {
-        let mut map = HeaderMap::new();
-        for (name, value) in list {
-            map.insert(*name, HeaderValue::from_static(value));
-        }
-        map
-    }
-
-    #[test]
-    fn only_the_page_itself_or_no_browser_page_may_post() {
-        let ours = [
-            headers(&[("sec-fetch-site", "same-origin")]),
-            headers(&[("sec-fetch-site", "none")]),
-            headers(&[
-                ("origin", "https://box.example.ts.net"),
-                ("host", "box.example.ts.net"),
-            ]),
-            headers(&[("host", "box.example.ts.net")]),
-        ];
-        for h in &ours {
-            assert!(!from_another_site(h, None), "{h:?}");
-        }
-        let theirs = [
-            headers(&[("sec-fetch-site", "cross-site")]),
-            headers(&[("sec-fetch-site", "same-site")]),
-            headers(&[
-                ("origin", "https://evil.example"),
-                ("host", "box.example.ts.net"),
-            ]),
-            headers(&[("origin", "null"), ("host", "box.example.ts.net")]),
-            headers(&[("origin", "https://box.example.ts.net")]),
-        ];
-        for h in &theirs {
-            assert!(from_another_site(h, None), "{h:?}");
-        }
-        let h2 = headers(&[("origin", "https://box.example.ts.net")]);
-        assert!(!from_another_site(&h2, Some("box.example.ts.net")));
-    }
 
     #[test]
     fn the_form_chooses_every_program_or_only_the_commands_typed() {

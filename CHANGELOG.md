@@ -56,6 +56,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Other sites' pages could call the API.** Only the secrets page refused a form from another site. Over Tailscale, a page elsewhere, open in the owner's browser, could call any route as the owner, and open a terminal over a WebSocket, which browsers don't guard with CORS. Every route but `GET /health` now refuses (`403`) what a browser says another site's page sent, by `Sec-Fetch-Site`, or else `Origin`; following a link here still opens a page, and clients that aren't browsers are unaffected.
 - **A store failure failed the operation.** When the store failed while an operation ran, such as after the worker started a VM, the runner finished it as failed, with the VM left running and the environment in error. It now leaves the operation unfinished, to run again from its first step not recorded.
 - **Work a store failure stranded waited for a restart.** `boxface` calls `kick` every `lifecycle.reconcile_every`, so an operation left unfinished runs once the store is back, with no restart and no other request.
 - **A request lost its wake-up when reconcile failed.** `reconcile` runs a request that came while it held an environment even when marking that environment stopped fails.
