@@ -2,6 +2,7 @@
 
 mod access_page;
 mod catalog;
+mod csrf;
 mod environments;
 mod guests;
 mod pages;
@@ -84,8 +85,7 @@ pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
 /// origin.
 ///
 /// - A value is never shown back: not on the page, and not in a form refused.
-/// - A `POST` sent from another site is refused, by `Sec-Fetch-Site`, or else `Origin`
-///   compared with the host; no cookie or token is used.
+/// - Cross-site forms are refused, as on every guarded route (CSRF protection).
 /// - Every answer forbids loading anything from elsewhere, framing and caching.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
@@ -128,9 +128,12 @@ impl std::fmt::Debug for ListenerIdentity {
     }
 }
 
-/// `router` with every route asking the request's identity first.
+/// `router` with CSRF protection and the request's identity on every route.
 fn guarded(router: Router) -> Router {
-    router.route_layer(axum::middleware::from_fn(authenticate))
+    router
+        .route_layer(axum::middleware::from_fn(authenticate))
+        // Added last, so it runs first.
+        .route_layer(axum::middleware::from_fn(csrf::csrf))
 }
 
 /// Puts the [`Caller`](crate::Caller) in the request, or answers `401`.
