@@ -2,7 +2,7 @@
 
 Boxface runs microVMs on a host you control: you create them, run commands in them, attach terminals and forward ports. It knows nothing about what runs inside, coding agents included. A coding agent is one user of it, through `boxface-manifatura`; someone who never runs an agent gets a complete tool.
 
-The pieces are a core, which records what you asked for and drives the worker until the host matches it, and a few traits where an app or a test plugs in something else: the store, the identity, the access check, the worker's backend, the guest transport. Whatever is neither is not core.
+The pieces are a core, which records what you asked for and drives the worker until the host matches it, and a few traits where an app or a test plugs in something else: the store, the identity, the access check, the worker, the guest transport. Whatever is neither is not core.
 
 ## The host is trusted, the guest is not
 
@@ -10,7 +10,7 @@ Only the worker acts as root on the host, and only from validated, structured sp
 
 ## Compose, then configure, never assume
 
-Behaviour comes from putting pieces together: a server is a store, a worker client, an identity and an access check, passed to one constructor. Having no users, one user or many is which identity and access check you pass, not a mode switch.
+Behaviour comes from putting pieces together: a server is a store, a worker client, an identity and an access check, passed to one constructor. Having no users, one user or many is which identity and access check you pass, not a mode switch. Boxface's own server, in `apps/boxface`, is one such composition; [`examples/server`](../examples/server) is a smaller one, built only from the libraries in `crates/`.
 
 The binaries read a TOML file whose keys map one to one onto that composition. Nothing is decided by convention: no assumed path, listener, address range, limit or timeout. A value the server needs has no default, and `boxface init` writes a complete file so stating everything costs nothing. See [configuration](configuration.md).
 

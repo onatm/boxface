@@ -1,0 +1,22 @@
+[package]
+name = "boxface-example-server"
+description = "A server composed only from Boxface's libraries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+boxface-api = { workspace = true, features = ["server"] }
+boxface-catalog.workspace = true
+boxface-core.workspace = true
+boxface-identity.workspace = true
+boxface-store = { workspace = true, features = ["sqlite"] }
+boxface-worker.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }

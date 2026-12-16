@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **`examples/server`.** A server composed only from the libraries in `crates/`: environments and the catalog, for one owner, on a Unix socket. CI builds it, so building a product on Boxface keeps working.
 - **The access page.** `boxface_api::access_page` serves `/access`: how the caller came, from their `Caller`'s new `Via` (`Host`, or `Network` with the login a network vouched for), and the ways to reach the API from elsewhere that an `Access` names, each a `Way` with its state, URL and `Step`s. It changes nothing. The server names Tailscale, from its configuration and tailscaled's state, and an SSH tunnel to the host's socket. The secrets page and the access page link to each other.
 - **`boxface tailscale`.** `boxface tailscale <config>`, as root on the host, adds a listener for this host's Tailscale login to `boxface.toml`, unless there is one, and points `tailscale serve` at it; it refuses while the host isn't signed in or has no HTTPS certificates. `docs/install.md` gives the steps for reaching Boxface over Tailscale or SSH.
 - **tailscaled's state.** `boxface_tailscale::Tailscaled` reads tailscaled's local API: `status` (its state, this host's login and name, HTTPS certificates) and `served` (where `tailscale serve` sends each URL). The server reads it through the optional `[tailscale]` table (`socket`, `timeout`), which `boxface init` writes.
