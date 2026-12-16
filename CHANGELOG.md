@@ -47,6 +47,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 - **Libraries and binaries apart.** Libraries, which Boxface's server and products built on Boxface compose, stay in `crates/`; the binaries Boxface ships are in `apps/`: `boxface`, `boxfacectl` and `boxface-acceptance`.
 - **The worker split.** The `boxface-worker` crate is the caller's side: `WorkerClient`, what the calls carry, and `Config`. The worker itself is the `boxface-worker` binary of the `boxface-worker-daemon` package, in `apps/`; `Backend`, `WorkerServer` and the Firecracker backend are no longer public.
+- **The guest agent's binary in `apps/`.** The `boxface-guest` crate is the agent's services; the `boxface-guest` binary is built from the `boxface-guest-daemon` package (`task guest` builds it as before).
 - **A profile has what it lists.** Profiles no longer get `git` and `tmux` besides their packages or module, and `boxface-catalog`'s `REQUIRED_PACKAGES` is removed: Boxface uses neither in a guest. A spec that wants them lists them. Breaking.
 
 ### Removed

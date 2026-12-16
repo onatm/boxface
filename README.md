@@ -13,7 +13,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 | Crate | What it is | Status |
 | --- | --- | --- |
 | [`boxface-proto`](crates/boxface-proto) | The [guest protocol](docs/guest-protocol.md): gRPC services over vsock, and checked values | built |
-| [`boxface-guest`](crates/boxface-guest) | The [guest agent](docs/guest-agent.md): a static binary in the image that runs commands, reads and writes files, and relays ports | built |
+| [`boxface-guest`](crates/boxface-guest) | The [guest agent](docs/guest-agent.md)'s services: running commands, reading and writing files, and relaying ports, served on any stream of connections | built |
 | [`boxface-client`](crates/boxface-client) | The host's side of the guest protocol: a typed client | built |
 | [`boxface-core`](crates/boxface-core) | Environments, operations and the lifecycle; the store traits; `Principal` and `Access` | built in part: the lifecycle, without the catalog |
 | [`boxface-catalog`](crates/boxface-catalog) | The [catalog](docs/catalog.md): images, aliases, profiles and templates, and filling in a create | built |
@@ -33,6 +33,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 | --- | --- | --- |
 | [`boxface`](apps/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
 | [`boxface-worker`](apps/boxface-worker) | The worker, as root: Firecracker, networks, disks, builds (package `boxface-worker-daemon`) | built |
+| [`boxface-guest`](apps/boxface-guest) | The guest agent as a static binary in each image, serving on vsock (package `boxface-guest-daemon`) | built |
 | [`boxfacectl`](apps/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built |
 | [`boxface-acceptance`](apps/boxface-acceptance) | The acceptance suite: an installed host, [checked end to end](docs/install.md#checking-it) as root | built |
 

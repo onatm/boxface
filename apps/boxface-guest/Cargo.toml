@@ -1,0 +1,31 @@
+[package]
+name = "boxface-guest-daemon"
+description = "Boxface's guest agent: the static binary in each VM's image, serving the guest protocol on vsock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "boxface-guest"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+boxface-guest.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+boxface-client.workspace = true
+boxface-proto.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic.workspace = true

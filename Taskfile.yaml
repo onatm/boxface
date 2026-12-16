@@ -13,7 +13,7 @@ tasks:
   guest:
     desc: Build the guest agent as a static Linux binary at bin/linux-amd64/boxface-guest, for images (BOXFACE_GUEST)
     cmds:
-      - cargo build --release --locked --target x86_64-unknown-linux-musl -p boxface-guest
+      - cargo build --release --locked --target x86_64-unknown-linux-musl -p boxface-guest-daemon
       - mkdir -p bin/linux-amd64
       - cp target/x86_64-unknown-linux-musl/release/boxface-guest bin/linux-amd64/boxface-guest
 

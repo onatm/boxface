@@ -2,7 +2,7 @@
 
 `boxface-guest` is the program in each VM that runs commands, works with files and reaches ports for the host. `boxface-client` is how the host calls it. "Guest agent" is the usual name for such a daemon, as in QEMU's guest agent; it has nothing to do with AI. Whatever drives the VM, whether a person's tools, a CI runner, an editor or a coding agent, uses the same calls. They speak the [guest protocol](guest-protocol.md): gRPC over vsock in a VM, or over a Unix socket anywhere else.
 
-Both are libraries first. The `boxface-guest` binary is a few lines that read [`guest.toml`](configuration.md), serve on vsock and tell systemd they serve. An app that wants the guest agent somewhere else, such as on a machine of its own or in a test, embeds `Guest` and gives it connections.
+Both are libraries first. The `boxface-guest` binary, in `apps/boxface-guest` (package `boxface-guest-daemon`), is a few lines that read [`guest.toml`](configuration.md), serve on vsock and tell systemd they serve. An app that wants the guest agent somewhere else, such as on a machine of its own or in a test, embeds `Guest` and gives it connections.
 
 ## Serving
 
