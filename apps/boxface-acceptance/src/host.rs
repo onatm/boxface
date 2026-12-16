@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use boxface_core::{DiskId, EnvironmentId, ImageId};
-use boxface_worker::firecracker::FirecrackerConfig;
+use boxface_worker::FirecrackerConfig;
 
 use crate::Fallible;
 use crate::report::failure;

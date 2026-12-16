@@ -13,6 +13,7 @@ use boxface_core::{OwnerId, ProfileDriveId, RequestHash};
 use serde::{Deserialize, Serialize};
 
 use super::command::{self, Link, Unit};
+use super::network;
 use super::{Firecracker, exists, io, remove_file};
 use boxface_catalog::{BuildFailure, BuildReport, BuildSpec, BuildState, Storage};
 
@@ -238,8 +239,8 @@ impl Firecracker {
             chown(path, Some(self.vm_uid), Some(self.vm_gid)).map_err(|e| io(path, e))?;
         }
 
-        let addressing = self.config.pool.build_slot();
-        let tap = self.config.tap_prefix.build_device();
+        let addressing = network::build_slot(self.config.pool);
+        let tap = network::build_device(&self.config.tap_prefix);
         if command::link(&tap).await? == Link::Missing {
             let uid = self.vm_uid.to_string();
             command::run(
@@ -362,7 +363,7 @@ impl Firecracker {
         }
         remove_file(&self.output_path(profile)).await?;
         let _ = command::run("systemctl", ["reset-failed", &unit]).await;
-        let tap = self.config.tap_prefix.build_device();
+        let tap = network::build_device(&self.config.tap_prefix);
         if command::link(&tap).await? == Link::Exists {
             command::run("ip", ["link", "del", "dev", &tap]).await?;
         }

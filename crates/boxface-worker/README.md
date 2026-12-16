@@ -1,12 +1,12 @@
 # boxface-worker
 
-The process that runs Boxface's VMs, networks and data disks as root, and the protocol Boxface reaches it by:
+Calling Boxface's worker, the root process that runs VMs, networks and data disks:
 
-- `Backend`: what a worker does, one method per call.
-- `WorkerServer`: serves a backend over a Unix socket, to the users it names.
-- `WorkerClient`: calls a worker, and implements `boxface_core::Worker` so the lifecycle runs its steps through it.
+- `WorkerClient`: calls a worker, and implements `boxface_core::Worker` and `boxface_catalog::CatalogWorker`, so the lifecycle and the catalog run their steps through it.
+- `VmSpec`, `Inventory`, `GuestSocket`: what the calls carry.
+- `Config`: `worker.toml`, the worker's configuration.
 
-- `firecracker::Firecracker`: the backend for KVM hosts (VMs, networks, data disks and profile builds), and the `boxface-worker` binary that serves it, configured by `worker.toml`.
+The worker itself is the `boxface-worker` binary, in [`apps/boxface-worker`](../../apps/boxface-worker).
 
 - [The worker](../../docs/worker.md)
 - [The Rust workspace](../../README.md)

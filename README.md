@@ -21,7 +21,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 | [`boxface-identity`](crates/boxface-identity) | Identities built on standards: `Local`; an auth server's tokens and grants later | built in part: `Local` |
 | [`boxface-tailscale`](crates/boxface-tailscale) | Tailscale: the identity for the socket `tailscale serve` connects to, and tailscaled's state, read for the access page | built |
 | [`boxface-secrets`](crates/boxface-secrets) | Each owner's [secrets](docs/secrets.md), encrypted, each a variable given to every program or only some commands | built: stored, entered on a page, given to running environments |
-| [`boxface-worker`](crates/boxface-worker) | The root process: Firecracker, networks, disks, builds | built |
+| [`boxface-worker`](crates/boxface-worker) | Calling the worker: `WorkerClient`, what the calls carry, and `worker.toml` | built |
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations, the catalog and secrets |
 | [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments, operations, the catalog and secrets |
 | [`boxface-manifatura`](crates/boxface-manifatura) | manifatura's `Env` on a VM (`VmEnv`); a VM per session later | built in part |
@@ -32,6 +32,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 | Crate | What it is | Status |
 | --- | --- | --- |
 | [`boxface`](apps/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
+| [`boxface-worker`](apps/boxface-worker) | The worker, as root: Firecracker, networks, disks, builds (package `boxface-worker-daemon`) | built |
 | [`boxfacectl`](apps/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built |
 | [`boxface-acceptance`](apps/boxface-acceptance) | The acceptance suite: an installed host, [checked end to end](docs/install.md#checking-it) as root | built |
 

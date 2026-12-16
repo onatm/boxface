@@ -6,8 +6,20 @@
 //! - `boxface-worker init <config>` writes a complete configuration file, refusing to replace
 //!   one.
 
+// The worker runs on Linux; elsewhere it is built for its tests.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+mod backend;
+mod firecracker;
+#[cfg(test)]
+mod protocol;
+mod server;
+
 use std::io::IsTerminal;
 use std::process::ExitCode;
+
+use backend::{Backend, BackendError};
+use boxface_worker::{GuestSocket, Inventory, VmSpec, VmState};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -64,8 +76,10 @@ fn init(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
 async fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::{PermissionsExt, chown};
 
-    use boxface_worker::firecracker::Firecracker;
-    use boxface_worker::{Config, Peers, WorkerServer};
+    use boxface_worker::Config;
+
+    use crate::firecracker::Firecracker;
+    use crate::server::{Peers, WorkerServer};
     use nix::unistd::{Group, User};
     use tokio::signal::unix::{SignalKind, signal};
 
@@ -134,4 +148,15 @@ mod systemd {
         UnixDatagram::unbound()?.send_to_addr(b"READY=1", &address)?;
         Ok(())
     }
+}
+
+/// The generated code for `boxface.worker.v1`, the server's side.
+#[allow(
+    missing_docs,
+    missing_debug_implementations,
+    clippy::all,
+    clippy::pedantic
+)]
+mod v1 {
+    tonic::include_proto!("boxface.worker.v1");
 }

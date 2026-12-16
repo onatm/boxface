@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::firecracker::{BuildsConfig, FirecrackerConfig};
+use crate::{NftTable, Pool, TapPrefix};
 
 /// The worker's configuration: its socket, and its Firecracker backend. Every key is
 /// required, and an unknown key is an error.
@@ -55,6 +55,67 @@ pub enum ConfigError {
         /// Why.
         reason: String,
     },
+}
+
+/// What the Firecracker backend needs to know. Every value is stated: nothing is assumed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirecrackerConfig {
+    /// Where the worker keeps each environment's state and the data disks.
+    pub state: PathBuf,
+    /// Where images are: each in a directory named by its digest's hex digits, with `vmlinux`
+    /// and `rootfs.ext4`.
+    pub images: PathBuf,
+    /// Where an admin stages an image to import: a directory per image, with `vmlinux` and
+    /// `rootfs.ext4`. On the images directory's filesystem or another.
+    pub imports: PathBuf,
+    /// The free space an import must leave on the images directory's filesystem, in GiB.
+    pub import_min_free_gib: u64,
+    /// The Firecracker binary.
+    pub firecracker: PathBuf,
+    /// The unprivileged user each VM runs as.
+    pub vm_user: String,
+    /// Memory each VM's unit may use beyond the guest's own, in MiB.
+    pub memory_overhead_mib: u32,
+    /// How long a guest may take to say it is ready.
+    pub ready_timeout: Duration,
+    /// How long a guest may take to shut down, and then Firecracker to stop, before each is
+    /// stopped by force.
+    pub stop_timeout: Duration,
+    /// How often a starting or stopping VM is looked at.
+    pub check_every: Duration,
+    /// The free space a new data disk must leave on the state directory's filesystem, in GiB.
+    pub min_free_gib: u64,
+    /// The range each environment's network comes from.
+    pub pool: Pool,
+    /// The start of every tap device's name.
+    pub tap_prefix: TapPrefix,
+    /// The nftables table the worker owns.
+    pub nft_table: NftTable,
+    /// The vsock port the guest says it is ready on.
+    pub ready_port: u32,
+    /// The vsock port the guest agent serves on.
+    pub agent_port: u32,
+    /// The group that may reach each running VM's guest agent: its vsock socket, alone in a
+    /// directory of the VM's, is the group's. The server that calls guests is its member.
+    pub guest_group: String,
+    /// Profile builds.
+    pub builds: BuildsConfig,
+}
+
+/// What profile builds need. Every value is stated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildsConfig {
+    /// The builder image: a directory with `vmlinux` and `rootfs.ext4`.
+    pub image: PathBuf,
+    /// The size of each owner's Nix store cache, in GiB.
+    pub cache_gib: u64,
+    /// The most a profile drive may hold, in GiB.
+    pub output_gib: u64,
+    /// The free space a build must leave on the state directory's filesystem, in GiB, beyond
+    /// its drive.
+    pub min_free_gib: u64,
+    /// How many lines of the builder VM's console to keep when it leaves no result.
+    pub log_lines: u32,
 }
 
 impl Config {

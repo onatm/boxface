@@ -1,12 +1,11 @@
-//! What a worker does, and what its calls carry.
+//! What a worker does.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use boxface_catalog::{BuildSpec, BuildState, ImportSource, StagedImage, Storage};
-use boxface_core::{
-    DiskGib, DiskId, Environment, EnvironmentId, ImageId, MemoryMib, OwnerId, ProfileDriveId, Vcpus,
-};
+use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, OwnerId, ProfileDriveId};
+use boxface_worker::{GuestSocket, Inventory, VmSpec};
 
 /// What a worker does: one method per call of its protocol.
 ///
@@ -74,17 +73,6 @@ pub trait Backend: Send + Sync + 'static {
     async fn remove_image(&self, image: &ImageId) -> Result<(), BackendError>;
 }
 
-/// Where a VM's guest agent is reached: through Firecracker's vsock Unix socket, with its
-/// `CONNECT` handshake, to the guest agent's port, as `boxface_client::connect::firecracker`
-/// connects.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GuestSocket {
-    /// The vsock Unix socket.
-    pub path: std::path::PathBuf,
-    /// The guest agent's vsock port.
-    pub port: u32,
-}
-
 /// A call the backend didn't do, with why, as the caller will read it.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -95,54 +83,4 @@ impl BackendError {
     pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
-}
-
-/// A VM to start.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VmSpec {
-    /// The environment it is for.
-    pub environment: EnvironmentId,
-    /// Its data disk.
-    pub disk: DiskId,
-    /// The image it boots.
-    pub image: ImageId,
-    /// The profile drive it mounts, if any.
-    pub profile: Option<ProfileDriveId>,
-    /// Its vCPUs.
-    pub vcpus: Vcpus,
-    /// Its memory.
-    pub memory: MemoryMib,
-}
-
-impl From<&Environment> for VmSpec {
-    fn from(environment: &Environment) -> Self {
-        Self {
-            environment: environment.id,
-            disk: environment.disk.id,
-            image: environment.image.clone(),
-            profile: environment.profile.clone(),
-            vcpus: environment.resources.vcpus,
-            memory: environment.resources.memory,
-        }
-    }
-}
-
-/// What a worker has.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Inventory {
-    /// Environments with a network.
-    pub networks: BTreeSet<EnvironmentId>,
-    /// Running VMs, by environment.
-    pub vms: BTreeMap<EnvironmentId, VmState>,
-    /// Data disks.
-    pub disks: BTreeSet<DiskId>,
-}
-
-/// How far a running VM is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum VmState {
-    /// The guest hasn't said it is ready yet.
-    Booting,
-    /// The guest said it is ready.
-    Ready,
 }

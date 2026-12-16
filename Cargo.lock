@@ -593,6 +593,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxface-worker-daemon"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "boxface-catalog",
+ "boxface-client",
+ "boxface-core",
+ "boxface-proto",
+ "boxface-store",
+ "boxface-worker",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nix 0.32.0",
+ "prost",
+ "protox",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "boxfacectl"
 version = "0.0.0"
 dependencies = [
