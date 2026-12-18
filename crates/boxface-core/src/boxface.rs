@@ -47,6 +47,7 @@ pub(crate) struct Inner {
     access: Arc<dyn Access>,
     limits: Limits,
     retry_every: Option<Duration>,
+    on_store_failure: Option<OnStoreFailure>,
     /// Environments with a task running their operations, or being reconciled.
     busy: Mutex<HashSet<EnvironmentId>>,
     /// Bumped each time the runner changes an operation, for [`OperationWatch`]es.
@@ -69,6 +70,22 @@ pub struct BoxfaceBuilder {
     access: Arc<dyn Access>,
     limits: Limits,
     retry_every: Option<Duration>,
+    on_store_failure: Option<OnStoreFailure>,
+}
+
+type OnStoreFailure = Arc<dyn Fn(&StoreFailure) + Send + Sync>;
+
+/// A store failure that ended the background run of an environment's operations. Its
+/// operation stays unfinished until the next [`Boxface::kick`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct StoreFailure {
+    /// The environment whose operations were running.
+    pub environment: EnvironmentId,
+    /// The operation it was running, if it had one yet.
+    pub operation: Option<OperationId>,
+    /// What the store said.
+    pub error: StoreError,
 }
 
 impl std::fmt::Debug for BoxfaceBuilder {
@@ -94,6 +111,14 @@ impl BoxfaceBuilder {
         self
     }
 
+    /// Called with each store failure that ends the background run of an environment's
+    /// operations, which no caller is waiting on. Without it, nothing learns of them but the
+    /// next [`Boxface::kick`], which runs the operation again.
+    pub fn on_store_failure(mut self, f: impl Fn(&StoreFailure) + Send + Sync + 'static) -> Self {
+        self.on_store_failure = Some(Arc::new(f));
+        self
+    }
+
     /// The `Boxface`.
     pub fn build(self) -> Boxface {
         Boxface {
@@ -103,6 +128,7 @@ impl BoxfaceBuilder {
                 access: self.access,
                 limits: self.limits,
                 retry_every: self.retry_every,
+                on_store_failure: self.on_store_failure,
                 busy: Mutex::new(HashSet::new()),
                 changes: tokio::sync::watch::Sender::new(0),
             }),
@@ -144,6 +170,7 @@ impl Boxface {
             access: Arc::new(access),
             limits: Limits::default(),
             retry_every: None,
+            on_store_failure: None,
         }
     }
 
@@ -380,19 +407,27 @@ impl Inner {
     /// Runs `target`'s operations until none is left. If the store fails, the task ends and the
     /// operation stays unfinished, for the next [`Boxface::kick`], which the app calls again.
     async fn run_environment(self: Arc<Self>, target: EnvironmentId) {
-        loop {
+        let failure = loop {
             match self.next(target).await {
                 Ok(Some(operation)) => {
-                    if self.run(&operation).await.is_err() {
-                        break;
+                    if let Err(error) = self.run(&operation).await {
+                        break (Some(operation.id), error);
                     }
                 }
                 // `next` released it.
                 Ok(None) => return,
-                Err(_) => break,
+                Err(error) => break (None, error),
             }
-        }
+        };
         self.busy.lock().await.remove(&target);
+        if let Some(on_store_failure) = &self.on_store_failure {
+            let (operation, error) = failure;
+            on_store_failure(&StoreFailure {
+                environment: target,
+                operation,
+                error,
+            });
+        }
     }
 
     /// The next operation to run on `target`. `None` releases it, with the busy set held, so a

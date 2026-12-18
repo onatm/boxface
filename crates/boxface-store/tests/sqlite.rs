@@ -10,7 +10,7 @@ use boxface_testing::{CatalogChecks, SecretChecks, StoreChecks};
 async fn an_in_memory_store_passes_the_store_checks() {
     let report = StoreChecks::run(|| async { SqliteStore::memory().await.unwrap() }).await;
     report.assert_passed();
-    assert_eq!(report.passed().len(), 20);
+    assert_eq!(report.passed().len(), 21);
 }
 
 #[tokio::test]

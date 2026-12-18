@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests may fail by panicking.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use boxface_core::{
@@ -463,6 +464,40 @@ async fn an_operation_the_store_failed_to_begin_or_finish_runs_at_the_next_kick(
         environment_of(&boxface, &alice, &created).await.observed,
         ObservedState::stopped()
     );
+}
+
+#[tokio::test]
+async fn a_store_failure_that_ends_a_run_is_reported() {
+    let worker = FakeWorker::new();
+    let store = FaultyStore::new(SqliteStore::memory().await.unwrap());
+    let failures = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let boxface = Boxface::builder(store.clone(), worker.clone(), NoSharing)
+        .on_store_failure({
+            let failures = Arc::clone(&failures);
+            move |failure| {
+                failures.lock().unwrap().push((
+                    failure.environment,
+                    failure.operation,
+                    failure.error.to_string(),
+                ));
+            }
+        })
+        .build();
+    let alice = principal("alice");
+
+    store.fail(Call::Begin, 1);
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    left_unfinished(&boxface, &alice, created.id).await;
+    for _ in 0..500 {
+        if !failures.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let failures = failures.lock().unwrap().clone();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].0, created.target);
+    assert_eq!(failures[0].1, Some(created.id));
 }
 
 #[tokio::test]

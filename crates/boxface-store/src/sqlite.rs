@@ -422,7 +422,11 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
                     disk: DiskDisposal::Purge
                 }
             ) && environment.disk.retention == Retention::Retained;
-            if environment.desired == DesiredState::Deleted && !purging_retained {
+            // A delete that failed leaves the environment in error: it may be asked again.
+            let deleting_again = matches!(kind, OperationKind::Delete { .. })
+                && matches!(environment.observed, ObservedState::Error { .. });
+            if environment.desired == DesiredState::Deleted && !purging_retained && !deleting_again
+            {
                 return Err(Refusal::Deleted.into());
             }
             let desired = match kind {

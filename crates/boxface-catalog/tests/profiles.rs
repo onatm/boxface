@@ -453,6 +453,30 @@ async fn a_build_step_the_worker_doesnt_answer_leaves_the_drive_as_it_was() {
 }
 
 #[tokio::test]
+async fn a_prune_the_worker_fails_leaves_the_drive_pruned_and_the_next_removes_it() {
+    let host = host().await;
+    host.save(&spec(&["ripgrep"])).await;
+    let old = host.build(BuildState::Ready(report())).await;
+    host.save(&spec(&["fd"])).await;
+    host.build(BuildState::Ready(report())).await;
+    host.worker.refuse_removals("busy");
+    assert!(matches!(
+        host.builder.prune(Duration::ZERO).await,
+        Err(CatalogError::Worker(WorkerError::Failed(_)))
+    ));
+    // The store no longer offers the drive, though the worker still has it.
+    assert!(host.worker.drives().contains(&old));
+    let (_, revisions) = host.catalog.profile(&host.alice, &dev()).await.unwrap();
+    assert_eq!(revisions[1].drive.state, DriveState::Pruned);
+    host.worker.accept_removals();
+    assert_eq!(
+        host.builder.prune(Duration::ZERO).await.unwrap(),
+        vec![old.clone()]
+    );
+    assert!(!host.worker.drives().contains(&old));
+}
+
+#[tokio::test]
 async fn pruning_keeps_the_latest_ready_drive_and_removes_the_rest() {
     let host = host().await;
     host.save(&spec(&["ripgrep"])).await;
