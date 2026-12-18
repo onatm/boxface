@@ -11,7 +11,7 @@ An image is what a VM boots: a directory with a kernel, `vmlinux`, and a root fi
 | `profile-images.sh` | the base image, whose tools come from a [profile](catalog.md#profiles), and the builder that builds profile drives; it installs Nix on the host the first time |
 | `rootfs.sh` | the base image's root filesystem, with mkosi v27.1, which it clones the first time |
 
-Every build adds the [guest agent](guest-agent.md), from the static binary `BOXFACE_GUEST` names (`task guest` builds it). The steps are in [installing](install.md#building).
+Every build adds the [guest agent](guest-agent.md), from the static binary `BOXFACE_GUEST` names (`task guest` builds it). The steps are in [installing](install.md#images); a release has the binary in its server archive.
 
 ## Drives
 
