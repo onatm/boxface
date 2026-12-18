@@ -126,15 +126,17 @@ async fn serve(path: &Path) -> Result<(), Failure> {
         })
         .build();
 
+    let ways: std::sync::Arc<dyn boxface_api::Access> =
+        std::sync::Arc::new(access::Ways::new(path, &config));
     let app = axum::Router::new()
         .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
         .merge(boxface_api::guests(boxface.clone(), guests.clone()))
         .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::secrets(secrets.clone()))
         .merge(boxface_api::secrets_page(secrets.clone()))
-        .merge(boxface_api::access_page(std::sync::Arc::new(
-            access::Ways::new(path, &config),
-        )))
+        .merge(boxface_api::access_page(ways.clone()))
+        .merge(boxface_api::access(ways))
+        .merge(boxface_api::caller())
         .merge(boxface_api::host(config.limits));
     let mut listeners = Vec::new();
     for listener in &config.listeners {

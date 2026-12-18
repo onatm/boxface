@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **JSON for a web client.** `GET /v1/caller` (who the caller is and how they came), `GET /v1/access` (the ways in, as the app's `Access` says them), and two write-only secret routes: `POST /v1/secrets` makes a secret, refusing a variable saved already (`409 secret_exists`), and `PUT /v1/secrets/{variable}/value` replaces a value. Neither returns it; `boxfacectl` sends none. `boxface_api::access` and `boxface_api::caller` serve them.
 - **`boxfacectl profile`.** `list`, `show`, `save` and `remove`: `save NAME --package ATTR... | --module FILE [--unfree] [--dotfiles URL [--dotfiles-ref REF]]` saves a revision and follows its drive's build until it is ready or failed, printing the build's log on a failure.
 - **Store failures in the background.** `BoxfaceBuilder::on_store_failure` is called with each store failure that ends the background run of an environment's operations (`StoreFailure`: the environment, the operation, the error); the server logs them. `FakeWorker::refuse_removals` fails profile drive removals.
 - **`examples/server`.** A server composed only from the libraries in `crates/`: environments and the catalog, for one owner, on a Unix socket. CI builds it, so building a product on Boxface keeps working.

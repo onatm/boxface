@@ -853,7 +853,7 @@ async fn secrets_are_listed_scoped_and_removed_through_the_api_and_never_shown()
     let client = &served.client;
     let gh_token = Variable::try_from("GH_TOKEN").unwrap();
     let only_gh = Scope::Only("gh".parse().unwrap());
-    // Values are entered on the secrets page; the API has no route that takes one.
+    // Values are entered on the secrets page; the client sends none.
     served
         .secrets
         .save(

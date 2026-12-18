@@ -14,7 +14,7 @@ use boxface_core::{
     OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention, Role, Step,
     Timestamp, Vcpus,
 };
-use boxface_secrets::{Scope, Secret, Variable};
+use boxface_secrets::{Scope, Secret, SecretValue, Variable};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -567,6 +567,16 @@ pub struct SecretView {
     pub updated_at: Timestamp,
 }
 
+impl From<boxface_secrets::Saved> for SecretView {
+    fn from(saved: boxface_secrets::Saved) -> Self {
+        match saved {
+            boxface_secrets::Saved::New(secret) | boxface_secrets::Saved::Replaced(secret) => {
+                secret.into()
+            }
+        }
+    }
+}
+
 impl From<Secret> for SecretView {
     fn from(secret: Secret) -> Self {
         Self {
@@ -576,6 +586,99 @@ impl From<Secret> for SecretView {
             updated_at: secret.updated_at,
         }
     }
+}
+
+/// `POST /v1/secrets`: a new secret. Its value is only ever sent this way, never returned,
+/// so this is read by the server and never written.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSecret {
+    /// The environment variable it is, which names it.
+    pub variable: Variable,
+    /// Its value.
+    pub value: SecretValue,
+    /// Who gets it.
+    pub scope: Scope,
+}
+
+/// `PUT /v1/secrets/{variable}/value`: a secret's new value; who gets it is kept. Never
+/// returned.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSecretValue {
+    /// The value.
+    pub value: SecretValue,
+}
+
+/// `GET /v1/caller`: who the server takes the caller to be, and how they came.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallerView {
+    /// The owner they act as.
+    pub owner: OwnerId,
+    /// What they may change beyond their own resources.
+    pub authority: crate::Authority,
+    /// How they came.
+    pub via: ViaView,
+}
+
+/// How a caller came: `{"kind": "host"}`, or `{"kind": "network", "network": "Tailscale",
+/// "login": "..."}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ViaView {
+    /// Through this host, such as its Unix socket.
+    Host,
+    /// Over a network, signed in to it.
+    Network {
+        /// The network, such as `Tailscale`.
+        network: String,
+        /// Their login on it.
+        login: String,
+    },
+}
+
+impl From<&crate::Via> for ViaView {
+    fn from(via: &crate::Via) -> Self {
+        match via {
+            crate::Via::Host => Self::Host,
+            crate::Via::Network { network, login } => Self::Network {
+                network: network.clone(),
+                login: login.clone(),
+            },
+        }
+    }
+}
+
+/// `GET /v1/access`: the ways to reach this host's API from elsewhere, as the app says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessView {
+    /// The ways, each with where it stands.
+    pub ways: Vec<WayView>,
+}
+
+/// One way to reach the API, such as a tailnet or an SSH tunnel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WayView {
+    /// Its name, such as `Tailscale`.
+    pub name: String,
+    /// Where it stands, in a sentence.
+    pub state: String,
+    /// Where the API is reached this way, once it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// What to do next, in order.
+    pub steps: Vec<StepView>,
+}
+
+/// One thing to do, with the command that does it, if there is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepView {
+    /// What to do.
+    pub text: String,
+    /// The command to run, as it is typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// `PUT /v1/secrets/{variable}/scope`: who gets a secret, replacing who did; its value is
@@ -741,6 +844,8 @@ pub enum ErrorCode {
     GuestFailed,
     /// `503`: the worker didn't answer.
     WorkerUnavailable,
+    /// `409`: the caller has a secret of that variable already.
+    SecretExists,
     /// `500`: something failed on the server.
     Internal,
 }
@@ -761,7 +866,8 @@ impl ErrorCode {
             | Self::ImageInUse
             | Self::ProfileInUse
             | Self::ProfileNotReady
-            | Self::EnvironmentNotRunning => StatusCode::CONFLICT,
+            | Self::EnvironmentNotRunning
+            | Self::SecretExists => StatusCode::CONFLICT,
             Self::WorkerFailed | Self::GuestFailed => StatusCode::BAD_GATEWAY,
             Self::WorkerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -792,6 +898,7 @@ impl std::fmt::Display for ErrorCode {
             Self::WorkerFailed => "worker_failed",
             Self::GuestFailed => "guest_failed",
             Self::WorkerUnavailable => "worker_unavailable",
+            Self::SecretExists => "secret_exists",
             Self::Internal => "internal",
         })
     }
