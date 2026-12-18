@@ -87,7 +87,7 @@ jobs:
       - run: bun run lint
       - run: bun run build
       - name: The server embeds it
-        run: cargo test -p boxface web::
+        run: cargo test -p boxface "web::"
         env:
           BOXFACE_WEB_BUILT: "1"
 
