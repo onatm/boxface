@@ -6,7 +6,7 @@
 //! BOXFACE_KVM_SOCKET=/run/boxface-worker/worker.sock \
 //! BOXFACE_KVM_STATE=/var/lib/boxface/worker \
 //! BOXFACE_KVM_IMAGE=<image id, sha256:...> \
-//! BOXFACE_KVM_FLAKE=<a directory with flake.nix and flake.lock> \
+//! BOXFACE_KVM_FLAKE=<a directory with flake.nix and flake.lock, whose home.packages has hello> \
 //! BOXFACE_KVM_PROFILE_IMAGE=<an image built from images/base, which mounts a profile> \
 //! BOXFACE_KVM_WORKER_UNIT=<the worker's systemd unit, which the tests restart> \
 //!   ./kvm --ignored --nocapture --test-threads=1
