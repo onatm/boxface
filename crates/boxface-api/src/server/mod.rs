@@ -1,5 +1,6 @@
 //! The routers, and the errors they answer with.
 
+mod access;
 mod access_page;
 mod catalog;
 mod csrf;
@@ -22,7 +23,7 @@ use boxface_core::{Error, Limits, Refusal, WorkerError};
 use crate::Identity;
 use crate::wire::{ApiError, Capabilities, ErrorBody, ErrorCode, LimitsView};
 
-pub use access_page::{Access, Step, Way};
+pub use access::{Access, Step, Way};
 pub use guests::{GuestConnection, GuestError, GuestStream, Guests};
 pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 
@@ -68,11 +69,13 @@ pub fn catalog(catalog: Catalog) -> Router {
     guarded(catalog::router(catalog))
 }
 
-/// The caller's own secrets, by variable, with who gets each; their values are entered on
-/// the [`secrets_page`], never through the API:
+/// The caller's own secrets, by variable, with who gets each. A value is sent only to make a
+/// secret or replace its value, and is never returned:
 ///
 /// - `GET /v1/secrets`, and `GET` and `DELETE /v1/secrets/{variable}`;
-/// - `PUT /v1/secrets/{variable}/scope`.
+/// - `POST /v1/secrets`, which refuses a variable saved already (`409 secret_exists`);
+/// - `PUT /v1/secrets/{variable}/value`, keeping who gets it;
+/// - `PUT /v1/secrets/{variable}/scope`, keeping its value.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called.
 pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
@@ -91,6 +94,16 @@ pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
 /// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
 pub fn secrets_page(secrets: boxface_secrets::Secrets) -> Router {
     guarded(secrets_page::router(secrets))
+}
+
+/// `GET /v1/access`: the ways to reach this host's API from elsewhere, as `access` says.
+pub fn access(access: Arc<dyn Access>) -> Router {
+    guarded(access::router(access))
+}
+
+/// `GET /v1/caller`: who the server takes the caller to be, and how they came.
+pub fn caller() -> Router {
+    guarded(access::caller())
 }
 
 /// The access page, for a browser: `GET /access` says how the caller came, from their

@@ -33,7 +33,7 @@ The API has [CSRF protection](api.md#csrf-protection) on every route, WebSocket 
 
 ## Secrets
 
-- **Stored sealed.** Each value is encrypted with the server's key, bound to its owner and variable ([secrets](secrets.md)), and entered only on the server's secrets page, never through the API or `boxfacectl`.
+- **Stored sealed.** Each value is encrypted with the server's key, bound to its owner and variable ([secrets](secrets.md)), and never returned: the API takes a value only to make a secret or replace its value, entered on the secrets page; `boxfacectl` sends none.
 - **Given at run time.** The server gives a running environment its owner's secrets through the guest agent, held in its memory; nothing is written in the guest. A secret scoped to some commands reaches only them, but once in a process's environment it is readable by other processes of `dev`'s. Removing or changing a secret doesn't reach processes already running.
 - **Never in builds or images.** A profile build gets the flake, the profile's packages or module, and a public dotfiles URL and ref, nothing else; images are refused with keys in them ([the contract](images.md#the-contract)).
 - **The host's credentials never enter a guest.** Model keys an app holds stay with the app: [an agent in a VM](manifatura.md) runs its tools in the VM and keeps its keys outside.

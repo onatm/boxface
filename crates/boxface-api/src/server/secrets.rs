@@ -1,5 +1,5 @@
-//! The caller's secrets: their variables and who gets each. Values are entered on the secrets page,
-//! never through the API.
+//! The caller's secrets: their variables and who gets each. A value is sent only to make a
+//! secret or to replace its value, and is never returned.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
@@ -11,13 +11,14 @@ use boxface_secrets::{Secrets, SecretsError, Variable};
 
 use super::Failure;
 use crate::Caller;
-use crate::wire::{ApiError, ErrorCode, ScopeSecret, SecretView};
+use crate::wire::{ApiError, ErrorCode, NewSecret, NewSecretValue, ScopeSecret, SecretView};
 
 pub(super) fn router(secrets: Secrets) -> Router {
     Router::new()
-        .route("/v1/secrets", get(list))
+        .route("/v1/secrets", get(list).post(create))
         .route("/v1/secrets/{variable}", get(one).delete(remove))
         .route("/v1/secrets/{variable}/scope", put(scope))
+        .route("/v1/secrets/{variable}/value", put(value))
         .with_state(secrets)
 }
 
@@ -87,4 +88,46 @@ async fn remove(
     let variable = in_path(raw)?;
     secrets.remove(&caller.principal, &variable).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Makes a secret. One of that variable is refused, so a typo never replaces another value.
+async fn create(
+    State(secrets): State<Secrets>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<NewSecret>, JsonRejection>,
+) -> Result<(StatusCode, Json<SecretView>), Failure> {
+    let Json(body) = body.map_err(|e| invalid(e.body_text()))?;
+    match secrets.secret(&caller.principal, &body.variable).await {
+        Ok(_) => {
+            return Err(Failure(ApiError::new(
+                ErrorCode::SecretExists,
+                format!(
+                    "{} is saved already: replace its value instead",
+                    body.variable
+                ),
+            )));
+        }
+        Err(SecretsError::NoSuchSecret(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let secret = secrets
+        .save(&caller.principal, &body.variable, &body.value, &body.scope)
+        .await?;
+    Ok((StatusCode::CREATED, Json(secret.into())))
+}
+
+/// Replaces a secret's value, keeping who gets it.
+async fn value(
+    State(secrets): State<Secrets>,
+    Extension(caller): Extension<Caller>,
+    Path(raw): Path<String>,
+    body: Result<Json<NewSecretValue>, JsonRejection>,
+) -> Result<Json<SecretView>, Failure> {
+    let variable = in_path(raw)?;
+    let Json(body) = body.map_err(|e| invalid(e.body_text()))?;
+    let existing = secrets.secret(&caller.principal, &variable).await?;
+    let secret = secrets
+        .save(&caller.principal, &variable, &body.value, &existing.scope)
+        .await?;
+    Ok(Json(secret.into()))
 }

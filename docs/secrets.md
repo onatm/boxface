@@ -37,7 +37,7 @@ secrets.remove(&principal, &gh_token).await?;
 
 ## Entering them
 
-A value is entered in a browser, on the [secrets page](api.md#the-secrets-page) `boxface_api::secrets_page` serves at `/secrets`, never through the API or `boxfacectl`, so it passes through no shell's history, no script and no terminal. The API and `boxfacectl secret` list secrets, change who gets them, and remove them.
+A value goes in through the API only to make a secret (`POST /v1/secrets`) or replace its value (`PUT /v1/secrets/{variable}/value`), and never comes back out. It is entered in a browser, on the [secrets page](api.md#the-secrets-page); `boxfacectl` sends none, so a value passes through no shell's history and no terminal. The API and `boxfacectl secret` list secrets, change who gets them, and remove them.
 
 ## Giving them out
 

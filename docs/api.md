@@ -11,7 +11,9 @@ let app = axum::Router::new()
     .merge(boxface_api::catalog(catalog))
     .merge(boxface_api::secrets(secrets.clone()))
     .merge(boxface_api::secrets_page(secrets))
-    .merge(boxface_api::access_page(Arc::new(ways)))
+    .merge(boxface_api::access_page(ways.clone()))
+    .merge(boxface_api::access(ways))
+    .merge(boxface_api::caller())
     .merge(boxface_api::host(limits));
 let listeners = vec![Listener::new(Transport::Unix(socket), Local::new(owner))];
 serve(app, listeners, Duration::from_secs(10), shutdown).await?;
@@ -52,8 +54,12 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/storage/build-cache` | removes the caller's own build cache, which their next build fills again; `502` while a build runs |
 | `GET /v1/secrets` | the caller's [secrets](secrets.md), by variable: each with its `scope` and times, never its value |
 | `GET /v1/secrets/{variable}` | one |
+| `POST /v1/secrets` | makes a secret: `{"variable", "value", "scope"}`. `201` with it, without its value; `409 secret_exists` if the caller has one of that variable, so a typo never replaces another's value |
+| `PUT /v1/secrets/{variable}/value` | replaces a secret's value, `{"value"}`, keeping who gets it |
 | `PUT /v1/secrets/{variable}/scope` | replaces who gets a secret, `{"scope": "everywhere"}` or `{"scope": {"only": ["gh", "git"]}}`, keeping its value |
 | `DELETE /v1/secrets/{variable}` | removes one of the caller's secrets, with its value |
+| `GET /v1/caller` | who the server takes the caller to be: their `owner`, `authority` (`owner` or `admin`), and `via`, how they came: `{"kind": "host"}`, from this host or a tunnel to it, or `{"kind": "network", "network", "login"}` |
+| `GET /v1/access` | the ways to reach the API from elsewhere, as the app's `Access` says them: `{"ways": [{"name", "state", "url"?, "steps": [{"text", "command"?}]}]}`; see [the access page](#the-access-page) |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
@@ -66,7 +72,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 ## The secrets page
 
-A secret's value is never sent through the API: it is entered in a browser, on the page `secrets_page` serves at `/secrets`. The page lists the caller's secrets and has a form to make one (its variable, its value, and who gets it: every program, or only the commands typed, such as `gh git`), to replace a value, to change who gets one, and to remove one, ticking a box first. It is plain HTML, with no JavaScript, and is served at the root of its origin.
+A secret's value is entered in a browser, on the page `secrets_page` serves at `/secrets`; the API's write-only routes take one too, and nothing returns it. The page lists the caller's secrets and has a form to make one (its variable, its value, and who gets it: every program, or only the commands typed, such as `gh git`), to replace a value, to change who gets one, and to remove one, ticking a box first. It is plain HTML, with no JavaScript, and is served at the root of its origin.
 
 - **Who:** each request asks its listener's identity, as the API's routes do. A browser reaches it through `tailscale serve`, or through `ssh -L` to the host's socket or a loopback TCP listener.
 - **Values:** a value is sealed as it is saved, and never shown back, on the page or in a form it refuses.
@@ -115,6 +121,7 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 | `profile_in_use` | 409 | the profile is kept: templates name it |
 | `profile_not_ready` | 409 | the profile has no revision whose drive is ready yet |
 | `environment_not_running` | 409 | the environment's VM isn't running, so its guest can't be reached |
+| `secret_exists` | 409 | the caller has a secret of that variable already |
 | `worker_failed` | 502 | the worker failed |
 | `guest_failed` | 502 | the environment's guest agent couldn't be reached, or failed |
 | `worker_unavailable` | 503 | the worker didn't answer; `retryable` |
