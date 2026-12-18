@@ -1,9 +1,12 @@
 # The web app
 
-The server serves a web app for a browser: React and TypeScript in `apps/boxface/web`, built with Bun into `dist/`, which the `boxface` crate embeds when it is built next. It speaks only the [API](api.md), as any client does; the server knows nothing of its pages.
+The server serves a web app for a browser: React and TypeScript in `apps/boxface/web`, built with Bun into `dist/`, which the `boxface` crate embeds when it is built next. It speaks only the [API](api.md), as any client does; the server knows nothing of its pages. Its navigation groups them as the Go version's did.
 
 | Page | What it does |
 | --- | --- |
+| `/` | until the host is set up, a checklist: a base image with `main` pointing at it, a profile built, and a `default` template, each with how to do it. Afterwards, the environments by state, the host's free space, and the `boxfacectl` commands to make one and reach it |
+| `/environments` | the caller's environments, each with its state, its sizes, its image and whether `main` has moved since, its profile's revision and whether a newer one is ready, and `boxfacectl connect` while it runs. Making one from a template, with what it overrides, and starting, stopping and deleting one, asking whether to keep or purge its disk; each follows its operation's steps until it ends |
+| `/template` | the `default` template: its image, by alias or id, its profile, and its sizes, with the host's limits |
 | `/secrets` | the caller's [secrets](secrets.md): making one (its variable, its value, and who gets it: every program, or only the commands typed, such as `gh git`), replacing a value, changing who gets one, and removing one, ticking a box first |
 | `/access` | how the caller came, and the ways to reach the API from elsewhere, each with where it stands and what is left to do. It changes nothing: each way is set up on the host |
 
