@@ -25,7 +25,15 @@ const GROUPS: { label?: string; pages: { to: string; name: string; admin?: boole
       { to: "/secrets", name: "Secrets" },
     ],
   },
+  {
+    label: "Baseline",
+    pages: [
+      { to: "/images", name: "Images" },
+      { to: "/profiles", name: "Profiles" },
+    ],
+  },
   { label: "Access", pages: [{ to: "/access", name: "Access" }] },
+  { pages: [{ to: "/host", name: "Host" }] },
 ];
 
 export function Layout() {

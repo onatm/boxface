@@ -5,7 +5,10 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { Layout } from "./Layout";
 import { Access } from "./pages/Access";
 import { Environments } from "./pages/Environments";
+import { Host } from "./pages/Host";
+import { Images } from "./pages/Images";
 import { Overview } from "./pages/Overview";
+import { Profile, Profiles } from "./pages/Profiles";
 import { Secrets } from "./pages/Secrets";
 import { Template } from "./pages/Template";
 
@@ -20,7 +23,11 @@ if (root) {
             <Route path="environments" element={<Environments />} />
             <Route path="template" element={<Template />} />
             <Route path="secrets" element={<Secrets />} />
+            <Route path="images" element={<Images />} />
+            <Route path="profiles" element={<Profiles />} />
+            <Route path="profiles/:name" element={<Profile />} />
             <Route path="access" element={<Access />} />
+            <Route path="host" element={<Host />} />
             <Route path="*" element={<p className="muted">Nothing is here.</p>} />
           </Route>
         </Routes>
