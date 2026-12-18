@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "boxface"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "boxface-api",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-acceptance"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "boxface-api",
  "boxface-api-client",
@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-api"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-api-client"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "boxface-api",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-catalog"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "boxface-core",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-client"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "boxface-guest",
  "boxface-proto",
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-core"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "jiff",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-example-server"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "boxface-api",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-guest"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "boxface-client",
  "boxface-proto",
@@ -418,7 +418,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-guest-daemon"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "boxface-client",
  "boxface-guest",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-identity"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "boxface-api",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-manifatura"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "boxface-client",
  "boxface-proto",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-proto"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "hyper-util",
  "prost",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-secrets"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "boxface-core",
@@ -491,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-store"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "boxface-catalog",
  "boxface-core",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-tailscale"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-testing"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "boxface-catalog",
  "boxface-client",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-worker"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "boxface-catalog",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "boxface-worker-daemon"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "boxface-catalog",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "boxfacectl"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "boxface-api",
