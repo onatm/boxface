@@ -201,3 +201,12 @@ legend { color: var(--muted); font-size: 0.9rem; padding: 0; margin-bottom: 0.25
 .environment-head .actions { margin-left: auto; display: flex; gap: 0.4rem; }
 form.confirm-delete { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); max-width: none; }
 ul.steps { list-style: none; margin: 0.5rem 0 0; padding: 0; color: var(--muted); }
+.meter { display: flex; height: 0.75rem; border-radius: 999px; overflow: hidden; background: var(--code); margin: 0.5rem 0 0.75rem; }
+.swatch { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; vertical-align: -0.05rem; }
+.meter-images { background: var(--accent); }
+.meter-profile_drives { background: var(--ok); }
+.meter-build_caches { background: var(--warn); }
+.meter-data_disks { background: var(--muted); }
+details.revision:last-child { border-bottom: 0; }
+.inline-form select { width: auto; }
+.buttons + .hint, .buttons + .card { margin-top: 0.75rem; }
