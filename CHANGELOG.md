@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **`boxfacectl profile`.** `list`, `show`, `save` and `remove`: `save NAME --package ATTR... | --module FILE [--unfree] [--dotfiles URL [--dotfiles-ref REF]]` saves a revision and follows its drive's build until it is ready or failed, printing the build's log on a failure.
 - **Store failures in the background.** `BoxfaceBuilder::on_store_failure` is called with each store failure that ends the background run of an environment's operations (`StoreFailure`: the environment, the operation, the error); the server logs them. `FakeWorker::refuse_removals` fails profile drive removals.
 - **`examples/server`.** A server composed only from the libraries in `crates/`: environments and the catalog, for one owner, on a Unix socket. CI builds it, so building a product on Boxface keeps working.
 - **The access page.** `boxface_api::access_page` serves `/access`: how the caller came, from their `Caller`'s new `Via` (`Host`, or `Network` with the login a network vouched for), and the ways to reach the API from elsewhere that an `Access` names, each a `Way` with its state, URL and `Step`s. It changes nothing. The server names Tailscale, from its configuration and tailscaled's state, and an SSH tunnel to the host's socket. The secrets page and the access page link to each other.

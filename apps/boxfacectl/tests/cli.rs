@@ -41,6 +41,9 @@ struct Served {
     config: PathBuf,
     /// The secrets behind the API, for what only the secrets page does.
     secrets: boxface_secrets::Secrets,
+    /// The worker and the builder behind the catalog, which the tests step through builds.
+    worker: FakeWorker,
+    builder: boxface_catalog::Builder,
     _guest: GuestHarness,
     _stop: oneshot::Sender<()>,
     _dir: tempfile::TempDir,
@@ -53,9 +56,14 @@ async fn served(forwards: &[u16]) -> Served {
     worker.stage(ImportSource::try_from("base").unwrap(), image_id(1));
     let store = SqliteStore::memory().await.unwrap();
     let catalog = Catalog::new(store.clone(), worker.clone(), flake_lock());
+    let builder = catalog.builder(boxface_catalog::BuildLimits {
+        vcpus: boxface_core::Vcpus::try_from(2).unwrap(),
+        memory: boxface_core::MemoryMib::try_from(2048).unwrap(),
+        timeout: Duration::from_secs(1800),
+    });
     let keeper = boxface_secrets::KeyFile::create(&dir.path().join("secrets.key")).unwrap();
     let secrets = boxface_secrets::Secrets::new(store.clone(), keeper);
-    let boxface = Boxface::builder(store, worker, NoSharing).build();
+    let boxface = Boxface::builder(store, worker.clone(), NoSharing).build();
     let guest = GuestHarness::start().await.unwrap();
     let guests = std::sync::Arc::new(HarnessGuests {
         guest: guest.guest().clone(),
@@ -92,6 +100,8 @@ async fn served(forwards: &[u16]) -> Served {
     Served {
         config,
         secrets,
+        worker,
+        builder,
         _guest: guest,
         _stop: stop,
         _dir: dir,
@@ -275,6 +285,116 @@ async fn secrets_are_listed_scoped_and_removed_never_with_their_values() {
     );
     let listed = json(&ok(&served, &["--json", "secret", "list"]).await);
     assert_eq!(listed, serde_json::json!([]));
+}
+
+/// Runs the build that is waiting to its end, as `state`.
+async fn build(served: &Served, state: boxface_catalog::BuildState) {
+    use boxface_catalog::BuildStep;
+    let drive = loop {
+        if let BuildStep::Started(drive) = served.builder.step().await.unwrap() {
+            break drive;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    served.worker.finish_build(&drive, state);
+    while !matches!(served.builder.step().await.unwrap(), BuildStep::Finished(_)) {}
+}
+
+#[tokio::test]
+async fn profiles_are_saved_followed_to_their_build_listed_shown_and_removed() {
+    use boxface_catalog::{BuildFailure, BuildReport, BuildState};
+    let served = served(&[]).await;
+    let save = |args: &'static [&'static str]| {
+        let config = served.config.clone();
+        tokio::spawn(async move {
+            let mut all = vec!["--json", "profile", "save"];
+            all.extend_from_slice(args);
+            ctl(&config, &all).await
+        })
+    };
+
+    // Saving follows the build until the drive is ready.
+    let saving = save(&[
+        "agents",
+        "--package",
+        "ripgrep",
+        "--package",
+        "claude-code",
+        "--unfree",
+    ]);
+    build(
+        &served,
+        BuildState::Ready(BuildReport {
+            home_path: "/nix/store/home".into(),
+            closure_mib: 100,
+            dotfiles_commit: None,
+            log_tail: "done".into(),
+        }),
+    )
+    .await;
+    let saved = saving.await.unwrap();
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    let revision = json(&text(&saved.stdout));
+    assert_eq!(revision["number"], 1);
+    assert_eq!(revision["build"]["state"], "ready", "{revision}");
+
+    // The same spec again adds no revision.
+    let again = ok(
+        &served,
+        &[
+            "profile",
+            "save",
+            "agents",
+            "--package",
+            "claude-code",
+            "--package",
+            "ripgrep",
+            "--unfree",
+        ],
+    )
+    .await;
+    assert_eq!(again.trim(), "ready, 100 MiB");
+
+    let list = ok(&served, &["profile", "list"]).await;
+    assert!(
+        list.contains("agents") && list.contains("ready, 100 MiB"),
+        "{list}"
+    );
+    let show = ok(&served, &["profile", "show", "agents"]).await;
+    assert!(
+        show.contains("claude-code ripgrep") && show.contains("allowed"),
+        "{show}"
+    );
+
+    // A build that fails says why, and the command fails.
+    let saving = save(&["broken", "--package", "nope"]);
+    build(
+        &served,
+        BuildState::Failed(BuildFailure {
+            error: "nix build failed".into(),
+            log_tail: "error: attribute 'nope' missing".into(),
+            dotfiles_commit: None,
+        }),
+    )
+    .await;
+    let failed = saving.await.unwrap();
+    assert!(!failed.status.success());
+    let stderr = text(&failed.stderr);
+    assert!(
+        stderr.contains("nix build failed") && stderr.contains("attribute 'nope' missing"),
+        "{stderr}"
+    );
+
+    // --no-wait returns while it is pending; remove takes it away.
+    let pending = ok(
+        &served,
+        &["profile", "save", "later", "--package", "fd", "--no-wait"],
+    )
+    .await;
+    assert_eq!(pending.trim(), "pending");
+    ok(&served, &["profile", "remove", "later"]).await;
+    let list = ok(&served, &["profile", "list"]).await;
+    assert!(!list.contains("later"), "{list}");
 }
 
 #[tokio::test]
