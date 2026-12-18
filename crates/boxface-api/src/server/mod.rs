@@ -1,14 +1,11 @@
 //! The routers, and the errors they answer with.
 
 mod access;
-mod access_page;
 mod catalog;
 mod csrf;
 mod environments;
 mod guests;
-mod pages;
 mod secrets;
-mod secrets_page;
 mod serve;
 
 use std::sync::Arc;
@@ -82,20 +79,6 @@ pub fn secrets(secrets: boxface_secrets::Secrets) -> Router {
     guarded(secrets::router(secrets))
 }
 
-/// The secrets page, for a browser: `GET /secrets` lists the caller's secrets with forms to
-/// make one, replace a value, change who gets one and remove one, each a `POST` under
-/// `/secrets`. It is plain HTML, with no JavaScript, and is served at the root of its
-/// origin.
-///
-/// - A value is never shown back: not on the page, and not in a form refused.
-/// - Cross-site forms are refused, as on every guarded route (CSRF protection).
-/// - Every answer forbids loading anything from elsewhere, framing and caching.
-///
-/// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
-pub fn secrets_page(secrets: boxface_secrets::Secrets) -> Router {
-    guarded(secrets_page::router(secrets))
-}
-
 /// `GET /v1/access`: the ways to reach this host's API from elsewhere, as `access` says.
 pub fn access(access: Arc<dyn Access>) -> Router {
     guarded(access::router(access))
@@ -104,17 +87,6 @@ pub fn access(access: Arc<dyn Access>) -> Router {
 /// `GET /v1/caller`: who the server takes the caller to be, and how they came.
 pub fn caller() -> Router {
     guarded(access::caller())
-}
-
-/// The access page, for a browser: `GET /access` says how the caller came, from their
-/// [`Caller`](crate::Caller)'s [`Via`](crate::Via), and the ways `access` names to reach the
-/// API from elsewhere, each with where it stands and what is left to do. It changes nothing:
-/// setting a way up is done on the host. Plain HTML, protected as the [`secrets_page`] is;
-/// the two link to each other.
-///
-/// Every route asks the request's [`ListenerIdentity`] who called, as the API's do.
-pub fn access_page(access: Arc<dyn Access>) -> Router {
-    guarded(access_page::router(access))
 }
 
 /// The host: `GET /v1/capabilities` (the version and `limits`), which asks the request's

@@ -9,9 +9,7 @@ let app = axum::Router::new()
     .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
     .merge(boxface_api::guests(boxface, Arc::new(guests)))
     .merge(boxface_api::catalog(catalog))
-    .merge(boxface_api::secrets(secrets.clone()))
-    .merge(boxface_api::secrets_page(secrets))
-    .merge(boxface_api::access_page(ways.clone()))
+    .merge(boxface_api::secrets(secrets))
     .merge(boxface_api::access(ways))
     .merge(boxface_api::caller())
     .merge(boxface_api::host(limits));
@@ -59,7 +57,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `PUT /v1/secrets/{variable}/scope` | replaces who gets a secret, `{"scope": "everywhere"}` or `{"scope": {"only": ["gh", "git"]}}`, keeping its value |
 | `DELETE /v1/secrets/{variable}` | removes one of the caller's secrets, with its value |
 | `GET /v1/caller` | who the server takes the caller to be: their `owner`, `authority` (`owner` or `admin`), and `via`, how they came: `{"kind": "host"}`, from this host or a tunnel to it, or `{"kind": "network", "network", "login"}` |
-| `GET /v1/access` | the ways to reach the API from elsewhere, as the app's `Access` says them: `{"ways": [{"name", "state", "url"?, "steps": [{"text", "command"?}]}]}`; see [the access page](#the-access-page) |
+| `GET /v1/access` | the ways to reach the API from elsewhere, as the app's `Access` says them: `{"ways": [{"name", "state", "url"?, "steps": [{"text", "command"?}]}]}`; see [access](#access) |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
@@ -70,26 +68,9 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 - The terminal and port routes are for an environment the caller may use, whose VM runs: `409 environment_not_running` otherwise.
 
 
-## The secrets page
+## Access
 
-A secret's value is entered in a browser, on the page `secrets_page` serves at `/secrets`; the API's write-only routes take one too, and nothing returns it. The page lists the caller's secrets and has a form to make one (its variable, its value, and who gets it: every program, or only the commands typed, such as `gh git`), to replace a value, to change who gets one, and to remove one, ticking a box first. It is plain HTML, with no JavaScript, and is served at the root of its origin.
-
-- **Who:** each request asks its listener's identity, as the API's routes do. A browser reaches it through `tailscale serve`, or through `ssh -L` to the host's socket or a loopback TCP listener.
-- **Values:** a value is sealed as it is saved, and never shown back, on the page or in a form it refuses.
-- **CSRF:** cross-site forms are refused, as on every route ([CSRF protection](#csrf-protection)).
-- **Every answer** carries `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
-
-Its header links to the [access page](#the-access-page).
-
-Making a secret refuses a variable that is saved already, so a typo never replaces another's value; replacing a value keeps who gets it. After a change the page sends the browser back to `/secrets` (`303`), so reloading never sends the form again.
-## The access page
-
-`access_page` serves `/access`, for a browser: how the caller came, and the ways to reach the API from elsewhere, each with where it stands and what is left to do. It changes nothing; setting a way up is done on the host. It is plain HTML, protected as the secrets page is, and each request asks its listener's identity.
-
-- **How the caller came** is their `Caller`'s `Via`, which the identity that recognised them says: `Host`, from this host or a tunnel to it, or `Network { network, login }`, such as Tailscale and the login it vouched for.
-- **The ways in** come from an `Access` the app gives, whose `ways(caller)` returns each `Way`: its name, its state in a sentence, its URL once it has one, and its `Step`s, each a sentence with the command that does it, if there is one. The page shows them in that order.
-
-Boxface's server names two: Tailscale, from its configuration and tailscaled's state, read with `boxface_tailscale::Tailscaled` (signed in or not, HTTPS certificates, its listener, and whether `tailscale serve` sends requests to it); and an SSH tunnel to the host's socket. See [reaching it from elsewhere](install.md#reaching-it-from-elsewhere).
+`access` serves the ways to reach the API from elsewhere, from an `Access` the app gives: its `ways(caller)` returns each `Way`, with its name, its state in a sentence, its URL once it has one, and its `Step`s, each a sentence with the command that does it, if there is one. `caller` says how the caller came: their `Caller`'s `Via`, which the identity that recognised them says: `Host`, from this host or a tunnel to it, or `Network { network, login }`, such as Tailscale and the login it vouched for. The server's [web app](web.md) shows both.
 
 ## Terminals
 

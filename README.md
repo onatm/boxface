@@ -20,7 +20,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 | [`boxface-store`](crates/boxface-store) | Store backends: SQLite and Postgres | built in part: SQLite |
 | [`boxface-identity`](crates/boxface-identity) | Identities built on standards: `Local`; an auth server's tokens and grants later | built in part: `Local` |
 | [`boxface-tailscale`](crates/boxface-tailscale) | Tailscale: the identity for the socket `tailscale serve` connects to, and tailscaled's state, read for the access page | built |
-| [`boxface-secrets`](crates/boxface-secrets) | Each owner's [secrets](docs/secrets.md), encrypted, each a variable given to every program or only some commands | built: stored, entered on a page, given to running environments |
+| [`boxface-secrets`](crates/boxface-secrets) | Each owner's [secrets](docs/secrets.md), encrypted, each a variable given to every program or only some commands | built: stored, entered in the web app, given to running environments |
 | [`boxface-worker`](crates/boxface-worker) | Calling the worker: `WorkerClient`, what the calls carry, and `worker.toml` | built |
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations, the catalog and secrets |
 | [`boxface-api-client`](crates/boxface-api-client) | A typed client of the API | built in part: environments, operations, the catalog and secrets |
@@ -31,7 +31,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 
 | Crate | What it is | Status |
 | --- | --- | --- |
-| [`boxface`](apps/boxface) | The server: reads its [configuration](docs/configuration.md) and composes the pieces | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
+| [`boxface`](apps/boxface) | The server: reads its [configuration](docs/configuration.md), composes the pieces, and serves the [web app](docs/web.md) | built: SQLite, Unix sockets, TCP and TLS, `Local` and `Tailscale` |
 | [`boxface-worker`](apps/boxface-worker) | The worker, as root: Firecracker, networks, disks, builds (package `boxface-worker-daemon`) | built |
 | [`boxface-guest`](apps/boxface-guest) | The guest agent as a static binary in each image, serving on vsock (package `boxface-guest-daemon`) | built |
 | [`boxfacectl`](apps/boxfacectl) | [The command line](docs/boxfacectl.md): images, environments, and terminals and forwards into them | built |
@@ -50,6 +50,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 - [The catalog](docs/catalog.md): images, aliases, profiles and templates, and how a create is filled in from them
 - [Secrets](docs/secrets.md): each owner's secrets, sealed by a keeper, and who gets each
 - [The API](docs/api.md): the routes, errors, identities, listeners and the client
+- [The web app](docs/web.md): its pages, how the server serves it, and building it
 - [The worker](docs/worker.md): the root process's calls, who may make them, and the client the lifecycle runs steps through
 - [An agent in a VM](docs/manifatura.md): manifatura's `Env` on a VM, with `boxface-manifatura`
 - [Configuration](docs/configuration.md): every key of the server, the worker and the guest agent

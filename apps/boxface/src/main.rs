@@ -16,6 +16,7 @@ mod deliver;
 mod guests;
 mod init;
 mod setup;
+mod web;
 
 use std::io::IsTerminal;
 use std::os::unix::fs::PermissionsExt;
@@ -133,11 +134,10 @@ async fn serve(path: &Path) -> Result<(), Failure> {
         .merge(boxface_api::guests(boxface.clone(), guests.clone()))
         .merge(boxface_api::catalog(catalog))
         .merge(boxface_api::secrets(secrets.clone()))
-        .merge(boxface_api::secrets_page(secrets.clone()))
-        .merge(boxface_api::access_page(ways.clone()))
         .merge(boxface_api::access(ways))
         .merge(boxface_api::caller())
-        .merge(boxface_api::host(config.limits));
+        .merge(boxface_api::host(config.limits))
+        .fallback(|method, uri| web::serve(web::FILES, method, uri));
     let mut listeners = Vec::new();
     for listener in &config.listeners {
         listeners.push(bind(listener)?);

@@ -2,11 +2,11 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.5 system-ui, sans-serif; }
 main { max-width: 42rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
-header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
 h1 { margin: 0; font-size: 1.6rem; }
 h2 { font-size: 1.1rem; margin: 2.5rem 0 0.75rem; }
 h3 { margin: 0; font-size: 1rem; font-family: ui-monospace, monospace; }
-.who, .meta, .empty { color: var(--muted); margin: 0; }
+.meta, .empty { color: var(--muted); margin: 0; }
+.who { color: var(--muted); margin-left: auto; }
 .lead { color: var(--muted); }
 code { font-family: ui-monospace, monospace; font-size: 0.9em; }
 section > form, article { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
@@ -28,7 +28,7 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .error { border-color: var(--danger); color: var(--danger); }
 nav { display: flex; gap: 1rem; margin-bottom: 1.5rem; }
 nav a { color: var(--muted); text-decoration: none; }
-nav a[aria-current] { color: inherit; font-weight: 500; }
+nav a.active { color: inherit; font-weight: 500; }
 a { color: inherit; }
 ol { margin: 0; padding-left: 1.25rem; display: grid; gap: 0.6rem; }
 article > p { margin: 0; }

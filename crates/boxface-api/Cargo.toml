@@ -16,7 +16,6 @@ default = ["server"]
 # The routes and the listeners. Without it, only the types on the wire and `Identity`, for a
 # client or an identity.
 server = [
-    "dep:askama",
     "dep:axum",
     "dep:boxface-client",
     "dep:boxface-proto",
@@ -41,8 +40,7 @@ http.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
-askama = { workspace = true, optional = true }
-axum = { workspace = true, optional = true, features = ["form", "http1", "http2", "json", "query", "tokio", "ws"] }
+axum = { workspace = true, optional = true, features = ["http1", "http2", "json", "query", "tokio", "ws"] }
 boxface-client = { workspace = true, optional = true }
 boxface-proto = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
