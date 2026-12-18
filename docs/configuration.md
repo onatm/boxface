@@ -87,7 +87,7 @@ key_file = "/var/lib/boxface/server/secrets.key"
 deliver_every = "1m"
 
 [tailscale]
-# tailscaled's local API, and how long it may take to answer. The access page reads this
+# tailscaled's local API, and how long it may take to answer. The host page reads this
 # host's tailnet state from it, and `boxface tailscale` sets the tailscale listener up from
 # it; neither changes tailscaled's settings. Leave the table out to name no Tailscale way.
 socket = "/var/run/tailscale/tailscaled.sock"
@@ -115,7 +115,7 @@ timeout = "2s"
 | `builds.prune_every`, `builds.prune_grace` | how often profile drives nothing keeps are removed, and how recently a drive changed that spares it |
 | `secrets.key_file` | the 32-byte key [secrets](secrets.md) are sealed with, mode 0600. `boxface init` or `boxface key <path>` makes it; the server never does |
 | `secrets.deliver_every` | how often every running environment is given its owner's secrets again, besides when it starts and when they change; this also reaches a guest agent that restarted ([giving them out](secrets.md#giving-them-out)) |
-| `tailscale.socket`, `tailscale.timeout` | tailscaled's local API, and how long it may take to answer: the access page reads this host's tailnet state from it, and `boxface tailscale` sets the Tailscale listener up from it. Neither changes tailscaled's settings. Optional: without the table, the access page names no Tailscale way |
+| `tailscale.socket`, `tailscale.timeout` | tailscaled's local API, and how long it may take to answer: the host page reads this host's tailnet state from it, and `boxface tailscale` sets the Tailscale listener up from it. Neither changes tailscaled's settings. Optional: without the table, the host page names no Tailscale way |
 
 The server takes no other input: no environment variables and no flags. At start it runs what was running before a restart, then reconciles and runs again what a store failure left unfinished every `reconcile_every`, steps the builder every `check_every`, prunes every `prune_every`, gives running environments their owner's secrets every `deliver_every` and as they change, and tells systemd it is ready (`Type=notify`) once it listens. SIGTERM or SIGINT stops it.
 

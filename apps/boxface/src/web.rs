@@ -145,7 +145,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_apps_routes_get_the_index_and_its_files_are_kept() {
-        for route in ["/", "/secrets", "/access"] {
+        for route in ["/", "/secrets", "/environments/dev"] {
             let (status, kind, cache, body) = get(BUILT, route).await;
             assert_eq!(status, StatusCode::OK, "{route}");
             assert!(

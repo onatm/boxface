@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { createContext, useContext } from "react";
+import { NavLink, Outlet } from "react-router";
 
-import { ApiError, api, type CallerView } from "./api";
-import { StatusProvider, useStatus } from "./ui";
+import { ApiError, api, type CallerView, type Via } from "./api";
+import { OperationsProvider } from "./operations";
 import { useLoad } from "./useLoad";
 
 const CallerContext = createContext<CallerView | null>(null);
@@ -14,100 +14,90 @@ export function useCaller(): CallerView {
   return caller;
 }
 
-/** The navigation's groups, in order. A page an admin alone may use is left out for others. */
-const GROUPS: { label?: string; pages: { to: string; name: string; admin?: boolean }[] }[] = [
-  { pages: [{ to: "/", name: "Overview" }] },
-  {
-    label: "Environments",
-    pages: [
-      { to: "/environments", name: "Environments" },
-      { to: "/template", name: "Template" },
-      { to: "/secrets", name: "Secrets" },
-    ],
-  },
-  {
-    label: "Baseline",
-    pages: [
-      { to: "/images", name: "Images" },
-      { to: "/profiles", name: "Profiles" },
-    ],
-  },
-  { label: "Access", pages: [{ to: "/access", name: "Access" }] },
-  { pages: [{ to: "/host", name: "Host" }] },
+export function isAdmin(caller: CallerView): boolean {
+  return caller.authority === "admin";
+}
+
+/** The places, in order: what you use every day, then the host, which is the admin's alone. */
+const PLACES: { to: string; name: string; admin?: boolean }[] = [
+  { to: "/", name: "Environments" },
+  { to: "/profiles", name: "Profiles" },
+  { to: "/secrets", name: "Secrets" },
+  { to: "/host", name: "Host", admin: true },
 ];
+
+/** How the caller came, in a few words. */
+export function came(via: Via): string {
+  return via.kind === "host" ? "from this host" : `over ${via.network}`;
+}
 
 export function Layout() {
   const [caller] = useLoad(api.caller);
-  const admin = caller.state === "loaded" && caller.value.authority === "admin";
   return (
-    <StatusProvider>
-      {(said) => (
-        <>
-          <ClearOnNavigate />
-          <header className="top">
-            <span className="brand">Boxface</span>
-            {caller.state === "loaded" && <span className="who">{caller.value.owner}</span>}
-          </header>
-          {caller.state === "loaded" && (
-            <nav className="nav" aria-label="Sections">
-              {GROUPS.map((group, i) => {
-                const links = group.pages
-                  .filter((page) => admin || !page.admin)
-                  .map((page) => (
-                    <NavLink key={page.to} to={page.to} end={page.to === "/"}>
-                      {page.name}
-                    </NavLink>
-                  ));
-                if (!group.label) return <div key={i} className="nav-plain">{links}</div>;
-                return (
-                  <div key={i} className="nav-group" role="group" aria-label={group.label}>
-                    <span className="nav-label" aria-hidden="true">
-                      {group.label}
-                    </span>
-                    {links}
-                  </div>
-                );
-              })}
+    <div className="shell">
+      <aside className="side">
+        <div className="brand">
+          <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+            <rect x="3" y="3" width="26" height="26" rx="6" fill="currentColor" />
+            <rect x="10" y="10" width="12" height="12" rx="2" className="brand-hole" />
+          </svg>
+          Boxface
+        </div>
+        {caller.state === "loaded" && (
+          <>
+            <nav aria-label="Places">
+              {PLACES.filter((place) => !place.admin || isAdmin(caller.value)).map((place) => (
+                <NavLink
+                  key={place.to}
+                  to={place.to}
+                  end={place.to === "/"}
+                  className={({ isActive }) => (isActive || isEnvironment(place.to) ? "active" : undefined)}
+                >
+                  {place.name}
+                </NavLink>
+              ))}
             </nav>
-          )}
-          <main>
-            <p className={said ? `status ${said.kind}` : "status"} role="status" aria-live="polite">
-              {said?.text}
-            </p>
-            {caller.state === "loading" && <p className="muted">Loading…</p>}
-            {caller.state === "failed" && <Refused error={caller.error} />}
-            {caller.state === "loaded" && (
-              <CallerContext.Provider value={caller.value}>
-                <Outlet />
-              </CallerContext.Provider>
-            )}
-          </main>
-        </>
-      )}
-    </StatusProvider>
+            <div className="who">
+              <strong>{caller.value.owner}</strong>
+              <span>
+                {isAdmin(caller.value) ? "Admin" : "Owner"} · {came(caller.value.via)}
+              </span>
+            </div>
+          </>
+        )}
+      </aside>
+      <main>
+        {caller.state === "loading" && <p className="muted">Loading…</p>}
+        {caller.state === "failed" && <Refused error={caller.error} />}
+        {caller.state === "loaded" && (
+          <CallerContext.Provider value={caller.value}>
+            <OperationsProvider>
+              <Outlet />
+            </OperationsProvider>
+          </CallerContext.Provider>
+        )}
+      </main>
+    </div>
   );
+}
+
+/** An environment's own page lights up Environments too. */
+function isEnvironment(to: string): boolean {
+  return to === "/" && window.location.pathname.startsWith("/environments/");
 }
 
 function Refused({ error }: { error: Error }) {
   if (error instanceof ApiError && error.status === 401) {
     return (
-      <p className="status error" role="alert">
-        This server doesn't recognise you: reach it through <code>tailscale serve</code> signed in as its
-        owner, or through a tunnel to its socket.
+      <p className="said error" role="alert">
+        This server doesn't recognise you: reach it through <code>tailscale serve</code> signed in as its owner, or
+        through a tunnel to its socket.
       </p>
     );
   }
   return (
-    <p className="status error" role="alert">
+    <p className="said error" role="alert">
       {error.message}
     </p>
   );
-}
-
-/** What was said about one page is cleared on going to another. */
-function ClearOnNavigate() {
-  const say = useStatus();
-  const { pathname } = useLocation();
-  useEffect(() => say(null), [pathname, say]);
-  return null;
 }

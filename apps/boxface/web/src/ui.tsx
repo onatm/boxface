@@ -1,50 +1,88 @@
-import { type ReactNode, createContext, useCallback, useContext, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 
+import { ApiError, type ImageView } from "./api";
 import type { Loaded } from "./useLoad";
 
-/** The line under the navigation that says what was last done, or why it failed. */
+/** What was last said about one thing on a page: done, or why it failed and what to do next. */
 export type Said = { kind: "ok" | "error"; text: string } | null;
 
-const StatusContext = createContext<(said: Said) => void>(() => {});
+/** What to do next after a refusal, by its code: the API's message says what, this says how on. */
+const NEXT: Record<string, string> = {
+  capacity_exceeded: "Delete an environment, or make this one smaller.",
+  profile_not_ready: "Wait for its build to end on the profile's page, or fix it if it failed.",
+  name_taken: "Pick another name.",
+  environment_not_running: "Start it first.",
+  environment_deleted: "It is deleted: make a new one.",
+  image_in_use: "Point the alias elsewhere, or delete the environments that use it, first.",
+  profile_in_use: "Take it out of your defaults first.",
+  secret_exists: "Replace its value in the list instead.",
+  worker_unavailable: "The worker isn't answering: check boxface-worker on the host.",
+  guest_failed: "Its guest agent didn't answer: stop it and start it again.",
+};
 
-export function useStatus(): (said: Said) => void {
-  return useContext(StatusContext);
-}
-
-export function StatusProvider({ children }: { children: (said: Said) => ReactNode }) {
-  const [said, setSaid] = useState<Said>(null);
-  return <StatusContext.Provider value={setSaid}>{children(said)}</StatusContext.Provider>;
-}
-
-/** Why something failed, as one line. */
-export function reason(error: unknown): string {
+/** Why something failed, as a sentence, and what to do next when the API's code says. */
+export function explain(error: unknown): string {
+  if (error instanceof ApiError) {
+    const next = NEXT[error.code];
+    return next ? `${error.message.replace(/\.?$/, ".")} ${next}` : error.message;
+  }
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Runs `action`, saying `done` when it succeeds or why it failed; returns whether it succeeded. */
-export function useAct(): (action: () => Promise<unknown>, done: string) => Promise<boolean> {
-  const say = useStatus();
-  return useCallback(
-    async (action, done) => {
-      say(null);
-      try {
-        await action();
-        say({ kind: "ok", text: done });
-        return true;
-      } catch (error) {
-        say({ kind: "error", text: reason(error) });
-        return false;
-      }
-    },
-    [say],
+/**
+ * Runs actions for one thing on a page, keeping what was said about the last one to show beside
+ * it. `run` returns whether the action succeeded.
+ */
+export function useAction(): {
+  run: (action: () => Promise<unknown>, done?: string) => Promise<boolean>;
+  said: Said;
+  busy: boolean;
+  clear: () => void;
+  fail: (text: string) => void;
+} {
+  const [said, setSaid] = useState<Said>(null);
+  const [busy, setBusy] = useState(false);
+  const run = useCallback(async (action: () => Promise<unknown>, done?: string) => {
+    setSaid(null);
+    setBusy(true);
+    try {
+      await action();
+      if (done) setSaid({ kind: "ok", text: done });
+      return true;
+    } catch (error) {
+      setSaid({ kind: "error", text: explain(error) });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  const clear = useCallback(() => setSaid(null), []);
+  const fail = useCallback((text: string) => setSaid({ kind: "error", text }), []);
+  return { run, said, busy, clear, fail };
+}
+
+/** What was said, where it is shown; nothing until something is. */
+export function Say({ said }: { said: Said }) {
+  if (!said) return null;
+  return (
+    <p className={`said ${said.kind}`} role={said.kind === "error" ? "alert" : "status"}>
+      {said.text}
+    </p>
   );
 }
 
 /** What a load shows while it runs or after it failed; `null` once it has loaded. */
 export function Pending<T>({ loaded }: { loaded: Loaded<T> }) {
   if (loaded.state === "loading") return <p className="muted">Loading…</p>;
-  if (loaded.state === "failed") return <p className="status error">{loaded.error.message}</p>;
+  if (loaded.state === "failed") return <p className="said error">{explain(loaded.error)}</p>;
   return null;
+}
+
+export type Tone = "ok" | "moving" | "idle" | "bad";
+
+/** A state's dot. */
+export function Dot({ tone }: { tone: Tone }) {
+  return <span className={`dot ${tone}`} aria-hidden="true" />;
 }
 
 export function Badge({ kind, children }: { kind?: "ok" | "warn" | "main"; children: ReactNode }) {
@@ -72,6 +110,21 @@ export function Command({ text }: { text: string }) {
   );
 }
 
+/** The same from a terminal: a quiet line of commands under what a page does. */
+export function FromTerminal({ commands }: { commands: string[] }) {
+  return (
+    <p className="terminal-twin">
+      From a terminal:{" "}
+      {commands.map((command, i) => (
+        <span key={command}>
+          {i > 0 && " · "}
+          <code>{command}</code>
+        </span>
+      ))}
+    </p>
+  );
+}
+
 export function bytes(n: number): string {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let value = n;
@@ -87,11 +140,42 @@ export function mib(n: number): string {
   return n % 1024 === 0 ? `${n / 1024} GiB` : `${n} MiB`;
 }
 
-export function when(at: string): string {
-  return new Date(at).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const YEAR = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+
+/** A time as people say it: today 09:12, yesterday 18:40, Dec 14, or with its year if not this one. */
+export function day(at: string): string {
+  const then = new Date(at);
+  const now = new Date();
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (then.getTime() >= midnight) return `today ${TIME.format(then)}`;
+  if (then.getTime() >= midnight - 86_400_000) return `yesterday ${TIME.format(then)}`;
+  return then.getFullYear() === now.getFullYear() ? DATE.format(then) : YEAR.format(then);
+}
+
+/** How long ago, roughly: 40 s, 3 min, 2 h, 5 days. */
+export function ago(at: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(at).getTime()) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h`;
+  return `${Math.floor(seconds / 86_400)} days`;
 }
 
 /** An image id, short: its digest's first twelve characters. */
 export function shortImage(id: string): string {
   return id.replace(/^sha256:/, "").slice(0, 12);
+}
+
+/** An image by what people call it: its aliases, else its short digest. */
+export function imageName(id: string, images: ImageView[]): string {
+  const image = images.find((i) => i.id === id);
+  return image && image.aliases.length > 0 ? image.aliases.join(", ") : shortImage(id);
+}
+
+/** An image by name, and when it was imported. */
+export function imageLine(id: string, images: ImageView[]): string {
+  const image = images.find((i) => i.id === id);
+  return image ? `${imageName(id, images)}, imported ${day(image.created_at)}` : shortImage(id);
 }

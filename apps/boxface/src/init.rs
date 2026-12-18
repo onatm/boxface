@@ -73,7 +73,7 @@ key_file = "/var/lib/boxface/server/secrets.key"
 deliver_every = "1m"
 
 [tailscale]
-# tailscaled's local API, and how long it may take to answer. The access page reads this
+# tailscaled's local API, and how long it may take to answer. The host page reads this
 # host's tailnet state from it, and `boxface tailscale` sets the tailscale listener up from
 # it; neither changes tailscaled's settings. Leave the table out to name no Tailscale way.
 socket = "/var/run/tailscale/tailscaled.sock"

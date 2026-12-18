@@ -60,7 +60,7 @@ boxfacectl create dev && boxfacectl connect dev
 
 ## Reaching it from elsewhere
 
-The [web app](web.md)'s access page, at `/access`, says how you're connected and where each way in stands, with the commands left to run on this host. It changes nothing: each way is set up on the host.
+The [web app](web.md)'s host page, at `/host`, says where each way in stands, with the commands left to run on this host. It changes nothing: each way is set up on the host.
 
 ### Over Tailscale
 
@@ -80,7 +80,7 @@ The [web app](web.md)'s access page, at `/access`, says how you're connected and
    ```
 
    `boxface tailscale` reads this host's login and name from tailscaled, through `[tailscale]` in `boxface.toml`. Unless there is a Tailscale listener already, it adds one for that login and the owner, on `tailscale.sock` beside the host's socket. Then it runs `tailscale serve --bg unix:/run/boxface/tailscale.sock`. While the host isn't signed in, or has no HTTPS certificates, it refuses and says why.
-4. On another device on the tailnet, point `boxfacectl` at it, or open its `/access` or `/secrets` in a browser:
+4. On another device on the tailnet, point `boxfacectl` at it, or open it in a browser:
 
    ```sh
    boxfacectl init --url https://<host>.<tailnet>.ts.net
@@ -94,7 +94,7 @@ From any computer that can SSH to the host as root, or as a user in the `boxface
 
 ```sh
 ssh -N -L 8080:/run/boxface/api.sock you@host
-boxfacectl init --url http://localhost:8080        # or open http://localhost:8080/access
+boxfacectl init --url http://localhost:8080        # or open http://localhost:8080
 ```
 
 ## Checking it

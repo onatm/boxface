@@ -178,6 +178,22 @@ export interface Capabilities {
   limits: { environments?: number; vcpus?: number; memory_mib?: number; disk_gib?: number };
 }
 
+export interface TerminalView {
+  name: string;
+  pid: number;
+  argv: string[];
+  started_at: string;
+  clients: number;
+  size: { rows: number; cols: number };
+}
+
+export interface ListeningPortView {
+  port: number;
+  address: string;
+  pid?: number | null;
+  program?: string | null;
+}
+
 export interface ApiErrorBody {
   error: { code: string; message: string; retryable: boolean };
 }
@@ -228,6 +244,10 @@ export const api = {
   remove: (id: string, disk: Disposal) =>
     call<OperationView>("DELETE", `/v1/environments/${path(id)}?disk=${disk}`),
   operation: (id: string) => call<OperationView>("GET", `/v1/operations/${path(id)}`),
+  terminals: (id: string) => call<TerminalView[]>("GET", `/v1/environments/${path(id)}/terminals`),
+  closeTerminal: (id: string, name: string) =>
+    call<void>("DELETE", `/v1/environments/${path(id)}/terminals/${path(name)}`),
+  ports: (id: string) => call<ListeningPortView[]>("GET", `/v1/environments/${path(id)}/ports`),
 
   images: () => call<ImageView[]>("GET", "/v1/images"),
   staged: () => call<StagedImageView[]>("GET", "/v1/images/staged"),

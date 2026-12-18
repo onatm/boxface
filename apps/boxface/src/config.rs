@@ -33,8 +33,8 @@ pub struct Config {
     pub builds: Builds,
     /// Secrets: their key, and how they reach running environments.
     pub secrets: SecretsConfig,
-    /// tailscaled's local API, which the access page and `boxface tailscale` read; without
-    /// it, the access page names no Tailscale way.
+    /// tailscaled's local API, which the host page and `boxface tailscale` read; without
+    /// it, the host page names no Tailscale way.
     pub tailscale: Option<TailscaleConfig>,
 }
 
