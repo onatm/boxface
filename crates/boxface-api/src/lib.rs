@@ -4,8 +4,7 @@
 //! [`Boxface`](boxface_core::Boxface) and a [`Catalog`](boxface_catalog::Catalog), `guests`
 //! over a `Guests` that reaches each environment's guest agent, `catalog`, `secrets` over
 //! [`Secrets`](boxface_secrets::Secrets), `access` over an `Access` that names the ways in
-//! from elsewhere, `caller`, and `host`; and two pages for a browser,
-//! `secrets_page` and `access_page`. An app nests the ones it has, next to its
+//! from elsewhere, `caller`, and `host`. An app nests the ones it has, next to its
 //! own, and serves them with `serve` on `Listener`s: Unix sockets and TCP, with TLS from
 //! certificate files. Each listener has one [`Identity`], which every route but `GET /health`
 //! asks who called; a request it doesn't recognise is `401`. Every such route has CSRF
@@ -24,6 +23,6 @@ pub use identity::{Authority, Caller, Identity, IdentityError, Peer, Via};
 #[cfg(feature = "server")]
 pub use server::{
     Access, GuestConnection, GuestError, GuestStream, Guests, Listener, ListenerIdentity,
-    ServeError, Step, Tls, TlsError, Transport, Way, access, access_page, caller, catalog,
-    environments, guests, host, secrets, secrets_page, serve,
+    ServeError, Step, Tls, TlsError, Transport, Way, access, caller, catalog, environments, guests,
+    host, secrets, serve,
 };

@@ -10,6 +10,7 @@ Boxface runs on one Linux host with KVM: the worker as root, running Firecracker
 ## Building
 
 ```sh
+task web                       # the web app, which the server embeds: needs Bun
 cargo build --release -p boxface -p boxface-worker-daemon -p boxfacectl
 task guest                     # the guest agent, static, at bin/linux-amd64/boxface-guest
 ```
@@ -59,7 +60,7 @@ boxfacectl create dev && boxfacectl connect dev
 
 ## Reaching it from elsewhere
 
-The access page, at `/access`, says how you're connected and where each way in stands, with the commands left to run on this host. It changes nothing: each way is set up on the host.
+The [web app](web.md)'s access page, at `/access`, says how you're connected and where each way in stands, with the commands left to run on this host. It changes nothing: each way is set up on the host.
 
 ### Over Tailscale
 

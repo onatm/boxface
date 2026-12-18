@@ -9,6 +9,21 @@ tasks:
       - cargo fmt --all --check
       - cargo clippy --workspace --all-targets --all-features -- -D warnings
       - cargo doc --workspace --no-deps --all-features
+      - task: web-lint
+
+  web-lint:
+    desc: Type-check the web app
+    dir: apps/boxface/web
+    cmds:
+      - bun ci
+      - bun run lint
+
+  web:
+    desc: Build the web app into apps/boxface/web/dist, which the boxface server embeds when it is built next
+    dir: apps/boxface/web
+    cmds:
+      - bun ci
+      - bun run build
 
   guest:
     desc: Build the guest agent as a static Linux binary at bin/linux-amd64/boxface-guest, for images (BOXFACE_GUEST)

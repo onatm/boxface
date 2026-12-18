@@ -76,7 +76,7 @@ boxfacectl profile save agents --package claude-code --package codex --package o
 boxfacectl create dev --profile agents
 ```
 
-A secret's value is never sent from here: it is entered on the server's [secrets page](api.md#the-secrets-page), at `/secrets` in a browser, so it passes through no shell's history.
+A secret's value is never sent from here: it is entered in the server's [web app](web.md#secrets), at `/secrets` in a browser, so it passes through no shell's history.
 
 A name or an environment's id names an environment; a deleted one only by its id, such as to purge the disk its delete kept (`delete ID --purge-data`). A command that starts an operation follows it, printing each step as it is done, and prints the environment at the end; `--no-wait` returns once the operation is accepted. Ctrl-C stops following, and the operation goes on. Each operation is sent with a new idempotency key.
 

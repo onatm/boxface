@@ -71,10 +71,30 @@ jobs:
           cat err
           grep -q 'unknown field' err
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/boxface/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: apps/boxface/web/package.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: bun ci
+      - run: bun run lint
+      - run: bun run build
+      - name: The server embeds it
+        run: cargo test -p boxface "web::"
+        env:
+          BOXFACE_WEB_BUILT: "1"
+
   # The one check main requires: every job above succeeded.
   check:
     if: always()
-    needs: [lint, test-linux, test-macos, msrv, guest]
+    needs: [lint, test-linux, test-macos, msrv, guest, web]
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.lint.result }} ${{ needs.test-linux.result }} ${{ needs.test-macos.result }} ${{ needs.msrv.result }} ${{ needs.guest.result }}" = "success success success success success"
+      - run: test "${{ needs.lint.result }} ${{ needs.test-linux.result }} ${{ needs.test-macos.result }} ${{ needs.msrv.result }} ${{ needs.guest.result }} ${{ needs.web.result }}" = "success success success success success success"

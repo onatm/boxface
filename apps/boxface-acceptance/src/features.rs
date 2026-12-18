@@ -170,22 +170,32 @@ async fn secrets(s: &mut Suite, id: EnvironmentId) -> Fallible<()> {
     let everywhere = Variable::try_from("ACCEPTANCE_EVERYWHERE".to_owned())?;
     let only_value = format!("{}only", s.run);
     let everywhere_value = format!("{}everywhere", s.run);
-    let page = reqwest::Client::builder()
+    // A value goes in as the web app sends it: the client sends none.
+    let web = reqwest::Client::builder()
         .unix_socket(s.socket.clone())
         .build()?;
-    for (variable, value, given) in [
-        (&only, &only_value, "given=only&commands=acceptance-probe"),
-        (&everywhere, &everywhere_value, "given=everywhere&commands="),
+    for (variable, value, scope) in [
+        (
+            &only,
+            &only_value,
+            serde_json::json!({"only": ["acceptance-probe"]}),
+        ),
+        (
+            &everywhere,
+            &everywhere_value,
+            serde_json::json!("everywhere"),
+        ),
     ] {
-        let entered = page
-            .post("http://boxface/secrets")
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(format!("variable={variable}&value={value}&{given}"))
+        let entered = web
+            .post("http://boxface/v1/secrets")
+            .json(
+                &serde_json::json!({"variable": variable.as_str(), "value": value, "scope": scope}),
+            )
             .send()
             .await?;
         s.report.check(
-            &format!("{variable} entered on the page"),
-            entered.status().is_success(),
+            &format!("{variable} entered as the web app enters it"),
+            entered.status() == reqwest::StatusCode::CREATED,
         );
     }
     let outcome = given(s, id, &only_value, &everywhere_value).await;
