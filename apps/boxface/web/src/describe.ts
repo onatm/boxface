@@ -1,0 +1,122 @@
+// What the API's state means, in words a person reads: shared by the pages that show it.
+
+import type {
+  EnvironmentView,
+  OperationView,
+  ProfileHistory,
+  ProfileSpec,
+  RevisionView,
+  Step,
+  TemplateView,
+} from "./api";
+import type { Tone } from "./ui";
+
+export const STEPS: Record<Step, string> = {
+  create_disk: "Making the data disk",
+  create_network: "Setting up the network",
+  start_vm: "Starting the VM",
+  wait_ready: "Waiting for the guest agent",
+  stop_vm: "Stopping the VM",
+  remove_network: "Removing the network",
+  purge_disk: "Purging the data disk",
+};
+
+/** The steps an operation runs, in order, as the server plans them. */
+export function stepsOf(operation: OperationView): Step[] {
+  switch (operation.kind) {
+    case "create":
+      return ["create_disk", "create_network", "start_vm", "wait_ready"];
+    case "start":
+      return ["create_network", "start_vm", "wait_ready"];
+    case "stop":
+      return ["stop_vm", "remove_network"];
+    case "delete":
+      return operation.disk === "purge" ? ["stop_vm", "remove_network", "purge_disk"] : ["stop_vm", "remove_network"];
+  }
+}
+
+/** States an environment passes through on its way somewhere: a page reloads while one is in them. */
+export const MOVING = new Set(["pending", "starting", "stopping", "deleting"]);
+
+/** An environment's state as a title, a line saying what it means or what to do, and a tone. */
+export function stateOf(environment: EnvironmentView): { title: string; detail: string; tone: Tone } {
+  const observed = environment.observed;
+  switch (observed.state) {
+    case "running":
+      return { title: "Running", detail: "", tone: "ok" };
+    case "pending":
+      return { title: "Waiting to be made", detail: "", tone: "moving" };
+    case "starting":
+      return { title: "Starting…", detail: "", tone: "moving" };
+    case "stopping":
+      return { title: "Stopping…", detail: "", tone: "moving" };
+    case "deleting":
+      return { title: "Deleting…", detail: "", tone: "moving" };
+    case "deleted":
+      return { title: "Deleted", detail: "", tone: "idle" };
+    case "error":
+      return { title: "Failed", detail: `${observed.message}. Start it again, or delete it.`, tone: "bad" };
+    case "stopped":
+      if (observed.cause?.cause === "vm_lost") {
+        return { title: "Stopped: its VM was lost", detail: "Its disk is safe: start it again.", tone: "bad" };
+      }
+      if (observed.cause?.cause === "start_failed") {
+        return { title: "Stopped: it failed to start", detail: observed.cause.message, tone: "bad" };
+      }
+      return { title: "Stopped", detail: "Its disk keeps everything.", tone: "idle" };
+  }
+}
+
+export function canStart(environment: EnvironmentView): boolean {
+  return environment.observed.state === "stopped" || environment.observed.state === "error";
+}
+
+/** The profile revision behind a drive, and the newest ready revision after it, if any. */
+export interface ProfileOf {
+  name: string;
+  revision: RevisionView | null;
+  newer: RevisionView | null;
+}
+
+export function profileOf(drive: string | null, histories: ProfileHistory[]): ProfileOf | null {
+  if (drive === null) return null;
+  for (const history of histories) {
+    const revision = history.revisions.find((r) => r.drive === drive);
+    if (revision) {
+      const newer =
+        history.revisions.find((r) => r.number > revision.number && r.build.state === "ready") ?? null;
+      return { name: history.name, revision, newer };
+    }
+  }
+  return { name: "a removed profile", revision: null, newer: null };
+}
+
+/** The packages a spec lists; none for a Home Manager module, which lists its own. */
+export function packagesOf(spec: ProfileSpec): string[] | null {
+  return "packages" in spec.home ? spec.home.packages : null;
+}
+
+/** What changed from one spec to the next, as `+ go − neovim`; empty when nothing listed did. */
+export function changes(from: ProfileSpec | undefined, to: ProfileSpec): string {
+  const before = from ? packagesOf(from) : [];
+  const after = packagesOf(to);
+  if (after === null) return before === null ? "module changed" : "a Home Manager module";
+  if (before === null) return after.map((p) => `+ ${p}`).join("  ");
+  const added = after.filter((p) => !before.includes(p)).map((p) => `+ ${p}`);
+  const removed = before.filter((p) => !after.includes(p)).map((p) => `− ${p}`);
+  const listed = [...added, ...removed];
+  if (from && from.unfree !== to.unfree) listed.push(to.unfree === "allowed" ? "unfree allowed" : "unfree refused");
+  if (from && JSON.stringify(from.dotfiles) !== JSON.stringify(to.dotfiles)) listed.push("dotfiles changed");
+  return listed.join("  ");
+}
+
+/** The latest revision whose drive is ready: the one a new environment gets. */
+export function latestReady(history: ProfileHistory): RevisionView | null {
+  return history.revisions.find((r) => r.build.state === "ready") ?? null;
+}
+
+export const DEFAULT = "default";
+
+export function defaults(templates: TemplateView[]): TemplateView | undefined {
+  return templates.find((t) => t.name === DEFAULT);
+}

@@ -11,7 +11,7 @@ use axum::{Extension, Json, Router};
 use crate::Caller;
 use crate::wire::{AccessView, CallerView, StepView, ViaView, WayView};
 
-/// The ways to reach this host's API from elsewhere, which the access page shows. The app
+/// The ways to reach this host's API from elsewhere, which the host page shows. The app
 /// says them, from what it knows of its listeners and of the networks they are reached
 /// through; the page changes nothing.
 #[async_trait]

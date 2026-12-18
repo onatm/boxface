@@ -1,4 +1,4 @@
-//! The ways in the access page names: Tailscale, from this server's configuration and
+//! The ways in the host page names: Tailscale, from this server's configuration and
 //! tailscaled's state; and an SSH tunnel to the host's socket.
 
 use std::path::{Path, PathBuf};
@@ -268,7 +268,7 @@ fn ssh(host: &HostSocket) -> Way {
                 Some(format!("ssh -N -L 8080:{socket} <user>@<this host>")),
             ),
             step(
-                "Then open http://localhost:8080/access there, or point boxfacectl at it.",
+                "Then open http://localhost:8080 there, or point boxfacectl at it.",
                 Some("boxfacectl init --url http://localhost:8080".into()),
             ),
         ],

@@ -19,7 +19,7 @@ Libraries are in `crates/`: Boxface's server is built from them, and so is any p
 | [`boxface-catalog`](crates/boxface-catalog) | The [catalog](docs/catalog.md): images, aliases, profiles and templates, and filling in a create | built |
 | [`boxface-store`](crates/boxface-store) | Store backends: SQLite and Postgres | built in part: SQLite |
 | [`boxface-identity`](crates/boxface-identity) | Identities built on standards: `Local`; an auth server's tokens and grants later | built in part: `Local` |
-| [`boxface-tailscale`](crates/boxface-tailscale) | Tailscale: the identity for the socket `tailscale serve` connects to, and tailscaled's state, read for the access page | built |
+| [`boxface-tailscale`](crates/boxface-tailscale) | Tailscale: the identity for the socket `tailscale serve` connects to, and tailscaled's state, read for the host page | built |
 | [`boxface-secrets`](crates/boxface-secrets) | Each owner's [secrets](docs/secrets.md), encrypted, each a variable given to every program or only some commands | built: stored, entered in the web app, given to running environments |
 | [`boxface-worker`](crates/boxface-worker) | Calling the worker: `WorkerClient`, what the calls carry, and `worker.toml` | built |
 | [`boxface-api`](crates/boxface-api) | HTTP routes as routers an app composes, their listeners, and the types on the wire | built in part: environments, operations, the catalog and secrets |
