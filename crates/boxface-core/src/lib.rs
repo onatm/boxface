@@ -27,7 +27,7 @@ mod worker;
 pub use access::{Access, AccessError, NoSharing, Principal, Role};
 pub use async_trait::async_trait;
 pub use audit::{AuditAction, AuditEvent};
-pub use boxface::{Accessible, Boxface, BoxfaceBuilder, CreateRequest, Error};
+pub use boxface::{Accessible, Boxface, BoxfaceBuilder, CreateRequest, Error, StoreFailure};
 pub use environment::{DataDisk, DesiredState, Environment, ObservedState, Retention, StopCause};
 pub use error::InvalidValue;
 pub use id::{

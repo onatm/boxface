@@ -156,7 +156,8 @@ pub enum Refusal {
     /// The owner has no such environment.
     #[error("no such environment")]
     NotFound,
-    /// The environment is deleted, and the request isn't to purge its retained disk.
+    /// The environment is deleted, and the request isn't to purge its retained disk, or to
+    /// delete it again after a delete that failed.
     #[error("the environment is deleted")]
     Deleted,
     /// A create would go over one of the host's limits.

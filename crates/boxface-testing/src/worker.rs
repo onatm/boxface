@@ -28,6 +28,7 @@ struct State {
     running: BTreeSet<EnvironmentId>,
     failing: HashMap<Step, String>,
     refusing_builds: Option<String>,
+    refusing_removals: Option<String>,
     unavailable: u32,
     held: HashMap<Step, Arc<Semaphore>>,
     staged: BTreeMap<ImportSource, ImageId>,
@@ -87,6 +88,17 @@ impl FakeWorker {
     /// Starts builds again.
     pub fn accept_builds(&self) {
         self.state().refusing_builds = None;
+    }
+
+    /// Fails to remove profile drives, saying `reason`, until
+    /// [`accept_removals`](Self::accept_removals).
+    pub fn refuse_removals(&self, reason: &str) {
+        self.state().refusing_removals = Some(reason.to_owned());
+    }
+
+    /// Removes profile drives again.
+    pub fn accept_removals(&self) {
+        self.state().refusing_removals = None;
     }
 
     /// The owners whose build caches were removed, in order.
@@ -263,6 +275,9 @@ impl CatalogWorker for FakeWorker {
 
     async fn remove_profile_drive(&self, drive: &ProfileDriveId) -> Result<(), WorkerError> {
         let mut state = self.state();
+        if let Some(reason) = &state.refusing_removals {
+            return Err(WorkerError::Failed(reason.clone()));
+        }
         state.drives.remove(drive);
         state.builds.remove(drive);
         Ok(())

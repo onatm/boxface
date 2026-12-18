@@ -124,6 +124,10 @@ impl Builder {
     /// profile's latest ready drive, the drives of environments that aren't deleted, pending
     /// and building ones, and any changed within `grace`, so a drive just saved again isn't
     /// removed under it. A pruned drive is built again if a revision with it is saved again.
+    ///
+    /// Each drive is recorded as pruned before the worker removes it, so a prune cut short
+    /// leaves a drive the store no longer keeps, which the next prune removes, never one the
+    /// store says is ready but the worker has lost.
     pub async fn prune(&self, grace: Duration) -> Result<Vec<ProfileDriveId>, CatalogError> {
         let now = Timestamp::now();
         let since = now
@@ -135,8 +139,8 @@ impl Builder {
             if kept.contains(&drive) {
                 continue;
             }
-            self.worker.remove_profile_drive(&drive).await?;
             self.store.drive_pruned(&drive, now).await?;
+            self.worker.remove_profile_drive(&drive).await?;
             tracing::info!(%drive, "unused profile drive removed");
             removed.push(drive);
         }

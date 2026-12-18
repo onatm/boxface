@@ -53,6 +53,7 @@ checks!(
     finishing_needs_a_running_operation,
     a_delete_keeps_the_disk_unless_asked_to_purge_it,
     a_deleted_environment_takes_nothing_but_a_purge,
+    a_failed_delete_can_be_asked_again,
     limits_count_what_is_kept,
     a_lost_vm_stops_only_an_idle_running_environment,
     every_request_is_audited,
@@ -680,6 +681,36 @@ async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleSt
     )
     .await?;
     eq("purging again", again, Refusal::Deleted)
+}
+
+async fn a_failed_delete_can_be_asked_again(store: impl LifecycleStore) -> Outcome {
+    let alice = owner("alice");
+    let created = new(&store, create(&alice, "dev")).await?;
+    run(&store, &created, Ok(())).await?;
+    let delete = OperationKind::Delete {
+        disk: DiskDisposal::Retain,
+    };
+    let first = new(&store, submission(&alice, created.target, delete.clone())).await?;
+    let failure = Failure {
+        error: step_failed(Step::RemoveNetwork),
+        cleanup: Cleanup::NotDone,
+    };
+    run(&store, &first, Err(failure)).await?;
+    let refusal = refused(
+        &store,
+        submission(&alice, created.target, OperationKind::Start),
+    )
+    .await?;
+    eq("a start after the failed delete", refusal, Refusal::Deleted)?;
+    let again = new(&store, submission(&alice, created.target, delete.clone())).await?;
+    run(&store, &again, Ok(())).await?;
+    eq(
+        "its observed state",
+        environment(&store, &created).await?.observed,
+        ObservedState::Deleted,
+    )?;
+    let refusal = refused(&store, submission(&alice, created.target, delete)).await?;
+    eq("a delete once deleted", refusal, Refusal::Deleted)
 }
 
 async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {

@@ -116,6 +116,14 @@ async fn serve(path: &Path) -> Result<(), Failure> {
     let boxface = Boxface::builder(store, worker, NoSharing)
         .limits(config.limits)
         .retry_every(config.lifecycle.retry_every)
+        .on_store_failure(|failure| {
+            tracing::warn!(
+                environment = %failure.environment,
+                operation = ?failure.operation.map(|id| id.to_string()),
+                error = %failure.error,
+                "the store failed; the operation runs again at the next reconcile",
+            );
+        })
         .build();
 
     let app = axum::Router::new()

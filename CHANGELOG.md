@@ -6,6 +6,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **Store failures in the background.** `BoxfaceBuilder::on_store_failure` is called with each store failure that ends the background run of an environment's operations (`StoreFailure`: the environment, the operation, the error); the server logs them. `FakeWorker::refuse_removals` fails profile drive removals.
 - **`examples/server`.** A server composed only from the libraries in `crates/`: environments and the catalog, for one owner, on a Unix socket. CI builds it, so building a product on Boxface keeps working.
 - **The access page.** `boxface_api::access_page` serves `/access`: how the caller came, from their `Caller`'s new `Via` (`Host`, or `Network` with the login a network vouched for), and the ways to reach the API from elsewhere that an `Access` names, each a `Way` with its state, URL and `Step`s. It changes nothing. The server names Tailscale, from its configuration and tailscaled's state, and an SSH tunnel to the host's socket. The secrets page and the access page link to each other.
 - **`boxface tailscale`.** `boxface tailscale <config>`, as root on the host, adds a listener for this host's Tailscale login to `boxface.toml`, unless there is one, and points `tailscale serve` at it; it refuses while the host isn't signed in or has no HTTPS certificates. `docs/install.md` gives the steps for reaching Boxface over Tailscale or SSH.
@@ -60,6 +61,8 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **A prune cut short.** A server stopped while pruning a profile drive, after the worker removed it but before the store recorded it, left the drive ready with no file, and every create with that profile failed. The store now records a drive as pruned first, and the next prune removes what the worker still has.
+- **Deleting again after a failed delete.** An environment whose delete failed, left in error, refused every request as deleted. A delete may now be asked again.
 - **CSRF.** Only the secrets page had CSRF protection; over Tailscale, every other route, WebSocket handshakes included, was open to CSRF as the owner. Every route but `GET /health` now refuses cross-site requests (`Sec-Fetch-Site`, else `Origin` against `Host` or `X-Forwarded-Host`).
 - **A store failure failed the operation.** When the store failed while an operation ran, such as after the worker started a VM, the runner finished it as failed, with the VM left running and the environment in error. It now leaves the operation unfinished, to run again from its first step not recorded.
 - **Work a store failure stranded waited for a restart.** `boxface` calls `kick` every `lifecycle.reconcile_every`, so an operation left unfinished runs once the store is back, with no restart and no other request.

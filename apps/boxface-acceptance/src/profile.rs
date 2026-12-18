@@ -73,7 +73,11 @@ async fn built(s: &mut Suite, name: &ProfileName) -> Fallible<()> {
     let mut spec = s.spec("p1", s.image.clone(), 1024)?;
     spec.profile = Some(ProfileChoice::Named(name.clone()));
     let created = s.create(&spec, &s.key("p1")?).await?;
-    let succeeded = matches!(s.finish(created.id).await?.state, OperationState::Succeeded);
+    let finished = s.finish(created.id).await?;
+    let succeeded = matches!(finished.state, OperationState::Succeeded);
+    if let OperationState::Failed { error } = &finished.state {
+        s.report.note(format!("{error:?}"));
+    }
     s.report.check("an environment with it starts", succeeded);
     if succeeded {
         let guest = s.guest(created.environment).await?;
