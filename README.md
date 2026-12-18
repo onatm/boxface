@@ -1,6 +1,6 @@
 # Boxface
 
-Boxface runs persistent development environments in Firecracker microVMs on a Linux host you control. Each has a fixed, read-only system and toolset, and a data disk of its own for the home, repositories and whatever agents keep, so it goes on running when you disconnect. You create one, attach a terminal, forward ports or `ssh` in, and run what you like there, coding agents included, as ordinary programs.
+Boxface runs persistent development environments in Firecracker microVMs on a Linux host you control. Each has a fixed, read-only system, the tools its owner's profile lists, and a data disk of its own for the home, repositories and whatever agents keep, so it goes on running when you disconnect. You create one, attach a terminal, forward ports or `ssh` in, and run what you like there, coding agents included, as ordinary programs.
 
 Boxface in Rust is a set of library crates and thin binaries. A server is composed from a store (SQLite or Postgres), a worker, an identity and an access check, so the same crates run Boxface on its own, with no users, one user or many, and inside an app that has users of its own. `boxface-manifatura` lets an agent built with [manifatura](https://github.com/onatm/manifatura) work in a VM, and gives each of its subagents a VM of its own.
 

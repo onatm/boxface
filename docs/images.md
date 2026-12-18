@@ -8,10 +8,8 @@ An image is what a VM boots: a directory with a kernel, `vmlinux`, and a root fi
 | --- | --- |
 | `host-setup.sh` | the host itself: Firecracker v1.17.0, checksum-verified, at `/usr/local/bin/firecracker`, and a KVM check |
 | `kernel.sh` | Linux 6.18.55 from Firecracker's guest configuration and `kernel.fragment`; it fails if a kernel option rootless Docker needs is missing |
-| `profile.sh` | installs Nix on the host, for the next two |
-| `image.sh` | an image with a toolset: the packages of `images/profile/flake.nix` in the root filesystem |
-| `profile-images.sh` | for [profiles](catalog.md#profiles): a base image with no toolset, and the builder that builds profile drives |
-| `rootfs.sh` | the root filesystem both use, with mkosi v27.1; it clones mkosi the first time, so run `image.sh` once before `profile-images.sh`, or set `MKOSI` |
+| `profile-images.sh` | the base image, whose tools come from a [profile](catalog.md#profiles), and the builder that builds profile drives; it installs Nix on the host the first time |
+| `rootfs.sh` | the base image's root filesystem, with mkosi v27.1, which it clones the first time |
 
 Every build adds the [guest agent](guest-agent.md), from the static binary `BOXFACE_GUEST` names (`task guest` builds it). The steps are in [installing](install.md#building).
 
@@ -31,19 +29,18 @@ The kernel's command line gives the guest its address (`ip=<guest>::<host>:255.2
 
 ## The guest
 
-- **One user.** `dev`, uid and gid 1000, home `/home/dev`, with no `sudo`. The root filesystem and `/nix` are read-only, so the system and the toolset can't be changed from inside; what a user installs for themselves, with mise, npm, cargo or Docker, goes on the data disk.
+- **One user.** `dev`, uid and gid 1000, home `/home/dev`, with no `sudo`. The root filesystem and `/nix` are read-only, so the system and the profile's tools can't be changed from inside; what a user installs for themselves, with mise, npm, cargo or Docker, goes on the data disk.
 - **Rootless Docker.** Docker runs as a user service of `dev`'s, which lingers, with subordinate ids `100000:65536`, and `DOCKER_HOST=unix:///run/user/1000/docker.sock`. The system's Docker is masked. Images and containers are in the home, on the data disk.
-- **The toolset first on `PATH`.** `/opt/boxface/profile/bin` comes first, from `/etc/environment` and `profile.d`; login shells also read Home Manager's `hm-session-vars.sh`. Home Manager's activation never runs.
+- **The profile's tools first on `PATH`.** `/opt/boxface/profile/bin` comes first, from `/etc/environment` and `profile.d`; login shells also read Home Manager's `hm-session-vars.sh`. Home Manager's activation never runs.
 - **`C.UTF-8`.** sshd doesn't take a client's `LANG` or `LC_*`.
 - **SSH.** sshd uses the host key on the data disk, refuses root and passwords, and reads keys only from `~/.ssh/authorized_keys`.
 - **Ready.** `boxface-ready.service` tells the worker over vsock once sshd and the guest agent serve; until then the environment isn't running.
 
 A clean stop is Ctrl-Alt-Del, which the guest kernel takes through the i8042 keyboard driver (`kernel.fragment`); without it every stop waits out the worker's `vms.stop_timeout`, then is forced.
 
-## Two kinds of image
+## Tools come from profiles
 
-- **With a toolset** (`image.sh`): the closure of `images/profile/flake.nix`'s Home Manager `home-path` is in the root filesystem, linked at `/opt/boxface/profile`, with the dotfiles of `images/dotfiles/`.
-- **Base** (`profile-images.sh`): no toolset. `/opt/boxface/profile` links to `/nix/profile` and `/usr/share/boxface` to `/nix/boxface`, both on the profile drive, so an environment gets its owner's profile.
+An image carries no tools of its own beyond Debian's and Docker. `/opt/boxface/profile` links to `/nix/profile` and `/usr/share/boxface` to `/nix/boxface`, both on the profile drive, so an environment gets the tools and dotfiles of the profile it was made with, which its owner chooses. `images/profile/flake.lock` pins the nixpkgs and Home Manager every profile is built from.
 
 ## Dotfiles and the home
 

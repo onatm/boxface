@@ -14,10 +14,13 @@ cargo build --release -p boxface -p boxface-worker-daemon -p boxfacectl
 task guest                     # the guest agent, static, at bin/linux-amd64/boxface-guest
 ```
 
-Images carry the guest agent, which the server talks to; build them on the host, as root, after `images/kernel.sh` and `images/profile.sh` ([images](images.md) says what they hold). `profile-images.sh` uses the mkosi checkout `image.sh` makes, so run that first, or set `MKOSI`:
+Images carry the guest agent, which the server talks to, and no tools: those come from [profiles](catalog.md#profiles). Build the base image and the profile builder on the host, as root, after `images/kernel.sh` ([images](images.md) says what they hold):
 
-- an image with a toolset: `BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/image.sh`, giving `vmlinux` and `rootfs.ext4` in `/var/tmp/boxface-images/main/out/`;
-- or, for [profiles](catalog.md#profiles), a base image and the builder: `BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/profile-images.sh`, giving `vmlinux`, `base.ext4` and `builder.ext4` in `/var/tmp/boxface-images/profiles/out/`.
+```sh
+BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/profile-images.sh
+```
+
+It gives `vmlinux`, `base.ext4` and `builder.ext4` in `/var/tmp/boxface-images/profiles/out/`.
 
 ## Installing
 

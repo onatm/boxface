@@ -54,6 +54,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Removed
 
+- **The toolset image.** `images/image.sh`, `images/profile.sh` and the sample `images/dotfiles/` are gone, and `images/profile/flake.nix` lists no packages: images carry no tools, and coding agents or anything else come from the profile an owner chooses. `profile-images.sh` builds the base image and the builder, and installs Nix on the host the first time. `images/profile/flake.lock` still pins every profile.
 - **Values through the API.** `PUT /v1/secrets/{variable}`, `wire::SaveSecret`, `ApiClient::save_secret` and `SavedSecret`: a value is entered on the secrets page.
 - **The Go version.** `boxface-api`, `boxface-worker` and `boxfacectl` in Go, their install in `deploy/`, the shell acceptance scripts in `test/`, the Go tasks, and the Go CI and release workflows. The Rust version replaces them. CI runs the Rust checks on every pull request, and its `check` job, which needs the others, is the one `main` requires.
 - **Research and Go's design docs.** The research results, the spikes behind them, and the Go version's architecture, roadmap and design docs. What still holds of them is in the Rust docs.

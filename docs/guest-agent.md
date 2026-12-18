@@ -179,7 +179,7 @@ harness.guest().write(&file, b"hello").await?;
 `task guest` builds the guest agent as a static Linux binary, `bin/linux-amd64/boxface-guest`. Run it on Linux, such as the host that builds images, after `rustup target add x86_64-unknown-linux-musl`; CI builds and checks the same binary. Every image build adds it, from the binary `BOXFACE_GUEST` names:
 
 ```sh
-BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/image.sh
+BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/profile-images.sh
 ```
 
 The build installs `images/guest-agent/`: the systemd unit `boxface-guest.service`, which runs it as `dev` with the environment from `/etc/environment`; `/etc/boxface/guest.toml`; `/etc/profile.d/zz-boxface-shims.sh`, which puts the shims, in the unit's `RuntimeDirectory`, first on a login shell's `PATH`, after the other profile scripts have put theirs; and a drop-in that makes `boxface-ready.service` wait for it. The image contract in `images/rootfs.sh` checks them. Stopping the unit stops every command and background process the guest agent started.

@@ -1,5 +1,5 @@
 {
-  description = "Boxface's toolset";
+  description = "The nixpkgs and Home Manager every profile is pinned to: flake.lock is the catalog's flake_lock";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/7c8764b7c7b09b34f632464276218ef9090eaa11";
@@ -9,38 +9,5 @@
     };
   };
 
-  outputs = { nixpkgs, home-manager, ... }:
-    let
-      pkgs = import nixpkgs {
-        system = "x86_64-linux";
-        config.allowUnfreePredicate = pkg: builtins.elem (nixpkgs.lib.getName pkg) [ "claude-code" ];
-      };
-    in
-    {
-      homeConfigurations.dev = home-manager.lib.homeManagerConfiguration {
-        inherit pkgs;
-        modules = [
-          {
-            home.username = "dev";
-            home.homeDirectory = "/home/dev";
-            home.stateVersion = "26.05";
-            home.packages = with pkgs; [
-              claude-code
-              codex
-              opencode
-              pi-coding-agent
-              mise
-              nodejs
-              rustc
-              cargo
-              gcc
-              git
-              tmux
-              chezmoi
-              cacert
-            ];
-          }
-        ];
-      };
-    };
+  outputs = { ... }: { };
 }
