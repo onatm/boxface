@@ -11,10 +11,11 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use boxface_api::wire::{EnvironmentView, OperationEvent, OperationView};
-use boxface_api_client::{ApiClient, Endpoint, Imported, Url};
+use boxface_api::wire::{BuildView, EnvironmentView, OperationEvent, OperationView, RevisionView};
+use boxface_api_client::{ApiClient, Endpoint, Imported, SavedProfile, Url};
 use boxface_catalog::{
-    ImageAlias, ImageRef, ImportSource, ProfileChoice, ProfileName, Template, TemplateName,
+    Dotfiles, GitRef, Home, ImageAlias, ImageRef, ImportSource, Module, NixAttribute, Packages,
+    ProfileChoice, ProfileName, ProfileSpec, Repository, Template, TemplateName, Unfree,
 };
 use boxface_core::{
     DiskDisposal, DiskGib, EnvironmentId, EnvironmentName, IdempotencyKey, ImageId, MemoryMib,
@@ -74,6 +75,9 @@ enum Command {
     /// secrets page, at /secrets in a browser, never here.
     #[command(subcommand)]
     Secret(SecretCommand),
+    /// Your profiles: the tools and dotfiles an environment's home gets, built into a drive.
+    #[command(subcommand)]
+    Profile(ProfileCommand),
     /// Create an environment; what isn't given comes from the template, then `default`.
     Create {
         #[arg(value_parser = |name: &str| EnvironmentName::try_from(name))]
@@ -210,6 +214,65 @@ enum ImageCommand {
 }
 
 #[derive(Subcommand)]
+enum ProfileCommand {
+    /// Your profiles, each with its latest revision and how its drive's build stands.
+    List,
+    /// A profile's revisions, newest first: what each lists, and its drive's build.
+    Show { name: ProfileName },
+    /// Save a revision of a profile, made if it is new, and follow its drive's build to the end.
+    Save {
+        name: ProfileName,
+        #[command(flatten)]
+        home: HomeArgs,
+        /// Let nixpkgs build unfree packages, such as claude-code; else they are refused.
+        #[arg(long)]
+        unfree: bool,
+        /// A public https repository of dotfiles, rendered into the home with chezmoi.
+        #[arg(long, value_parser = |url: &str| Repository::try_from(url.to_owned()))]
+        dotfiles: Option<Repository>,
+        /// The dotfiles' branch, tag or commit; else the repository's default branch.
+        #[arg(long, requires = "dotfiles", value_parser = |r: &str| GitRef::try_from(r.to_owned()))]
+        dotfiles_ref: Option<GitRef>,
+        #[command(flatten)]
+        wait: WaitArgs,
+    },
+    /// Remove a profile, which no template may name; environments made with it keep it.
+    Remove { name: ProfileName },
+}
+
+/// What the home holds: one of the two.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct HomeArgs {
+    /// A nixpkgs attribute name, such as ripgrep or python3Packages.requests; repeatable.
+    #[arg(
+        long = "package",
+        value_name = "ATTRIBUTE",
+        value_parser = |name: &str| NixAttribute::try_from(name.to_owned()),
+    )]
+    packages: Option<Vec<NixAttribute>>,
+    /// A Home Manager module, which lists its own packages.
+    #[arg(long, value_name = "FILE")]
+    module: Option<PathBuf>,
+}
+
+impl HomeArgs {
+    fn home(self) -> Result<Home, Failure> {
+        Ok(match (self.packages, self.module) {
+            (Some(packages), _) => Home::Packages(Packages::try_from(packages)?),
+            (None, Some(path)) => {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                Home::Module(
+                    Module::try_from(text).map_err(|e| format!("{}: {e}", path.display()))?,
+                )
+            }
+            (None, None) => return Err("give --package or --module".into()),
+        })
+    }
+}
+
+#[derive(Subcommand)]
 enum SecretCommand {
     /// Your secrets, with who gets each; never their values.
     List,
@@ -314,6 +377,7 @@ async fn run(cli: Cli) -> Result<Outcome, Failure> {
         } => setup(&client, &cli_out, source, alias, template).await,
         Command::Image(command) => image(&client, &cli_out, command).await,
         Command::Secret(command) => secret(&client, &cli_out, command).await,
+        Command::Profile(command) => profile(&client, &cli_out, command).await,
         Command::Create {
             name,
             template,
@@ -704,6 +768,175 @@ async fn secret(client: &ApiClient, out: &Out, command: SecretCommand) -> Result
                 writeln!(w, "removed {variable}")
             })
         }
+    }
+}
+
+async fn profile(
+    client: &ApiClient,
+    out: &Out,
+    command: ProfileCommand,
+) -> Result<Outcome, Failure> {
+    match command {
+        ProfileCommand::List => {
+            let profiles = client.profiles().await?;
+            out.print(&profiles, |w| {
+                let mut rows = vec![row(["NAME", "REVISION", "BUILD", "UPDATED"])];
+                for profile in &profiles {
+                    rows.push(vec![
+                        profile.name.to_string(),
+                        profile.latest.number.to_string(),
+                        build(&profile.latest.build),
+                        profile.latest.updated_at.to_string(),
+                    ]);
+                }
+                table(w, &rows)
+            })
+        }
+        ProfileCommand::Show { name } => {
+            let history = client.profile(&name).await?;
+            out.print(&history, |w| {
+                let mut rows = vec![row(["REVISION", "BUILD", "HOME", "UNFREE", "DOTFILES"])];
+                for revision in &history.revisions {
+                    rows.push(vec![
+                        revision.number.to_string(),
+                        build(&revision.build),
+                        home(&revision.spec.home),
+                        word(&revision.spec.unfree),
+                        revision.spec.dotfiles.as_ref().map_or_else(
+                            || "-".to_owned(),
+                            |d| match &d.reference {
+                                Some(r) => format!("{}@{r}", d.repository),
+                                None => d.repository.to_string(),
+                            },
+                        ),
+                    ]);
+                }
+                table(w, &rows)
+            })
+        }
+        ProfileCommand::Save {
+            name,
+            home,
+            unfree,
+            dotfiles,
+            dotfiles_ref,
+            wait,
+        } => {
+            let spec = ProfileSpec {
+                home: home.home()?,
+                unfree: if unfree {
+                    Unfree::Allowed
+                } else {
+                    Unfree::Refused
+                },
+                dotfiles: dotfiles.map(|repository| Dotfiles {
+                    repository,
+                    reference: dotfiles_ref,
+                }),
+            };
+            let saved = match client.save_profile(&name, &spec).await? {
+                SavedProfile::New(profile) => {
+                    eprintln!("saved {name} as revision {}", profile.latest.number);
+                    profile
+                }
+                SavedProfile::Unchanged(profile) => {
+                    eprintln!(
+                        "{name}'s latest revision, {}, has this already",
+                        profile.latest.number
+                    );
+                    profile
+                }
+            };
+            if wait.no_wait {
+                return out.print(&saved, |w| writeln!(w, "{}", build(&saved.latest.build)));
+            }
+            let revision = built(client, &name, saved.latest.number).await?;
+            let Some(revision) = revision else {
+                return Ok(Outcome::Interrupted);
+            };
+            out.print(&revision, |w| writeln!(w, "{}", build(&revision.build)))?;
+            match &revision.build {
+                BuildView::Failed {
+                    error, log_tail, ..
+                } => {
+                    eprintln!("{log_tail}");
+                    Err(format!("{name}'s drive didn't build: {error}").into())
+                }
+                _ => Ok(Outcome::Done),
+            }
+        }
+        ProfileCommand::Remove { name } => {
+            client.remove_profile(&name).await?;
+            out.print(&serde_json::json!({ "removed": name }), |w| {
+                writeln!(w, "removed {name}")
+            })
+        }
+    }
+}
+
+/// Follows a revision's build until it is ready, failed or pruned, printing why it waits
+/// when that changes; `None` if Ctrl-C stopped it, while the build goes on.
+async fn built(
+    client: &ApiClient,
+    name: &ProfileName,
+    number: u32,
+) -> Result<Option<RevisionView>, Failure> {
+    let follow = async {
+        let mut said = String::new();
+        loop {
+            let history = client.profile(name).await?;
+            let revision = history
+                .revisions
+                .into_iter()
+                .find(|r| r.number == number)
+                .ok_or_else(|| format!("{name} has no revision {number}"))?;
+            if !matches!(
+                revision.build,
+                BuildView::Pending { .. } | BuildView::Building
+            ) {
+                return Ok::<_, Failure>(revision);
+            }
+            let now = build(&revision.build);
+            if now != said {
+                eprintln!("  {now}");
+                said = now;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    };
+    tokio::select! {
+        revision = follow => Ok(Some(revision?)),
+        _ = tokio::signal::ctrl_c() => {
+            eprintln!("stopped following; the build goes on: boxfacectl profile show {name}");
+            Ok(None)
+        }
+    }
+}
+
+/// How a drive's build stands, in a few words.
+fn build(build: &BuildView) -> String {
+    match build {
+        BuildView::Pending { waiting: None } => "pending".to_owned(),
+        BuildView::Pending {
+            waiting: Some(reason),
+        } => format!("waiting: {reason}"),
+        BuildView::Building => "building".to_owned(),
+        BuildView::Ready { closure_mib, .. } => format!("ready, {closure_mib} MiB"),
+        BuildView::Failed { error, .. } => format!("failed: {error}"),
+        BuildView::Pruned => "pruned".to_owned(),
+    }
+}
+
+/// What a revision puts in the home, in a few words.
+fn home(home: &Home) -> String {
+    match home {
+        Home::Packages(packages) => packages
+            .as_slice()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" "),
+        Home::Module(_) => "a module".to_owned(),
     }
 }
 

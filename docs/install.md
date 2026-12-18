@@ -44,7 +44,7 @@ sudo usermod -aG boxface you        # the local socket is the boxface group's; s
 boxfacectl init --socket /run/boxface/api.sock
 ```
 
-Then give the worker the builder, if you use profiles, and an image to boot, staged for import:
+Then give the worker the builder, which builds profiles, and the base image, staged for import; save a profile with the tools your environments get, and make it the default template's:
 
 ```sh
 out=/var/tmp/boxface-images/profiles/out
@@ -52,7 +52,8 @@ sudo install -D -m 0644 $out/vmlinux /var/lib/boxface/builder/vmlinux
 sudo install -D -m 0644 $out/builder.ext4 /var/lib/boxface/builder/rootfs.ext4
 sudo install -D -m 0644 $out/vmlinux /var/lib/boxface/imports/base/vmlinux
 sudo install -D -m 0644 $out/base.ext4 /var/lib/boxface/imports/base/rootfs.ext4
-boxfacectl setup base main          # imports it, points `main` at it, saves a `default` template
+boxfacectl profile save tools --package git --package tmux   # builds its drive
+boxfacectl setup base main --profile tools   # imports it, points `main` at it, saves a `default` template
 boxfacectl create dev && boxfacectl connect dev
 ```
 

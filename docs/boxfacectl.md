@@ -1,6 +1,6 @@
 # boxfacectl
 
-`boxfacectl` is Boxface's command line. It speaks the [API](api.md), over the server's Unix socket on the host or HTTP(S) from anywhere the API is reached, and covers daily use: images, environments, and terminals and forwards into them. Templates, profiles and secrets are managed through the API for now.
+`boxfacectl` is Boxface's command line. It speaks the [API](api.md), over the server's Unix socket on the host or HTTP(S) from anywhere the API is reached, and covers daily use: images, profiles, environments, secrets' scopes, and terminals and forwards into them. Templates are managed through the API for now.
 
 ## Configuration: `boxfacectl.toml`
 
@@ -65,6 +65,16 @@ Every command takes `--config`, and `--json` to print what it returns as the API
 | `secret list` | your secrets, with who gets each; never their values |
 | `secret scope VARIABLE --everywhere \| --only COMMAND...` | replaces who gets a secret, such as `secret scope GH_TOKEN --only gh git`, keeping its value |
 | `secret remove VARIABLE [--yes]` | removes a secret; asks to type its variable unless `--yes` |
+| `profile list`, `profile show NAME` | your profiles with their latest revision's build, or one profile's revisions |
+| `profile save NAME --package ATTR... \| --module FILE [--unfree] [--dotfiles URL [--dotfiles-ref REF]] [--no-wait]` | saves a revision and follows its drive's build until it is ready or failed, printing the build's log on a failure; saving what the latest revision has adds none |
+| `profile remove NAME` | removes a profile no template names; environments made with it keep their drive |
+
+Images carry no tools: an environment gets those of its [profile](catalog.md#profiles), which you choose. `--package` takes a nixpkgs attribute, once per package; `--unfree` lets nixpkgs build unfree ones, which are otherwise refused. Coding agents, for one:
+
+```sh
+boxfacectl profile save agents --package claude-code --package codex --package opencode --unfree
+boxfacectl create dev --profile agents
+```
 
 A secret's value is never sent from here: it is entered on the server's [secrets page](api.md#the-secrets-page), at `/secrets` in a browser.
 
