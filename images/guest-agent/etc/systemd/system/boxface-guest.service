@@ -9,7 +9,7 @@ NotifyAccess=main
 User=dev
 Group=dev
 WorkingDirectory=~
-# What a login session gets from PAM: PATH with the toolset, DOCKER_HOST, LANG.
+# What a login session gets from PAM: PATH with the profile's tools, DOCKER_HOST, LANG.
 EnvironmentFile=/etc/environment
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 # The shims' directory, guest.toml's shims: a tmpfs, the guest user's alone, there before the

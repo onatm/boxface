@@ -34,7 +34,6 @@ for _ in $(seq 1 30); do
 done
 
 flake=/input/flake
-[ -d "$flake" ] || flake=/input/profile
 step "building the profile" "nix build failed"
 nix build "path:$flake#homeConfigurations.dev.activationPackage" -o /nix/.home/generation >> "$log" 2>&1
 
@@ -54,9 +53,6 @@ if [ -f /input/dotfiles-repo ]; then
   commit="$(git -C /nix/.tmp/dotfiles rev-parse HEAD)"
   rm -rf /nix/.tmp/dotfiles/.git
   echo "$commit" > "$out/boxface/dotfiles-revision"
-elif [ -d /input/dotfiles ]; then
-  cp -a /input/dotfiles /nix/.tmp/dotfiles
-  cp /input/dotfiles-revision "$out/boxface/dotfiles-revision"
 else
   echo none > "$out/boxface/dotfiles-revision"
 fi
