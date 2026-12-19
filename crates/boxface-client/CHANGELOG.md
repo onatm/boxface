@@ -4,7 +4,7 @@ All notable changes to `boxface-client` are recorded here. The format follows [K
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-18
+## [0.2.0]
 
 First release on crates.io.
 

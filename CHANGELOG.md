@@ -4,7 +4,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-18
+## [0.2.0]
 
 Boxface in Rust: persistent development environments in Firecracker microVMs on one KVM host, rebuilt as libraries an app composes, with the server, the worker, the guest agent and `boxfacectl` built from them. Images carry no tools: the profile an owner chooses brings them. Nothing carries over from 0.1.0: a host is installed afresh, its images imported again, and its environments and secrets made again.
 
@@ -36,7 +36,7 @@ Boxface in Rust: persistent development environments in Firecracker microVMs on 
 - **tmux over SSH, and Let's Encrypt.** Terminals are the guest agent's, and TLS takes certificate files.
 - **`boxface-run`.** Images lose it and its shell hook; the guest agent gives programs their credentials.
 
-## [0.1.0] - 2026-10-12
+## [0.1.0]
 
 The first release: persistent development environments in Firecracker microVMs on a single KVM host, for one owner.
 

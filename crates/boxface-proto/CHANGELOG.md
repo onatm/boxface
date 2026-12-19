@@ -4,7 +4,7 @@ All notable changes to `boxface-proto` are recorded here. The format follows [Ke
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-18
+## [0.2.0]
 
 First release on crates.io.
 
