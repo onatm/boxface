@@ -7,7 +7,21 @@ Boxface runs on one Linux host with KVM: the worker as root, running Firecracker
 - Linux on x86_64, with `/dev/kvm` usable, systemd, iproute2, nftables, and Python 3.11 or later (the install reads the configuration with it).
 - Firecracker at `/usr/local/bin/firecracker`: `images/host-setup.sh` installs it and checks KVM.
 
-## Building
+## Getting it
+
+### From a release
+
+Each [release](https://github.com/onatm/boxface/releases) has the server's archive for the host, `boxface-VERSION-linux-amd64.tar.gz`, `boxfacectl`'s for each computer you use it from (`boxfacectl-VERSION-PLATFORM.tar.gz`: `linux-amd64`, `linux-arm64`, `macos-arm64`, `macos-amd64`), and their `SHA256SUMS`. The server's holds `bin/` (`boxface`, `boxface-worker`, `boxfacectl`, `boxface-acceptance` and the static guest agent, `boxface-guest`), with `deploy/` and `images/` beside it, so the steps below run from it as from a checkout, with `bin` in place of `target/release`:
+
+```sh
+v=0.2.0
+curl -fLO https://github.com/onatm/boxface/releases/download/v$v/boxface-$v-linux-amd64.tar.gz
+curl -fLO https://github.com/onatm/boxface/releases/download/v$v/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+tar xzf boxface-$v-linux-amd64.tar.gz && cd boxface-$v-linux-amd64
+```
+
+### Building
 
 ```sh
 task web                       # the web app, which the server embeds: needs Bun
@@ -15,10 +29,14 @@ cargo build --release -p boxface -p boxface-worker-daemon -p boxfacectl
 task guest                     # the guest agent, static, at bin/linux-amd64/boxface-guest
 ```
 
+`deploy/package.sh` packs built binaries as a release does; the release workflow, on a `v*` tag, builds and packs them and makes the release, its notes the version's section of `CHANGELOG.md`. Run by hand, or on a pull request that changes `release.yml`, `deploy/package.sh` or `Cargo.toml`, it is a dry run: the same archives and checksums, and no release.
+
+## Images
+
 Images carry the guest agent, which the server talks to, and no tools: those come from [profiles](catalog.md#profiles). Build the base image and the profile builder on the host, as root, after `images/kernel.sh` ([images](images.md) says what they hold):
 
 ```sh
-BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/profile-images.sh
+BOXFACE_GUEST=$PWD/bin/linux-amd64/boxface-guest images/profile-images.sh   # from a release: $PWD/bin/boxface-guest
 ```
 
 It gives `vmlinux`, `base.ext4` and `builder.ext4` in `/var/tmp/boxface-images/profiles/out/`.
@@ -26,7 +44,7 @@ It gives `vmlinux`, `base.ext4` and `builder.ext4` in `/var/tmp/boxface-images/p
 ## Installing
 
 ```sh
-sudo deploy/install.sh target/release you
+sudo deploy/install.sh target/release you    # from a release: bin
 ```
 
 The second argument is the owner of what is made through the local socket, needed the first time only. The install:

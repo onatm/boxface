@@ -1,0 +1,136 @@
+name: Release
+
+# On a version tag: the server's archive for linux-amd64, boxfacectl's for each platform it
+# runs on, their SHA256SUMS, and a GitHub release whose notes are the tag's CHANGELOG.md section.
+# Run by hand, or on a pull request that changes how a release is made, it is a dry run: the
+# same archives and checksums, for the workspace's version, and no release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - deploy/package.sh
+      - Cargo.toml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: The workspace's version, which a tag must be
+        id: version
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "boxface") | .version')"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag is $GITHUB_REF_NAME, the workspace $version" >&2; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: The release notes, from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '/^## \[/ { if (found) exit; found = index($0, "[" v "]") } found' CHANGELOG.md | tail -n +2 > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for $VERSION" >&2
+            [ "$GITHUB_REF_TYPE" = tag ] && exit 1
+            echo "(a dry run: no section for $VERSION)" > notes.md
+          fi
+          cat notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
+
+  # Built on the oldest Ubuntu runner, for the oldest glibc it asks of the host.
+  server:
+    needs: notes
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: apps/boxface/web/package.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: The web app, which the server embeds
+        working-directory: apps/boxface/web
+        run: bun ci && bun run build
+      - run: cargo build --release --locked -p boxface -p boxface-worker-daemon -p boxfacectl -p boxface-acceptance
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl -p boxface-guest-daemon
+      - name: The server embeds the web app
+        run: cargo test --release --locked -p boxface "web::"
+        env:
+          BOXFACE_WEB_BUILT: "1"
+      - name: The guest agent is static
+        run: file target/x86_64-unknown-linux-musl/release/boxface-guest | grep -qE 'statically linked|static-pie linked'
+      - name: Pack
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: |
+          mkdir bin
+          cp target/release/{boxface,boxface-worker,boxfacectl,boxface-acceptance} target/x86_64-unknown-linux-musl/release/boxface-guest bin/
+          deploy/package.sh server "$VERSION" bin dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: dist/*.tar.gz
+
+  boxfacectl:
+    needs: notes
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, platform: linux-amd64 }
+          - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, platform: linux-arm64 }
+          - { runner: macos-latest, target: aarch64-apple-darwin, platform: macos-arm64 }
+          - { runner: macos-latest, target: x86_64-apple-darwin, platform: macos-amd64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p boxfacectl
+      - name: Pack
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: deploy/package.sh boxfacectl "$VERSION" ${{ matrix.platform }} target/${{ matrix.target }}/release dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boxfacectl-${{ matrix.platform }}
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [server, boxfacectl]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Checksums
+        run: |
+          mkdir dist
+          mv artifacts/*/*.tar.gz dist/
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - name: The release, on a tag only
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS
+          --repo "$GITHUB_REPOSITORY" --verify-tag
+          --title "Boxface ${GITHUB_REF_NAME#v}" --notes-file artifacts/notes/notes.md
