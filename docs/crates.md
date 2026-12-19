@@ -41,3 +41,17 @@ task guest    # the guest agent as a static Linux binary, for images
 ```
 
 Rust 1.94 or newer. CI runs the lints, the tests, the web app's build and the guest agent's build on every pull request.
+
+## Versions
+
+The binaries in `apps/` and the crates that aren't published share the workspace's version, the product's: a `vX.Y.Z` tag, a GitHub release, and the root [`CHANGELOG.md`](../CHANGELOG.md).
+
+The crates on crates.io each have a version of their own, raised only when the crate changes: `boxface-proto`, `boxface-client` and `boxface-manifatura`. Each has its own `CHANGELOG.md` and its own tag, such as `boxface-proto-v0.2.1`, which doesn't start a product release. A dependency on one asks for the version it needs, so a patch or a minor release of a crate needs no change in the crates that use it; in 0.x, a breaking one does. The guest protocol stays compatible within v1, so a published client works with the guest agent of another release.
+
+To release one, from the tag's commit:
+
+```sh
+cargo semver-checks -p boxface-client          # patch, minor or breaking
+cargo publish -p boxface-client
+git tag boxface-client-v0.2.1 && git push origin boxface-client-v0.2.1
+```
