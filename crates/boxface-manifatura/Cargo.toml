@@ -1,12 +1,12 @@
 [package]
 name = "boxface-manifatura"
 description = "manifatura's Env on a Boxface VM: an agent built with manifatura works in a microVM through its guest agent"
-version.workspace = true
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+publish = true
 
 [lints]
 workspace = true

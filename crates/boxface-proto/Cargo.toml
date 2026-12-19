@@ -1,12 +1,12 @@
 [package]
 name = "boxface-proto"
 description = "The gRPC protocol between Boxface's host and the guest agent in each VM"
-version.workspace = true
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+publish = true
 
 [lints]
 workspace = true

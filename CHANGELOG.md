@@ -21,7 +21,7 @@ Boxface in Rust: persistent development environments in Firecracker microVMs on 
 - **Ways in.** Tailscale, through `tailscale serve` and the login it passes on, and an SSH tunnel to the host's socket; the host page says where each stands. `GET /v1/caller` and `GET /v1/access`.
 - **An agent in a VM.** `boxface-manifatura`'s `VmEnv` is manifatura's `Env` on a VM, through its guest agent: an agent's file tools and commands work in the VM while the agent and its keys stay outside.
 - **Installing and checking a host.** `deploy/install.sh` installs or upgrades the server and the worker under systemd, writing each configuration once. `boxface-acceptance` checks an installed host end to end: lifecycle, network, audit, recovery, terminals, ports, secrets, images and profiles. `docs/` covers installing, operations, security, images and the API.
-- **Releases.** The server's archive for linux-amd64 (`bin/` beside `deploy/` and `images/`), `boxfacectl` for linux-amd64, linux-arm64, macos-arm64 and macos-amd64, and `SHA256SUMS`, built by the release workflow on a `v*` tag.
+- **Releases.** The server's archive for linux-amd64 (`bin/` beside `deploy/` and `images/`), `boxfacectl` for linux-amd64, linux-arm64, macos-arm64 and macos-amd64, and `SHA256SUMS`, built by the release workflow on a `v*` tag. `boxface-proto`, `boxface-client` and `boxface-manifatura` are on crates.io, each with a version and a changelog of its own.
 
 ### Changed
 

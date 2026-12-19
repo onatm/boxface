@@ -15,12 +15,12 @@ boxface-api = { path = "crates/boxface-api", default-features = false }
 boxface-api-client = { path = "crates/boxface-api-client" }
 boxface-catalog = { path = "crates/boxface-catalog" }
 boxface-secrets = { path = "crates/boxface-secrets" }
-boxface-client = { path = "crates/boxface-client" }
+boxface-client = { path = "crates/boxface-client", version = "0.2.0" }
 boxface-core = { path = "crates/boxface-core" }
 boxface-guest = { path = "crates/boxface-guest" }
 boxface-identity = { path = "crates/boxface-identity" }
 boxface-tailscale = { path = "crates/boxface-tailscale" }
-boxface-proto = { path = "crates/boxface-proto" }
+boxface-proto = { path = "crates/boxface-proto", version = "0.2.0" }
 boxface-store = { path = "crates/boxface-store" }
 boxface-testing = { path = "crates/boxface-testing" }
 boxface-worker = { path = "crates/boxface-worker" }
