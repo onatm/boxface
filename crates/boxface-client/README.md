@@ -5,7 +5,7 @@ The host's side of Boxface's [guest protocol](../../docs/guest-protocol.md): a t
 A command never outlives its handle: dropping an `Execution` or a `Spawned` ends the call, and the guest agent kills the command's process group.
 
 - [The guest agent and its client](../../docs/guest-agent.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

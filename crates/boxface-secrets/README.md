@@ -8,7 +8,7 @@ Each owner's secrets for Boxface environments:
 - `Variable`, `CommandName`, `Commands`, `Scope`, `SecretValue`: the values it checks where they enter.
 
 - [Secrets](../../docs/secrets.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 
