@@ -5,7 +5,7 @@ Boxface's guest agent: the program in each VM that runs commands, reads and writ
 `Guest::serve` serves on any stream of connections: vsock in a VM (`vsock::incoming`, Linux only), a Unix socket in tests or on a machine of your own. The `boxface-guest` binary, in [`apps/boxface-guest`](../../apps/boxface-guest), serves it in a VM.
 
 - [The guest agent and its client](../../docs/guest-agent.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

@@ -2,7 +2,7 @@ Boxface provides persistent development environments inside microVMs running on 
 
 ## Project Status
 
-Boxface is written in Rust, a Cargo workspace: libraries in `crates/`, which Boxface and products built on it compose, and the binaries Boxface ships in `apps/`; see [`README.md`](./README.md). `images/` builds the VM images and the profile builder.
+Boxface is written in Rust, a Cargo workspace: libraries in `crates/`, which Boxface and products built on it compose, and the binaries Boxface ships in `apps/`; see [`docs/crates.md`](./docs/crates.md). `images/` builds the VM images and the profile builder.
 
 ## Project Documentation
 

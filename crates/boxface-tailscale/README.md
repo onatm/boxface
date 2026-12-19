@@ -9,7 +9,7 @@ Tailscale is another product, not a standard, so it has a crate of its own.
 
 - [The API](../../docs/api.md#identities)
 - [Reaching Boxface over Tailscale](../../docs/install.md#over-tailscale)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 
