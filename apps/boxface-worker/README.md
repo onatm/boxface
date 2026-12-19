@@ -6,7 +6,7 @@ Its package is `boxface-worker-daemon`; the [`boxface-worker`](../../crates/boxf
 
 - [The worker](../../docs/worker.md)
 - [Configuration](../../docs/configuration.md#worker-etcboxfaceworkertoml)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

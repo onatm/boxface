@@ -7,7 +7,7 @@ Boxface's HTTP API, as a library an app composes:
 - `wire`: the request and response types, without the `server` feature for a client.
 
 - [The API](../../docs/api.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

@@ -9,7 +9,7 @@ Calling Boxface's worker, the root process that runs VMs, networks and data disk
 The worker itself is the `boxface-worker` binary, in [`apps/boxface-worker`](../../apps/boxface-worker).
 
 - [The worker](../../docs/worker.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

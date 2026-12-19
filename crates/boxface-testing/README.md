@@ -11,7 +11,7 @@ harness.guest().write(&file, b"hello").await?;
 ```
 
 - [The guest agent and its client](../../docs/guest-agent.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

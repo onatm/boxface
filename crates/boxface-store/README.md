@@ -8,7 +8,7 @@ Backends for `boxface-core`'s store traits, one feature each:
 Each passes `boxface-testing`'s `StoreChecks`.
 
 - [Environments and operations](../../docs/lifecycle.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

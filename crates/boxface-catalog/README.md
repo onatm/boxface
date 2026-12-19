@@ -10,7 +10,7 @@ What Boxface environments are made from:
 - `ImageAlias`, `ImageRef`, `ImportSource`, `ProfileName`, `TemplateName`: the names it checks where they enter. An image's id, `boxface_core::ImageId`, is its digest; a drive's, `boxface_core::ProfileDriveId`, the hash of what it is built from.
 
 - [The catalog](../../docs/catalog.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

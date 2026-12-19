@@ -5,7 +5,7 @@ Boxface's guest agent, as the static binary built into each VM's image: `boxface
 Its package is `boxface-guest-daemon`; the [`boxface-guest`](../../crates/boxface-guest) crate is the agent's services, to serve anywhere else.
 
 - [The guest agent and its client](../../docs/guest-agent.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 

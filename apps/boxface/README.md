@@ -7,7 +7,7 @@ Boxface's server. It reads one TOML file, with every value stated, and composes 
 - `boxface key <path>` makes a secrets key, mode 0600.
 
 - [Configuration](../../docs/configuration.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 
