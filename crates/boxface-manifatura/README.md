@@ -6,7 +6,7 @@ This is the one crate in Boxface that knows about manifatura; nothing else depen
 
 - [An agent in a VM](../../docs/manifatura.md)
 - [The guest agent and its client](../../docs/guest-agent.md)
-- [The Rust workspace](../../README.md)
+- [All the crates](../../docs/crates.md)
 
 ## Licence
 
