@@ -2,9 +2,17 @@ name: Release
 
 # On a version tag: the server's archive for linux-amd64, boxfacectl's for each platform it
 # runs on, their SHA256SUMS, and a GitHub release whose notes are the tag's CHANGELOG.md section.
+# Run by hand, or on a pull request that changes how a release is made, it is a dry run: the
+# same archives and checksums, for the workspace's version, and no release.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - deploy/package.sh
+      - Cargo.toml
 
 permissions:
   contents: read
@@ -15,17 +23,29 @@ env:
 jobs:
   notes:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-      - name: The tag is the workspace's version
+      - name: The workspace's version, which a tag must be
+        id: version
         run: |
           version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "boxface") | .version')"
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag is $GITHUB_REF_NAME, the workspace $version" >&2; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag is $GITHUB_REF_NAME, the workspace $version" >&2; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: The release notes, from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" '/^## \[/ { if (found) exit; found = index($0, "[" v "]") } found' CHANGELOG.md | tail -n +2 > notes.md
-          test -s notes.md || { echo "CHANGELOG.md has no section for $version" >&2; exit 1; }
+          awk -v v="$VERSION" '/^## \[/ { if (found) exit; found = index($0, "[" v "]") } found' CHANGELOG.md | tail -n +2 > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for $VERSION" >&2
+            [ "$GITHUB_REF_TYPE" = tag ] && exit 1
+            echo "(a dry run: no section for $VERSION)" > notes.md
+          fi
+          cat notes.md
       - uses: actions/upload-artifact@v4
         with:
           name: notes
@@ -55,10 +75,12 @@ jobs:
       - name: The guest agent is static
         run: file target/x86_64-unknown-linux-musl/release/boxface-guest | grep -qE 'statically linked|static-pie linked'
       - name: Pack
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
         run: |
           mkdir bin
           cp target/release/{boxface,boxface-worker,boxfacectl,boxface-acceptance} target/x86_64-unknown-linux-musl/release/boxface-guest bin/
-          deploy/package.sh server "${GITHUB_REF_NAME#v}" bin dist
+          deploy/package.sh server "$VERSION" bin dist
       - uses: actions/upload-artifact@v4
         with:
           name: server
@@ -81,7 +103,9 @@ jobs:
           targets: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} -p boxfacectl
       - name: Pack
-        run: deploy/package.sh boxfacectl "${GITHUB_REF_NAME#v}" ${{ matrix.platform }} target/${{ matrix.target }}/release dist
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: deploy/package.sh boxfacectl "$VERSION" ${{ matrix.platform }} target/${{ matrix.target }}/release dist
       - uses: actions/upload-artifact@v4
         with:
           name: boxfacectl-${{ matrix.platform }}
@@ -102,7 +126,8 @@ jobs:
           mv artifacts/*/*.tar.gz dist/
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
           cat dist/SHA256SUMS
-      - name: The release
+      - name: The release, on a tag only
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-

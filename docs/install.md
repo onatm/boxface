@@ -29,7 +29,7 @@ cargo build --release -p boxface -p boxface-worker-daemon -p boxfacectl
 task guest                     # the guest agent, static, at bin/linux-amd64/boxface-guest
 ```
 
-`deploy/package.sh` packs built binaries as a release does; the release workflow, on a `v*` tag, builds and packs them and makes the release, its notes the version's section of `CHANGELOG.md`.
+`deploy/package.sh` packs built binaries as a release does; the release workflow, on a `v*` tag, builds and packs them and makes the release, its notes the version's section of `CHANGELOG.md`. Run by hand, or on a pull request that changes `release.yml`, `deploy/package.sh` or `Cargo.toml`, it is a dry run: the same archives and checksums, and no release.
 
 ## Images
 
