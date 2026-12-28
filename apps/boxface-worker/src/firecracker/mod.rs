@@ -34,6 +34,9 @@ pub struct Firecracker {
     allocating: tokio::sync::Mutex<()>,
     /// Held while a build is started, read or its cache removed: one build runs at a time.
     building: tokio::sync::Mutex<()>,
+    /// Held from checking that a disk, a build or an image fits in the free space until its
+    /// files are made, so two don't take the same space.
+    allocating_space: tokio::sync::Mutex<()>,
     /// Held from checking that a VM or a build fits in the host's memory until its unit runs,
     /// so two don't take the same memory.
     launching: tokio::sync::Mutex<()>,
@@ -59,6 +62,7 @@ impl Firecracker {
             config,
             allocating: tokio::sync::Mutex::new(()),
             building: tokio::sync::Mutex::new(()),
+            allocating_space: tokio::sync::Mutex::new(()),
             launching: tokio::sync::Mutex::new(()),
             listeners: std::sync::Mutex::new(HashMap::new()),
         };
@@ -252,6 +256,13 @@ impl Backend for Firecracker {
         self.storage().await
     }
 }
+
+/// How ready the kernel is to kill an environment's VM when the host runs out of memory: only
+/// after the host's other programs, but before the worker and the server (-950), which can't
+/// free much. Not -1000, which would keep a VM's own memory limit from being enforced.
+const VM_OOM_SCORE: &str = "OOMScoreAdjust=-900";
+/// The same for a build's VM: before nearly everything else, since a build can run again.
+const BUILD_OOM_SCORE: &str = "OOMScoreAdjust=500";
 
 /// The systemd unit an environment's VM runs in.
 fn unit_name(environment: EnvironmentId) -> String {

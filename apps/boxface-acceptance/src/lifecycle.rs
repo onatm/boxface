@@ -3,14 +3,14 @@
 use boxface_api::wire::ErrorCode;
 use boxface_api_client::ClientError;
 use boxface_core::{
-    AuditAction, DesiredState, DiskDisposal, EnvironmentId, LifecycleStore, ObservedState,
+    AuditAction, DesiredState, DiskDisposal, DiskGib, EnvironmentId, LifecycleStore, ObservedState,
     OperationState,
 };
 use boxface_proto::GuestPath;
 use boxface_store::SqliteStore;
 
 use crate::Fallible;
-use crate::host::{self, SERVER_UNIT};
+use crate::host::{self, SERVER_UNIT, WORKER_UNIT};
 use crate::report::failure;
 use crate::suite::Suite;
 
@@ -65,7 +65,77 @@ async fn too_large(s: &mut Suite) -> Fallible<()> {
     Ok(())
 }
 
-/// Runs L1 to L6, M1 and S2; the environments L6 left running.
+/// D1: space promised to a disk isn't given out again, though the disk hasn't taken it; and
+/// O1, with the VM it made: what the kernel is told to spare.
+async fn overpromised(s: &mut Suite) -> Fallible<()> {
+    s.report
+        .section("D1: two disks that don't fit in the free space together");
+    let size = DiskGib::try_from((s.host.free_gib().await? / 5 * 3).max(1))?;
+    let mut specs = Vec::new();
+    for tag in ["d1a", "d1b"] {
+        let mut spec = s.spec(tag, s.image.clone(), 512)?;
+        spec.disk_gib = Some(size);
+        specs.push((spec, s.key(tag)?));
+    }
+    let mut made = Vec::new();
+    let mut states = Vec::new();
+    for (spec, key) in &specs {
+        match s.create(spec, key).await {
+            Ok(created) => {
+                made.push(created.environment);
+                states.push(s.finish(created.id).await?.state);
+            }
+            Err(error) => {
+                s.report.note(format!(
+                    "not checked: the server refused a create before the worker was asked \
+                     (raise limits.disk_gib to check it): {error}"
+                ));
+                break;
+            }
+        }
+    }
+    let no_space = |state: &OperationState| {
+        matches!(state, OperationState::Failed { error }
+            if error.to_string().contains("not enough free space"))
+    };
+    if let [first, second] = states.as_slice() {
+        if no_space(first) {
+            s.report.note(format!(
+                "not checked: the host's disks are promised too much already: {first:?}"
+            ));
+        } else {
+            s.report.check(
+                "the first is made",
+                matches!(first, OperationState::Succeeded),
+            );
+            s.report
+                .check("the second is refused for want of space", no_space(second));
+            s.report.note(format!("{second:?}"));
+        }
+    }
+    if let (Some(id), Some(OperationState::Succeeded)) = (made.first(), states.first()) {
+        s.report
+            .section("O1: what the kernel spares when memory runs out");
+        for (unit, score) in [
+            (format!("boxface-vm-{id}.service"), -900),
+            (SERVER_UNIT.to_owned(), -950),
+            (WORKER_UNIT.to_owned(), -950),
+        ] {
+            s.report.check(
+                &format!("{unit}: {score}"),
+                host::oom_score(&unit).await? == score,
+            );
+        }
+    }
+    for id in made {
+        let purge = s.client.delete(id, DiskDisposal::Purge, None).await?;
+        s.report
+            .check("purge succeeds", s.succeeds(purge.id).await?);
+    }
+    Ok(())
+}
+
+/// Runs L1 to L6, M1, D1, O1 and S2; the environments L6 left running.
 pub async fn run(s: &mut Suite) -> Fallible<Guests> {
     s.report.section("L1: create, and the same request again");
     let disks = s.host.disks()?;
@@ -171,6 +241,7 @@ pub async fn run(s: &mut Suite) -> Fallible<Guests> {
     );
 
     too_large(s).await?;
+    overpromised(s).await?;
 
     s.report.section("L6: a create beyond the host's limit");
     let limit = s.client.capabilities().await?.limits.environments;

@@ -14,6 +14,8 @@ RuntimeDirectoryMode=0755
 StateDirectory=boxface/server
 StateDirectoryMode=0700
 Restart=on-failure
+# The last the kernel kills for memory: it frees little, and environments need it.
+OOMScoreAdjust=-950
 
 [Install]
 WantedBy=multi-user.target

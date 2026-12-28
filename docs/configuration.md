@@ -161,11 +161,12 @@ stop_timeout = "30s"
 check_every = "250ms"
 
 [disks]
-# The free space a new data disk must leave on the state directory's filesystem.
+# The free space a new data disk must leave on the state directory's filesystem, once every
+# disk and build cache there is full.
 min_free_gib = 2
 
 [imports]
-# The free space an import must leave on the images directory's filesystem.
+# The free space an import must leave on the images directory's filesystem, counted the same.
 min_free_gib = 10
 
 [network]
@@ -185,7 +186,7 @@ group = "boxface"
 
 [builds]
 # The builder image (a directory with vmlinux and rootfs.ext4); each owner's Nix store cache
-# and the most a profile drive may hold; the free space a build must leave beyond its drive;
+# and the most a profile drive may hold; the free space a build must leave, counted the same;
 # how many lines of the builder's console to keep when it leaves no result.
 image = "/var/lib/boxface/builder"
 cache_gib = 40
@@ -201,14 +202,14 @@ log_lines = 200
 | `paths.state` | the worker's state: each environment's directory (network slot, Firecracker's config and sockets, and `guest/` with its vsock socket) and the data disks |
 | `paths.images`, `paths.firecracker` | images to boot, each a directory named by its digest's 64 hex digits, with `vmlinux` and `rootfs.ext4`; and the Firecracker binary |
 | `paths.imports` | where an admin stages an image to import: a directory per image, with `vmlinux` and `rootfs.ext4`. The worker copies an import into `paths.images` and leaves the staged directory, for whoever staged it to remove |
-| `imports.min_free_gib` | the free space an import must leave on the images directory's filesystem |
+| `imports.min_free_gib` | the free space an import must leave on the images directory's filesystem, less what the disks and caches on it may still [grow into](worker.md#disk-space) |
 | `vms.user` | the unprivileged user each VM runs as |
 | `vms.memory_overhead_mib` | memory each VM's unit may use beyond the guest's own |
 | `vms.host_reserve_mib` | memory kept for the host. A VM or a build starts only if its memory and overhead, with those of every one running, leave this much of the host's total ([memory](worker.md#memory)) |
 | `vms.ready_timeout` | how long a guest may take to say it is ready |
 | `vms.stop_timeout` | how long a guest may take to shut down, and then Firecracker to stop, before each is stopped by force |
 | `vms.check_every` | how often the worker looks at a VM that is starting or stopping |
-| `disks.min_free_gib` | the free space a new data disk must leave on the state directory's filesystem |
+| `disks.min_free_gib` | the free space a new data disk must leave on the state directory's filesystem, once every disk and build cache there is full ([disk space](worker.md#disk-space)) |
 | `network.pool`, `network.tap_prefix` | the address range each environment gets a `/30` from (the last is kept for builds), and the one to three characters tap device names start with |
 | `network.nft_table` | the nftables table the worker replaces at start with its ruleset; nothing else may use it |
 | `guest.ready_port` | the vsock port the guest says it is ready on, which must match the image's ready unit |
@@ -216,7 +217,7 @@ log_lines = 200
 | `guest.group` | the group that may reach each running VM's guest agent, which Boxface's server must be a member of. Each VM's vsock socket is alone in its directory's `guest/` (`2750`, this group's), and Firecracker runs with `UMask=0007`, so the socket is the group's to connect to; the VM's directory (`0710`) lets the group through without listing it, so Firecracker's API socket and the ready socket stay the VM user's |
 | `builds.image` | the builder image: a directory with `vmlinux` and `rootfs.ext4` |
 | `builds.cache_gib`, `builds.output_gib` | the size of each owner's Nix store cache, and the most a profile drive may hold |
-| `builds.min_free_gib` | the free space a build must leave beyond its drive |
+| `builds.min_free_gib` | the free space a build must leave beyond its drive, and its owner's cache if it is the first, counted as for `disks.min_free_gib` |
 | `builds.log_lines` | how many lines of the builder's console to keep when it leaves no result |
 
 Durations are written as a number and a unit: `ms`, `s`, `m` or `h`.

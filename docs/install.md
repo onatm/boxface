@@ -132,6 +132,8 @@ It prints a `PASS` or `FAIL` line for each check, and exits 0 when every one pas
 | L1–L5 | A create and its retry with the same key give one environment, disk, VM and tap; the same key for another request is refused; stopping and starting keeps the disk; a stop right after a start wins; a delete keeps the disk or purges it |
 | L6 | A create beyond `limits.environments` is refused, making no disk |
 | M1 | An environment as large as the host's memory isn't started, and is left stopped. Checked only if `limits.memory_mib` allows creating one |
+| D1 | Of two disks that each fit in the free space and don't fit together, the second isn't made, though the first is empty. Checked only if `limits` allow creating them |
+| O1 | A VM's Firecracker, the server and the worker have the `oom_score_adj` the [worker](worker.md#memory) gives |
 | S1 | A guest reaches the internet, and not the host, another guest, a LAN address or a tailnet address. These two are stand-ins the suite makes in a network namespace, `10.255.0.0/24` and `100.127.0.0/24`, so they must not be the host's |
 | S2 | The audit log has each request once |
 | G1–G5 | The guest agent through the API; a terminal, detached from and attached to again with what it wrote; a port forward; sshd through the API; a secret given to one command and one given to every program |
@@ -141,5 +143,7 @@ It prints a `PASS` or `FAIL` line for each check, and exits 0 when every one pas
 ## Upgrading
 
 The install leaves the configuration as it is, and a key a new version needs stops its service until it is there. From 0.2.0, add `host_reserve_mib` to `[vms]` in `/etc/boxface/worker.toml` before installing, such as `host_reserve_mib = 2048` ([configuration](configuration.md#worker-etcboxfaceworkertoml)). The 0.2.0 worker doesn't know the key, so don't restart it in between.
+
+The worker also counts sparse disks at their full size now, so a host whose disks are promised more than it has makes no new ones, and builds wait, until there is room ([disk space](worker.md#disk-space)). Environments there keep running and starting. A running VM gets its `OOMScoreAdjust` the next time it starts.
 
 Build again and run the install again: the binaries and units are replaced and both services restarted. Running environments keep running, since each VM is a unit of its own.

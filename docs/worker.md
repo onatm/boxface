@@ -53,7 +53,7 @@ The worker runs VMs with Firecracker, as root on a Linux host with KVM. At start
 | --- | --- |
 | Networks | Each environment gets the lowest free `/30` of the pool, recorded in its directory, and a tap device named from the tap prefix and its id. The host has the first address, the guest the second, given on the kernel's command line |
 | The ruleset | One nftables table, replaced whole at start. VMs reach the internet through the host's address translation, and nothing else: not the host, not each other, not private, link-local or tailnet ranges |
-| Data disks | A sparse file of the disk's size, formatted ext4 with the label `boxface-data`, owned by the VM user. It is made under another name and renamed when done, so a disk that exists is whole. Making one fails if it would leave less than the configured free space |
+| Data disks | A sparse file of the disk's size, formatted ext4 with the label `boxface-data`, owned by the VM user. It is made under another name and renamed when done, so a disk that exists is whole. Making one fails if it wouldn't leave the configured free space with every disk full ([disk space](#disk-space)) |
 | VMs | Firecracker in a transient systemd unit, `boxface-vm-<id>.service`, as the VM user with the `kvm` group, and memory capped at the VM's own plus the overhead. Drives are root (read-only), data, and the profile drive if any, which the image mounts by its label |
 | Ready | The guest connects to the host's vsock ready port and says `ready`; Firecracker passes the connection to a socket the worker listens on, and the worker records it. `WaitReady` returns once it is recorded, or fails if the VM exits first, with the last lines of its console, or when the timeout passes |
 | The guest agent | Each VM's vsock socket is alone in `guest/` in its directory, which is the guest group's, as the socket is; Firecracker runs with `UMask=0007`. Members of the group, such as Boxface's server, connect to the guest agent there, and are let through the VM's directory without listing it: its API socket and the ready socket stay the VM user's |
@@ -71,7 +71,13 @@ One check runs at a time and holds until the unit runs, so two starts can't take
 
 An environment refused is left stopped, with why; stop another and start it again. A build refused waits, and is tried again. A stopped environment holds no memory, so its next start can be refused. To have every start fit what the worker may promise, keep `limits.memory_mib` in `boxface.toml` at most the host's memory less the reserve, the overhead of each environment and a build's memory and overhead. Set it higher to keep more environments stopped, and accept that not all of them run at once.
 
-The host's other programs can still outgrow the reserve once VMs run, and the kernel may then kill one: size the reserve for what else the host does.
+The host's other programs can still outgrow the reserve once VMs run: size the reserve for what else the host does. If the host runs out all the same, the kernel kills in this order, by each unit's `OOMScoreAdjust`: a build (500), the host's other programs, environments (-900), and last the worker and the server (-950), which would free little. Programs with a low score of their own, such as sshd, are spared too.
+
+### Disk space
+
+Data disks, build caches and a running build's drive are sparse: they take space as guests write to them. If the filesystem fills, every guest writing to it gets I/O errors, and may lose data. So the worker counts them at their full size: it makes a disk, starts a build or imports an image only if, with all of them full, that much and the `min_free_gib` for it would still be free. An owner's first build needs room for their cache too, `builds.cache_gib`; removing a cache gives its room back.
+
+Disks made before this was counted are left as they are, and may already be promised more than there is: nothing new is made until there is room. Files in other places on the same filesystem aren't Boxface's to count, so leave `min_free_gib` for those.
 
 ### Profile builds
 

@@ -10,6 +10,8 @@ KillMode=process
 RuntimeDirectory=boxface-worker
 RuntimeDirectoryMode=0755
 Restart=on-failure
+# The last the kernel kills for memory: it frees little, and environments need it.
+OOMScoreAdjust=-950
 
 [Install]
 WantedBy=multi-user.target

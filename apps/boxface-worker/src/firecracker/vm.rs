@@ -185,6 +185,8 @@ impl Firecracker {
                 "--property".into(),
                 format!("MemoryMax={memory}M"),
                 "--property".into(),
+                super::VM_OOM_SCORE.into(),
+                "--property".into(),
                 format!("TimeoutStopSec={}ms", self.config.stop_timeout.as_millis()),
                 "--".into(),
                 self.config.firecracker.display().to_string(),
@@ -391,7 +393,7 @@ async fn ctrl_alt_del(api: &Path) -> Result<(), Shutdown> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
@@ -400,9 +402,14 @@ mod tests {
     use std::time::Duration;
 
     fn backend() -> Firecracker {
+        backend_at(Path::new("/var/lib/boxface/worker"))
+    }
+
+    /// A backend with its state in `state`.
+    pub(in crate::firecracker) fn backend_at(state: &Path) -> Firecracker {
         Firecracker {
             config: FirecrackerConfig {
-                state: "/var/lib/boxface/worker".into(),
+                state: state.into(),
                 images: "/var/lib/boxface/images".into(),
                 imports: "/var/lib/boxface/imports".into(),
                 import_min_free_gib: 10,
@@ -433,6 +440,7 @@ mod tests {
             guest_gid: 991,
             allocating: tokio::sync::Mutex::new(()),
             building: tokio::sync::Mutex::new(()),
+            allocating_space: tokio::sync::Mutex::new(()),
             launching: tokio::sync::Mutex::new(()),
             listeners: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
