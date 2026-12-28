@@ -4,6 +4,10 @@ All notable changes to `boxface-proto` are recorded here. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- `FromStr` for `GuestPath`, `TerminalName` and `CommandName`, beside their `TryFrom<&str>`.
+
 ## [0.2.0]
 
 First release on crates.io.
