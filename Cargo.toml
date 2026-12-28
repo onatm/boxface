@@ -78,6 +78,7 @@ unsafe_code = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+try_from_instead_of_from_str = "allow"
 
 [profile.release]
 lto = true
