@@ -104,7 +104,7 @@ impl Firecracker {
         self.builds_dir().join(drive.hex())
     }
 
-    fn caches_dir(&self) -> PathBuf {
+    pub(super) fn caches_dir(&self) -> PathBuf {
         self.builds_dir().join("cache")
     }
 
@@ -162,7 +162,6 @@ impl Firecracker {
             )));
         }
         let builds = &self.config.builds;
-        self.require_free("a profile build", builds.output_gib, builds.min_free_gib)?;
         let (kernel, root) = (
             builds.image.join("vmlinux"),
             builds.image.join("rootfs.ext4"),
@@ -175,6 +174,23 @@ impl Firecracker {
                 )));
             }
         }
+
+        let cache = self.cache_path(&build.inputs.owner);
+        let output = self.output_path(profile);
+        // One left by a build cut short would count against this one, which replaces it.
+        remove_file(&output).await?;
+        let new_cache_gib = if exists(&cache).await? {
+            0
+        } else {
+            builds.cache_gib
+        };
+        let _allocating = self.allocating_space.lock().await;
+        self.require_space(
+            "a profile build",
+            &self.config.state,
+            builds.output_gib.saturating_add(new_cache_gib) << 30,
+            builds.min_free_gib,
+        )?;
 
         let memory = self.unit_memory_mib(build.limits.memory);
         let _launching = self.launching.lock().await;
@@ -228,14 +244,12 @@ impl Firecracker {
             .await
             .map_err(|e| io(&inputs, e))?;
 
-        let cache = self.cache_path(&build.inputs.owner);
         tokio::fs::create_dir_all(self.caches_dir())
             .await
             .map_err(|e| io(&self.caches_dir(), e))?;
         if !exists(&cache).await? {
             sparse(&cache, builds.cache_gib << 30).await?;
         }
-        let output = self.output_path(profile);
         sparse(&output, builds.output_gib << 30).await?;
         let result = dir.join("result.img");
         sparse(&result, RESULT_BYTES).await?;
@@ -309,6 +323,8 @@ impl Firecracker {
                 "SupplementaryGroups=kvm".into(),
                 "--property".into(),
                 format!("MemoryMax={memory}M"),
+                "--property".into(),
+                super::BUILD_OOM_SCORE.into(),
                 "--property".into(),
                 format!("RuntimeMaxSec={}", build.limits.timeout.as_secs()),
                 "--property".into(),
@@ -517,7 +533,7 @@ impl Firecracker {
     }
 
     pub(super) async fn storage(&self) -> Result<Storage, BackendError> {
-        let (total, free) = self.filesystem()?;
+        let (total, free) = super::disk::filesystem(&self.config.state)?;
         Ok(Storage {
             total,
             free,

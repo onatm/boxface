@@ -7,9 +7,11 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 ### Added
 
 - **The worker checks the host's memory.** A VM or a profile build starts only if its memory and overhead fit beside those of every one running, with `vms.host_reserve_mib` left for the host, and only if that much is available now. An environment refused is left stopped, with why; a build waits.
+- **The kernel spares environments.** If the host runs out of memory all the same, it kills a build first, then the host's other programs, and environments, the server and the worker last.
 
 ### Changed
 
+- **Sparse disks count at their full size.** A data disk is made, a build started or an image imported only if it fits once every data disk and build cache is full, so guests can't fill the host's filesystem. An owner's first build also needs room for their cache, 40 GiB as `boxface-worker init` writes it.
 - **Breaking:** `worker.toml` needs `vms.host_reserve_mib`, and the worker doesn't start without it. Add it before upgrading ([upgrading](docs/install.md#upgrading)).
 
 ## [0.2.0]

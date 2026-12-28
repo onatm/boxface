@@ -38,13 +38,14 @@ impl Firecracker {
         &self,
         source: &ImportSource,
     ) -> Result<ImageId, BackendError> {
-        let (imports, images, min_free_gib) = (
-            self.config.imports.clone(),
-            self.config.images.clone(),
-            self.config.import_min_free_gib,
-        );
-        let source = source.clone();
-        blocking(move || import(&imports.join(source.as_str()), &images, min_free_gib)).await
+        let staged = self.config.imports.join(source.as_str());
+        let images = self.config.images.clone();
+        let files = blocking(move || open_staged(&staged)).await?;
+        let bytes = files.iter().map(|(_, size)| size).sum();
+        // Held until the copy is whole: it takes its space as it is written.
+        let _one_at_a_time = self.allocating_space.lock().await;
+        self.require_space("an image", &images, bytes, self.config.import_min_free_gib)?;
+        blocking(move || import(files, &images)).await
     }
 
     pub(super) async fn remove_image(&self, image: &ImageId) -> Result<(), BackendError> {
@@ -119,11 +120,7 @@ fn open_staged(source: &Path) -> Result<Vec<(File, u64)>, BackendError> {
         .collect()
 }
 
-fn import(source: &Path, images: &Path, min_free_gib: u64) -> Result<ImageId, BackendError> {
-    let files = open_staged(source)?;
-    let bytes: u64 = files.iter().map(|(_, size)| size).sum();
-    require_free(images, bytes, min_free_gib)?;
-
+fn import(files: Vec<(File, u64)>, images: &Path) -> Result<ImageId, BackendError> {
     // Hashed as it is copied, so the copy is the files that were hashed. A partial directory
     // left by a crash is replaced.
     let partial = images.join(format!(".import-{}", std::process::id()));
@@ -179,22 +176,6 @@ fn image_id(hasher: Sha256) -> Result<ImageId, BackendError> {
     ImageId::try_from(format!("sha256:{hex}")).map_err(|e| BackendError::new(e.to_string()))
 }
 
-/// Fails unless copying `bytes` into `images` would leave `min_free_gib` free there.
-fn require_free(images: &Path, bytes: u64, min_free_gib: u64) -> Result<(), BackendError> {
-    let stat = nix::sys::statvfs::statvfs(images).map_err(|e| failed(images, e))?;
-    // The block counts are u64 on Linux and narrower elsewhere.
-    #[allow(clippy::useless_conversion)]
-    let free = u64::from(stat.blocks_available()) * stat.fragment_size();
-    if free < bytes + (min_free_gib << 30) {
-        return Err(BackendError::new(format!(
-            "not enough free space to import an image of {} MiB: {} GiB free, and {min_free_gib} GiB must stay free",
-            bytes >> 20,
-            free >> 30
-        )));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -209,11 +190,15 @@ mod tests {
         source
     }
 
+    fn import_staged(source: &Path, images: &Path) -> Result<ImageId, BackendError> {
+        import(open_staged(source)?, images)
+    }
+
     #[test]
     fn an_import_copies_the_files_under_their_digest_and_leaves_them_staged() {
         let (imports, images) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let source = stage(imports.path(), "base");
-        let id = import(&source, images.path(), 0).unwrap();
+        let id = import_staged(&source, images.path()).unwrap();
         // Go's digest: each file's name and a newline, then its contents.
         let mut hasher = Sha256::new();
         hasher.update(b"vmlinux\nkernelrootfs.ext4\nroot");
@@ -228,8 +213,8 @@ mod tests {
         assert!(source.join("rootfs.ext4").exists());
         // The same files again, staged elsewhere, are the same image, copied once.
         let again = stage(imports.path(), "again");
-        assert_eq!(import(&again, images.path(), 0).unwrap(), id);
-        assert_eq!(import(&source, images.path(), 0).unwrap(), id);
+        assert_eq!(import_staged(&again, images.path()).unwrap(), id);
+        assert_eq!(import_staged(&source, images.path()).unwrap(), id);
         assert_eq!(fs::read_dir(images.path()).unwrap().count(), 1);
     }
 
@@ -253,7 +238,7 @@ mod tests {
         std::os::unix::fs::symlink(stage(elsewhere.path(), "real"), &linked_dir).unwrap();
 
         for source in [symlinked, hard, linked_dir] {
-            let error = import(&source, images.path(), 0).unwrap_err();
+            let error = import_staged(&source, images.path()).unwrap_err();
             assert!(source.exists(), "{error}");
         }
         assert_eq!(fs::read_dir(images.path()).unwrap().count(), 0);

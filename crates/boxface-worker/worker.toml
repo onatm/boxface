@@ -29,11 +29,12 @@ stop_timeout = "30s"
 check_every = "250ms"
 
 [disks]
-# The free space a new data disk must leave on the state directory's filesystem.
+# The free space a new data disk must leave on the state directory's filesystem, once every
+# disk and build cache there is full.
 min_free_gib = 2
 
 [imports]
-# The free space an import must leave on the images directory's filesystem.
+# The free space an import must leave on the images directory's filesystem, counted the same.
 min_free_gib = 10
 
 [network]
@@ -53,7 +54,7 @@ group = "boxface"
 
 [builds]
 # The builder image (a directory with vmlinux and rootfs.ext4); each owner's Nix store cache
-# and the most a profile drive may hold; the free space a build must leave beyond its drive;
+# and the most a profile drive may hold; the free space a build must leave, counted the same;
 # how many lines of the builder's console to keep when it leaves no result.
 image = "/var/lib/boxface/builder"
 cache_gib = 40

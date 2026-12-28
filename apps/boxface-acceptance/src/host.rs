@@ -56,6 +56,15 @@ impl Host {
         &self.config.imports
     }
 
+    /// What is free on the filesystem of the worker's state, in GiB.
+    pub async fn free_gib(&self) -> Fallible<u32> {
+        let state = self.config.state.display().to_string();
+        let out = run("df", &["--output=avail", "--block-size=1G", &state]).await?;
+        let free = out.lines().last().unwrap_or_default().trim();
+        // df rounds up.
+        Ok(free.parse::<u32>()?.saturating_sub(1))
+    }
+
     /// The host's memory in MiB, which no VM fits in beside the worker's reserve.
     pub fn memory_mib(&self) -> Fallible<u32> {
         let meminfo = std::fs::read_to_string("/proc/meminfo")?;
@@ -74,6 +83,13 @@ impl Host {
             .join(self.config.tap_prefix.device(environment))
             .exists()
     }
+}
+
+/// The `oom_score_adj` of a unit's main process.
+pub async fn oom_score(unit: &str) -> Fallible<i32> {
+    let pid = run("systemctl", &["show", "-p", "MainPID", "--value", unit]).await?;
+    let score = std::fs::read_to_string(format!("/proc/{}/oom_score_adj", pid.trim()))?;
+    Ok(score.trim().parse()?)
 }
 
 /// Whether an environment's VM unit is active.
