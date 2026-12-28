@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use boxface_core::{
     Access, AccessError, AuditAction, Boxface, BoxfaceBuilder, CreateParams, CreateRequest,
-    DesiredState, DiskDisposal, Environment, EnvironmentName, Error, IdempotencyKey, Limits,
-    NoSharing, ObservedState, Operation, OperationError, OperationId, OperationState, OwnerId,
-    Principal, Progress, Refusal, Resource, Resources, Role, Step, StopCause, async_trait,
+    DesiredState, DiskDisposal, Environment, EnvironmentName, Error, HostMemory, IdempotencyKey,
+    Limits, NoMemory, NoSharing, ObservedState, Operation, OperationError, OperationId,
+    OperationState, OwnerId, Principal, Progress, Refusal, Resource, Resources, Role, Step,
+    StopCause, async_trait,
 };
 use boxface_store::SqliteStore;
 use boxface_testing::{Call, FakeWorker, FaultyStore};
@@ -551,6 +552,93 @@ async fn a_create_over_the_limits_is_refused() {
             limit: 3
         }))
     ));
+}
+
+/// A host where one environment of `request`'s fits at a time.
+fn room_for_one() -> HostMemory {
+    HostMemory {
+        total: 4 << 30,
+        available: 4 << 30,
+        reserve: 1 << 30,
+        overhead: 256 << 20,
+        ..HostMemory::default()
+    }
+}
+
+/// The same with one running.
+fn full() -> HostMemory {
+    HostMemory {
+        vms: 1,
+        vms_promised: (2 << 30) + (256 << 20),
+        ..room_for_one()
+    }
+}
+
+fn no_memory(outcome: Result<Operation, Error>) -> bool {
+    matches!(
+        outcome,
+        Err(Error::Refused(Refusal::NoMemory(NoMemory::Promised { .. })))
+    )
+}
+
+#[tokio::test]
+async fn what_the_host_has_no_memory_for_is_refused_before_anything_is_made() {
+    let worker = FakeWorker::new();
+    let boxface = boxface_on(&worker).await;
+    let alice = principal("alice");
+    worker.set_memory(room_for_one());
+    let mut first = request("first");
+    first.idempotency_key = Some("first".parse().unwrap());
+    let created = boxface.create(&alice, first.clone()).await.unwrap();
+    finished(&boxface, &alice, created.id).await;
+
+    worker.set_memory(full());
+    assert!(no_memory(boxface.create(&alice, request("second")).await));
+    assert_eq!(boxface.environments(&alice).await.unwrap().len(), 1);
+    // The memory the first holds doesn't refuse the request that made it, nor a start of it.
+    let again = boxface.create(&alice, first).await.unwrap();
+    assert_eq!(again.id, created.id);
+    let start = boxface.start(&alice, created.target, None).await.unwrap();
+    assert_eq!(
+        finished(&boxface, &alice, start.id).await.state,
+        OperationState::Succeeded
+    );
+
+    let stop = boxface.stop(&alice, created.target, None).await.unwrap();
+    finished(&boxface, &alice, stop.id).await;
+    assert!(no_memory(boxface.start(&alice, created.target, None).await));
+    worker.set_memory(room_for_one());
+    boxface.start(&alice, created.target, None).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_worker_that_cant_say_what_memory_there_is_refuses_nothing_early() {
+    let worker = FakeWorker::new();
+    let boxface = boxface_on(&worker).await;
+    let alice = principal("alice");
+    assert!(boxface.memory().await.is_err());
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    assert_eq!(
+        finished(&boxface, &alice, created.id).await.state,
+        OperationState::Succeeded
+    );
+}
+
+#[tokio::test]
+async fn reconcile_says_a_vm_ran_out_of_memory() {
+    let worker = FakeWorker::new();
+    let boxface = boxface_on(&worker).await;
+    let alice = principal("alice");
+    let created = boxface.create(&alice, request("dev")).await.unwrap();
+    finished(&boxface, &alice, created.id).await;
+    worker.run_out_of_memory(created.target);
+    let stopped = boxface.reconcile().await.unwrap();
+    assert_eq!(
+        stopped.first().map(|e| &e.observed),
+        Some(&ObservedState::Stopped {
+            cause: Some(StopCause::OutOfMemory)
+        })
+    );
 }
 
 #[tokio::test]

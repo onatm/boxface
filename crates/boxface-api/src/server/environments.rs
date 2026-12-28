@@ -17,11 +17,12 @@ use boxface_core::{
 };
 use futures_util::Stream;
 
+use super::catalog::admin;
 use super::{Failure, Named, catalog_failure};
 use crate::Caller;
 use crate::wire::{
     ApiError, CreateEnvironment, DeleteQuery, EnvironmentView, ErrorBody, ErrorCode,
-    IDEMPOTENCY_KEY, OperationView, StepDone,
+    IDEMPOTENCY_KEY, MemoryView, OperationView, StepDone,
 };
 
 /// What the routes need: core, and the catalog for a create.
@@ -45,7 +46,16 @@ pub(super) fn router(boxface: Boxface, catalog: Catalog) -> Router {
         .route("/v1/environments/{id}/stop", post(stop))
         .route("/v1/operations/{id}", get(operation))
         .route("/v1/operations/{id}/events", get(events))
+        .route("/v1/memory", get(memory))
         .with_state(Lifecycle { boxface, catalog })
+}
+
+async fn memory(
+    State(boxface): State<Boxface>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<MemoryView>, Failure> {
+    admin(&caller)?;
+    Ok(Json(boxface.memory().await?.into()))
 }
 
 fn invalid(message: impl Into<String>) -> Failure {

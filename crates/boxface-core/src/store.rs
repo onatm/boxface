@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::{
-    AuditEvent, DesiredState, DiskDisposal, Environment, EnvironmentId, IdempotencyKey,
+    AuditEvent, DesiredState, DiskDisposal, Environment, EnvironmentId, IdempotencyKey, NoMemory,
     ObservedState, Operation, OperationError, OperationId, OperationKind, OperationState, OwnerId,
     RequestHash, Retention, Step, StopCause,
 };
@@ -23,8 +23,9 @@ pub trait LifecycleStore: Send + Sync {
     ///    or a refusal if the request's hash differs;
     /// 2. a create checks its name and the host's limits, and adds the environment and its disk;
     ///    any other kind needs an environment of the owner's that can still take it;
-    /// 3. the operation is added, queued, and the environment's desired state set;
-    /// 4. the audit event is written.
+    /// 3. a request the host has no memory for, as `memory` says, is refused;
+    /// 4. the operation is added, queued, and the environment's desired state set;
+    /// 5. the audit event is written.
     async fn submit(&self, submission: Submission) -> Result<Submitted, SubmitError>;
 
     /// An environment by its id, whoever's, deleted ones included: for asking `Access` about
@@ -79,12 +80,13 @@ pub trait LifecycleStore: Send + Sync {
     /// compares with the VMs that are running.
     async fn running_idle(&self) -> Result<Vec<Environment>, StoreError>;
 
-    /// Marks an environment whose VM was found gone as stopped, and asks for it to stay
+    /// Marks an environment whose VM was found gone as stopped by `cause`, and asks for it to stay
     /// stopped, if it is still seen running with no operation unfinished. Returns it as it is
     /// now, or `None` if it was left as it was.
     async fn stop_lost(
         &self,
         id: EnvironmentId,
+        cause: StopCause,
         at: Timestamp,
     ) -> Result<Option<Environment>, StoreError>;
 
@@ -109,6 +111,9 @@ pub struct Submission {
     pub request_hash: RequestHash,
     /// The host's limits, which a create must stay within.
     pub limits: Limits,
+    /// Whether the host has the memory for what the request starts. A key sent again gets its
+    /// operation back either way.
+    pub memory: Result<(), NoMemory>,
     /// When it was sent.
     pub at: Timestamp,
 }
@@ -170,6 +175,9 @@ pub enum Refusal {
         /// The limit.
         limit: u64,
     },
+    /// The host hasn't the memory to start the VM now.
+    #[error(transparent)]
+    NoMemory(#[from] NoMemory),
 }
 
 /// What the host has a limit on.

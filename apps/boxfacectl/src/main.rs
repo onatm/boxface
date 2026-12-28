@@ -158,6 +158,8 @@ enum Command {
         #[command(flatten)]
         wait: WaitArgs,
     },
+    /// The host's memory, and what is promised of it. For the host's admin.
+    Memory,
     /// An operation; with --follow, until it ends.
     Operation {
         id: OperationId,
@@ -435,6 +437,30 @@ async fn run(cli: Cli) -> Result<Outcome, Failure> {
                         e.id.to_string(),
                     ]);
                 }
+                table(w, &rows)
+            })
+        }
+        Command::Memory => {
+            let memory = client.memory().await?;
+            cli_out.print(&memory, |w| {
+                let mib = |bytes: u64| format!("{} MiB", bytes >> 20);
+                let rows = [
+                    row(["total:", &mib(memory.total)]),
+                    row(["kept for the host:", &mib(memory.reserve)]),
+                    row([
+                        "running environments:",
+                        &format!("{} ({})", mib(memory.vms_promised), memory.vms),
+                    ]),
+                    row(["profile builds:", &mib(memory.builds_promised)]),
+                    row([
+                        "free for one more:",
+                        &format!(
+                            "{}, {} of it overhead",
+                            mib(memory.free),
+                            mib(memory.overhead)
+                        ),
+                    ]),
+                ];
                 table(w, &rows)
             })
         }

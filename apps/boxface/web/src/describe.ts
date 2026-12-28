@@ -60,6 +60,13 @@ export function stateOf(environment: EnvironmentView): { title: string; detail: 
       if (observed.cause?.cause === "vm_lost") {
         return { title: "Stopped: its VM was lost", detail: "Its disk is safe: start it again.", tone: "bad" };
       }
+      if (observed.cause?.cause === "out_of_memory") {
+        return {
+          title: "Stopped: out of memory",
+          detail: "The host ran short and the kernel stopped its VM. Its disk is safe: start it again.",
+          tone: "bad",
+        };
+      }
       if (observed.cause?.cause === "start_failed") {
         return { title: "Stopped: it failed to start", detail: observed.cause.message, tone: "bad" };
       }

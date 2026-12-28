@@ -38,7 +38,7 @@ export interface SecretView {
 
 export type DesiredState = "running" | "stopped" | "deleted";
 
-export type StopCause = { cause: "vm_lost" } | { cause: "start_failed"; message: string };
+export type StopCause = { cause: "vm_lost" } | { cause: "out_of_memory" } | { cause: "start_failed"; message: string };
 
 export type ObservedState =
   | { state: "pending" | "starting" | "running" | "stopping" | "deleting" | "deleted" }
@@ -173,6 +173,18 @@ export interface StorageView {
   data_disks: number;
 }
 
+/** Bytes, but for `vms`, the environments running. */
+export interface MemoryView {
+  total: number;
+  free: number;
+  available: number;
+  reserve: number;
+  overhead: number;
+  vms: number;
+  vms_promised: number;
+  builds_promised: number;
+}
+
 export interface Capabilities {
   version: string;
   limits: { environments?: number; vcpus?: number; memory_mib?: number; disk_gib?: number };
@@ -235,6 +247,7 @@ export const api = {
   access: () => call<AccessView>("GET", "/v1/access"),
   capabilities: () => call<Capabilities>("GET", "/v1/capabilities"),
   storage: () => call<StorageView>("GET", "/v1/storage"),
+  memory: () => call<MemoryView>("GET", "/v1/memory"),
   clearBuildCache: () => call<void>("DELETE", "/v1/storage/build-cache"),
 
   environments: () => call<EnvironmentView[]>("GET", "/v1/environments"),

@@ -1,19 +1,18 @@
 //! The host's memory: a VM or a build starts only if what it may use fits beside what the
 //! running ones may use, with the host's reserve left over.
 
-use std::fmt;
 use std::path::Path;
 
-use boxface_core::MemoryMib;
+use boxface_core::{HostMemory, MemoryMib};
 
 use super::{Firecracker, command, io};
 use crate::BackendError;
 
 const MEMINFO: &str = "/proc/meminfo";
 
-/// The host's memory, in bytes.
+/// What `/proc/meminfo` says, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct HostMemory {
+struct Meminfo {
     total: u64,
     available: u64,
 }
@@ -26,73 +25,17 @@ struct Promised {
     build_bytes: u64,
 }
 
-impl fmt::Display for Promised {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} MiB promised to {} running VMs and {} MiB to a profile build",
-            self.vm_bytes >> 20,
-            self.vms,
-            self.build_bytes >> 20
-        )
-    }
-}
-
-/// Why a unit doesn't fit. The builder keeps a refusal's text and compares it with the last
-/// one, so it says nothing that changes from moment to moment.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum Refused {
-    /// What is promised already leaves too little.
-    #[error(
-        "not enough memory on the host for {} MiB, overhead included: it has {} MiB, with {} MiB \
-         kept for the host and {promised}",
-        needs >> 20, total >> 20, reserve >> 20
-    )]
-    Promised {
-        needs: u64,
-        total: u64,
-        reserve: u64,
-        promised: Promised,
-    },
-    /// The promises leave room, but something else on the host has taken it.
-    #[error(
-        "not enough memory on the host for {} MiB, overhead included: other programs on it use \
-         more than the {} MiB kept for them",
-        needs >> 20, reserve >> 20
-    )]
-    Unavailable { needs: u64, reserve: u64 },
-}
-
-/// Whether a unit that may use `needs` fits.
-fn admit(needs: u64, reserve: u64, host: HostMemory, promised: Promised) -> Result<(), Refused> {
-    let would_be = [needs, reserve, promised.vm_bytes, promised.build_bytes]
-        .into_iter()
-        .fold(0, u64::saturating_add);
-    if would_be > host.total {
-        return Err(Refused::Promised {
-            needs,
-            total: host.total,
-            reserve,
-            promised,
-        });
-    }
-    if needs > host.available {
-        return Err(Refused::Unavailable { needs, reserve });
-    }
-    Ok(())
-}
-
 /// Reads `/proc/meminfo`, whose amounts are in KiB.
-fn host_memory(meminfo: &str) -> Option<HostMemory> {
+fn meminfo(text: &str) -> Option<Meminfo> {
     let amount = |key: &str| -> Option<u64> {
-        let rest = meminfo.lines().find_map(|line| line.strip_prefix(key))?;
+        let rest = text.lines().find_map(|line| line.strip_prefix(key))?;
         rest.split_whitespace()
             .next()?
             .parse::<u64>()
             .ok()?
             .checked_mul(1024)
     };
-    Some(HostMemory {
+    Some(Meminfo {
         total: amount("MemTotal:")?,
         available: amount("MemAvailable:")?,
     })
@@ -133,9 +76,8 @@ impl Firecracker {
         u64::from(guest.get()) + u64::from(self.config.memory_overhead_mib)
     }
 
-    /// Fails unless a unit that may use `mib` fits in the host's memory. The caller holds
-    /// `launching` until the unit runs, so that the next one counts it.
-    pub(super) async fn require_memory(&self, mib: u64) -> Result<(), BackendError> {
+    /// The host's memory, and what is promised of it now.
+    pub(super) async fn memory(&self) -> Result<HostMemory, BackendError> {
         let units = command::run(
             "systemctl",
             [
@@ -147,20 +89,30 @@ impl Firecracker {
         )
         .await?;
         let promised = promised(&units)?;
-        let meminfo = tokio::fs::read_to_string(MEMINFO)
+        let text = tokio::fs::read_to_string(MEMINFO)
             .await
             .map_err(|e| io(Path::new(MEMINFO), e))?;
-        let host = host_memory(&meminfo).ok_or_else(|| {
+        let host = meminfo(&text).ok_or_else(|| {
             BackendError::new(format!("{MEMINFO} has no MemTotal and MemAvailable"))
         })?;
-        let bytes = |mib: u64| mib.saturating_mul(1 << 20);
-        admit(
-            bytes(mib),
-            bytes(self.config.host_reserve_mib),
-            host,
-            promised,
-        )
-        .map_err(|refused| BackendError::new(refused.to_string()))
+        Ok(HostMemory {
+            total: host.total,
+            available: host.available,
+            reserve: self.config.host_reserve_mib.saturating_mul(1 << 20),
+            overhead: u64::from(self.config.memory_overhead_mib) << 20,
+            vms: promised.vms,
+            vms_promised: promised.vm_bytes,
+            builds_promised: promised.build_bytes,
+        })
+    }
+
+    /// Fails unless a VM whose guest has `guest` fits in the host's memory. The caller holds
+    /// `launching` until its unit runs, so that the next one counts it.
+    pub(super) async fn require_memory(&self, guest: MemoryMib) -> Result<(), BackendError> {
+        self.memory()
+            .await?
+            .check(guest)
+            .map_err(|refused| BackendError::new(refused.to_string()))
     }
 }
 
@@ -170,58 +122,17 @@ mod tests {
 
     use super::*;
 
-    const GIB: u64 = 1 << 30;
-
-    fn host(total: u64, available: u64) -> HostMemory {
-        HostMemory { total, available }
-    }
-
-    #[test]
-    fn a_unit_fits_up_to_the_reserve() {
-        let running = Promised {
-            vms: 2,
-            vm_bytes: 8 * GIB,
-            build_bytes: 2 * GIB,
-        };
-        let idle = host(16 * GIB, 15 * GIB);
-        assert_eq!(admit(4 * GIB, 2 * GIB, idle, running), Ok(()));
-        let refused = admit(4 * GIB + 1, 2 * GIB, idle, running).unwrap_err();
-        assert_eq!(
-            refused.to_string(),
-            "not enough memory on the host for 4096 MiB, overhead included: it has 16384 MiB, \
-             with 2048 MiB kept for the host and 8192 MiB promised to 2 running VMs and 2048 MiB \
-             to a profile build"
-        );
-    }
-
-    #[test]
-    fn what_others_on_the_host_took_is_not_given_out() {
-        let host = host(16 * GIB, 3 * GIB);
-        assert_eq!(
-            admit(4 * GIB, 2 * GIB, host, Promised::default()),
-            Err(Refused::Unavailable {
-                needs: 4 * GIB,
-                reserve: 2 * GIB
-            })
-        );
-        assert_eq!(admit(3 * GIB, 2 * GIB, host, Promised::default()), Ok(()));
-    }
-
-    #[test]
-    fn amounts_too_large_to_add_are_refused() {
-        let host = host(16 * GIB, 16 * GIB);
-        assert!(admit(u64::MAX, 1, host, Promised::default()).is_err());
-        assert!(admit(1, u64::MAX, host, Promised::default()).is_err());
-    }
-
     #[test]
     fn meminfo_is_read() {
         let text = "MemTotal:       16384000 kB\nMemFree:  1 kB\nMemAvailable:    8192000 kB\n";
         assert_eq!(
-            host_memory(text),
-            Some(host(16_384_000 * 1024, 8_192_000 * 1024))
+            meminfo(text),
+            Some(Meminfo {
+                total: 16_384_000 * 1024,
+                available: 8_192_000 * 1024
+            })
         );
-        assert_eq!(host_memory("MemTotal: 1 kB\n"), None);
+        assert_eq!(meminfo("MemTotal: 1 kB\n"), None);
     }
 
     #[test]

@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use boxface_catalog::{BuildSpec, BuildState, ImportSource, StagedImage, Storage};
-use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, OwnerId, ProfileDriveId};
+use boxface_core::{
+    DiskGib, DiskId, EnvironmentId, HostMemory, ImageId, OwnerId, ProfileDriveId, VmExit,
+};
 use boxface_worker::{GuestSocket, Inventory, VmSpec};
 
 /// What a worker does: one method per call of its protocol.
@@ -38,6 +40,12 @@ pub trait Backend: Send + Sync + 'static {
 
     /// Shuts an environment's VM down, and stops it if it doesn't.
     async fn stop_vm(&self, environment: EnvironmentId) -> Result<(), BackendError>;
+
+    /// How an environment's VM, which isn't running, ended. Known until its network is removed.
+    async fn vm_exit(&self, environment: EnvironmentId) -> Result<VmExit, BackendError>;
+
+    /// The host's memory, and what is promised of it.
+    async fn memory(&self) -> Result<HostMemory, BackendError>;
 
     /// What the worker has.
     async fn inventory(&self) -> Result<Inventory, BackendError>;

@@ -11,7 +11,7 @@ use boxface_catalog::{
 };
 use boxface_core::{
     DiskGib, DiskId, EnvironmentId, ImageId, InvalidValue, MemoryMib, OwnerId, ProfileDriveId,
-    Vcpus,
+    Vcpus, VmExit,
 };
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -219,6 +219,34 @@ impl<B: Backend> worker_server::Worker for Service<B> {
     ) -> Result<Response<v1::Done>, Status> {
         let environment = id("environment", &request.into_inner().environment)?;
         done(self.backend.stop_vm(environment).await)
+    }
+
+    async fn vm_exit(
+        &self,
+        request: Request<v1::EnvironmentRequest>,
+    ) -> Result<Response<v1::VmExitResponse>, Status> {
+        let environment = id("environment", &request.into_inner().environment)?;
+        let exit = match self.backend.vm_exit(environment).await.map_err(internal)? {
+            VmExit::OutOfMemory => v1::VmExit::OutOfMemory,
+            VmExit::Other => v1::VmExit::Other,
+        };
+        Ok(Response::new(v1::VmExitResponse { exit: exit.into() }))
+    }
+
+    async fn memory(
+        &self,
+        _: Request<v1::MemoryRequest>,
+    ) -> Result<Response<v1::MemoryResponse>, Status> {
+        let memory = self.backend.memory().await.map_err(internal)?;
+        Ok(Response::new(v1::MemoryResponse {
+            total: memory.total,
+            available: memory.available,
+            reserve: memory.reserve,
+            overhead: memory.overhead,
+            vms: memory.vms,
+            vms_promised: memory.vms_promised,
+            builds_promised: memory.builds_promised,
+        }))
     }
 
     async fn inventory(

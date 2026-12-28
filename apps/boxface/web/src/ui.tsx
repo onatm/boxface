@@ -8,7 +8,7 @@ export type Said = { kind: "ok" | "error"; text: string } | null;
 
 /** What to do next after a refusal, by its code: the API's message says what, this says how on. */
 const NEXT: Record<string, string> = {
-  capacity_exceeded: "Delete an environment, or make this one smaller.",
+  capacity_exceeded: "Delete an environment, or make this one smaller. If it is the host's memory that is short, stopping one is enough.",
   profile_not_ready: "Wait for its build to end on the profile's page, or fix it if it failed.",
   name_taken: "Pick another name.",
   environment_not_running: "Start it first.",

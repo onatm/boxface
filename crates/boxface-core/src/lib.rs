@@ -17,6 +17,7 @@ mod boxface;
 mod environment;
 mod error;
 mod id;
+mod memory;
 mod operation;
 mod resources;
 mod store;
@@ -35,6 +36,7 @@ pub use id::{
     ProfileDriveId, RequestHash,
 };
 pub use jiff::Timestamp;
+pub use memory::{HostMemory, NoMemory};
 pub use operation::{
     CreateParams, DiskDisposal, Operation, OperationError, OperationKind, OperationState, Step,
 };
@@ -44,4 +46,4 @@ pub use store::{
     StoreError, Submission, SubmitError, Submitted, Usage,
 };
 pub use watch::{OperationWatch, Progress};
-pub use worker::{Worker, WorkerError};
+pub use worker::{VmExit, Worker, WorkerError};

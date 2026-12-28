@@ -18,6 +18,8 @@ The protocol is gRPC over the Unix socket, defined in `boxface/worker/v1/worker.
 | `RemoveNetwork` | `remove_network` | Removes the network and what the worker keeps for the environment; fails while its VM runs |
 | `RemoveDisk` | `purge_disk` | Removes the data disk |
 | `GuestSocket` | (guest calls) | Where a running VM's guest agent is reached: its vsock Unix socket, which the guest group may connect to, and the guest agent's port, as `boxface_client::connect::firecracker` takes them; fails while the VM isn't running |
+| `VmExit` | (reconcile) | How a VM that isn't running ended: the kernel killed it for lack of memory, or another way. Known until `RemoveNetwork` |
+| `Memory` | (create, start) | The host's memory and what is [promised](#memory) of it: to running VMs, to a build, and to the host |
 | `Inventory` | (reconcile) | The environments with a network, the running VMs, booting or ready, and the data disks |
 | `StartBuild` | (catalog) | Starts building a profile drive from a flake; done already if the drive exists or its build runs, refused while another build runs, or if the host hasn't the [memory](#memory). The drive's id must be the hash of what it is built from, as `boxface_catalog::BuildInputs::drive` makes it |
 | `BuildStatus` | | `Unknown`, `Running`, `Ready` with what it built, or `Failed` with why; once a build ends, the worker cleans up after it and keeps its outcome |
@@ -69,9 +71,11 @@ A guest takes the host's memory as it touches it, and rarely gives it back, so V
 
 One check runs at a time and holds until the unit runs, so two starts can't take the same memory. What is promised is read from systemd each time, so it survives a worker's restart.
 
-An environment refused is left stopped, with why; stop another and start it again. A build refused waits, and is tried again. A stopped environment holds no memory, so its next start can be refused. To have every start fit what the worker may promise, keep `limits.memory_mib` in `boxface.toml` at most the host's memory less the reserve, the overhead of each environment and a build's memory and overhead. Set it higher to keep more environments stopped, and accept that not all of them run at once.
+The server asks the worker for the same figures first, through `Memory`, and refuses a create, or a start of a stopped environment, that they leave no room for, with `capacity_exceeded` and before anything is made. The worker's check is the one that counts: it catches two requests sent at once, and those the server let through because the worker couldn't say. An admin sees the figures on the host page, with `boxfacectl memory` or at `GET /v1/memory`.
 
-The host's other programs can still outgrow the reserve once VMs run: size the reserve for what else the host does. If the host runs out all the same, the kernel kills in this order, by each unit's `OOMScoreAdjust`: a build (500), the host's other programs, environments (-900), and last the worker and the server (-950), which would free little. Programs with a low score of their own, such as sshd, are spared too.
+An environment the worker refuses is left stopped, with why; stop another and start it again. A build refused waits, and is tried again. A stopped environment holds no memory, so its next start can be refused. To have every start fit what the worker may promise, keep `limits.memory_mib` in `boxface.toml` at most the host's memory less the reserve, the overhead of each environment and a build's memory and overhead. Set it higher to keep more environments stopped, and accept that not all of them run at once.
+
+The host's other programs can still outgrow the reserve once VMs run: size the reserve for what else the host does. If the host runs out all the same, the kernel kills in this order, by each unit's `OOMScoreAdjust`: a build (500), the host's other programs, environments (-900), and last the worker and the server (-950), which would free little. Programs with a low score of their own, such as sshd, are spared too. An environment the kernel killed, for the host's memory or for going over its unit's `MemoryMax`, is found by reconcile and marked stopped with `StopCause::OutOfMemory`: a unit that failed is kept, with its result, until the environment's network is removed.
 
 ### Disk space
 

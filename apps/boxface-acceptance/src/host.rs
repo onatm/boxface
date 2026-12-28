@@ -92,6 +92,21 @@ pub async fn oom_score(unit: &str) -> Fallible<i32> {
     Ok(score.trim().parse()?)
 }
 
+/// Lowers an environment's VM's memory limit far below what its guest has touched, so the kernel
+/// kills it.
+pub async fn starve(environment: EnvironmentId) -> Fallible<()> {
+    let unit = format!("boxface-vm-{environment}.service");
+    let args = [
+        "set-property",
+        "--runtime",
+        &unit,
+        "MemorySwapMax=0",
+        "MemoryMax=16M",
+    ];
+    run("systemctl", &args).await?;
+    Ok(())
+}
+
 /// Whether an environment's VM unit is active.
 pub async fn vm_running(environment: EnvironmentId) -> bool {
     unit_active(&format!("boxface-vm-{environment}.service")).await

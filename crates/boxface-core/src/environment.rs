@@ -105,6 +105,9 @@ pub enum ObservedState {
 pub enum StopCause {
     /// It was running, and then its VM was found gone.
     VmLost,
+    /// It was running, and the kernel killed its VM because the host, or the VM's own limit, ran
+    /// out of memory.
+    OutOfMemory,
     /// Creating or starting it failed, and what had started was cleaned up.
     StartFailed {
         /// What failed.

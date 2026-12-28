@@ -398,6 +398,30 @@ async fn profiles_are_saved_followed_to_their_build_listed_shown_and_removed() {
 }
 
 #[tokio::test]
+async fn memory_says_what_is_promised_and_free() {
+    let served = served(&[]).await;
+    served.worker.set_memory(boxface_core::HostMemory {
+        total: 16 << 30,
+        available: 15 << 30,
+        reserve: 2 << 30,
+        overhead: 256 << 20,
+        vms: 2,
+        vms_promised: 8 << 30,
+        builds_promised: 1 << 30,
+    });
+    assert_eq!(
+        ok(&served, &["memory"]).await,
+        "total:                 16384 MiB\n\
+         kept for the host:     2048 MiB\n\
+         running environments:  8192 MiB (2)\n\
+         profile builds:        1024 MiB\n\
+         free for one more:     5120 MiB, 256 MiB of it overhead\n"
+    );
+    let memory = json(&ok(&served, &["memory", "--json"]).await);
+    assert_eq!(memory["free"], 5_u64 << 30);
+}
+
+#[tokio::test]
 async fn images_are_imported_listed_and_removed() {
     let served = served(&[]).await;
     let listed = json(&ok(&served, &["--json", "image", "list"]).await);

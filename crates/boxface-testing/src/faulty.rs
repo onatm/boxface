@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use boxface_core::{
     AuditEvent, Environment, EnvironmentId, Failure, LifecycleStore, Operation, OperationId,
-    OwnerId, Step, StoreError, Submission, SubmitError, Submitted, Timestamp, async_trait,
+    OwnerId, Step, StopCause, StoreError, Submission, SubmitError, Submitted, Timestamp,
+    async_trait,
 };
 
 /// A call of the runner's or reconcile's that [`FaultyStore`] can fail.
@@ -164,10 +165,11 @@ impl<S: LifecycleStore> LifecycleStore for FaultyStore<S> {
     async fn stop_lost(
         &self,
         id: EnvironmentId,
+        cause: StopCause,
         at: Timestamp,
     ) -> Result<Option<Environment>, StoreError> {
         self.check(Call::StopLost)?;
-        self.store.stop_lost(id, at).await
+        self.store.stop_lost(id, cause, at).await
     }
 
     async fn audit(&self, owner: &OwnerId) -> Result<Vec<AuditEvent>, StoreError> {

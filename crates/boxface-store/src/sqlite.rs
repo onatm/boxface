@@ -277,12 +277,11 @@ impl LifecycleStore for SqliteStore {
     async fn stop_lost(
         &self,
         id: EnvironmentId,
+        cause: StopCause,
         at: Timestamp,
     ) -> Result<Option<Environment>, StoreError> {
         let mut tx = self.begin_tx().await?;
-        let observed = ObservedState::Stopped {
-            cause: Some(StopCause::VmLost),
-        };
+        let observed = ObservedState::Stopped { cause: Some(cause) };
         let done = sqlx::query(concat!(
             "UPDATE environments SET observed_state = 'stopped', observed = ?, \
              desired = 'stopped', updated_at = ? \
@@ -383,6 +382,7 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
             if let Err(refusal) = s.limits.check(usage(tx).await?, added) {
                 return Err(refusal.into());
             }
+            s.memory.map_err(Refusal::from)?;
             sqlx::query(
                 "INSERT INTO environments (id, owner, name, image, profile, vcpus, memory_mib, \
                  desired, observed_state, observed, created_at, updated_at) \
@@ -429,6 +429,7 @@ async fn submit(tx: &mut Transaction<'_, Sqlite>, s: Submission) -> Result<Submi
             {
                 return Err(Refusal::Deleted.into());
             }
+            s.memory.map_err(Refusal::from)?;
             let desired = match kind {
                 OperationKind::Stop => DesiredState::Stopped,
                 OperationKind::Delete { .. } => DesiredState::Deleted,

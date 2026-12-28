@@ -14,9 +14,9 @@ use boxface_catalog::{
     Dotfiles, Flake, ImportSource, StagedImage, Storage,
 };
 use boxface_core::{
-    DataDisk, DesiredState, DiskGib, DiskId, Environment, EnvironmentId, EnvironmentName, ImageId,
-    ObservedState, OwnerId, ProfileDriveId, Resources, Retention, Step, Timestamp, Worker,
-    WorkerError, async_trait,
+    DataDisk, DesiredState, DiskGib, DiskId, Environment, EnvironmentId, EnvironmentName,
+    HostMemory, ImageId, ObservedState, OwnerId, ProfileDriveId, Resources, Retention, Step,
+    Timestamp, VmExit, Worker, WorkerError, async_trait,
 };
 use boxface_worker::{GuestSocket, Inventory, VmSpec, VmState, WorkerClient};
 
@@ -29,6 +29,17 @@ use tokio::sync::oneshot;
 fn image_id() -> ImageId {
     format!("sha256:{}", "ab".repeat(32)).parse().unwrap()
 }
+
+/// The memory of the fake's host, each amount another.
+const MEMORY: HostMemory = HostMemory {
+    total: 64 << 30,
+    available: 40 << 30,
+    reserve: 2 << 30,
+    overhead: 256 << 20,
+    vms: 3,
+    vms_promised: 12 << 30,
+    builds_promised: 4 << 30,
+};
 
 /// What the fake backend was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +63,7 @@ enum Call {
 struct Fake {
     calls: Arc<Mutex<Vec<Call>>>,
     inventory: Arc<Mutex<Inventory>>,
+    out_of_memory: Arc<Mutex<Option<EnvironmentId>>>,
     build: Arc<Mutex<Option<BuildState>>>,
     failing: Arc<Mutex<Option<String>>>,
 }
@@ -101,6 +113,18 @@ impl Backend for Fake {
     }
     async fn stop_vm(&self, environment: EnvironmentId) -> Result<(), BackendError> {
         self.record(Call::StopVm(environment))
+    }
+    async fn vm_exit(&self, environment: EnvironmentId) -> Result<VmExit, BackendError> {
+        Ok(
+            if *self.out_of_memory.lock().unwrap() == Some(environment) {
+                VmExit::OutOfMemory
+            } else {
+                VmExit::Other
+            },
+        )
+    }
+    async fn memory(&self) -> Result<HostMemory, BackendError> {
+        Ok(MEMORY)
     }
     async fn inventory(&self) -> Result<Inventory, BackendError> {
         Ok(self.inventory.lock().unwrap().clone())
@@ -219,6 +243,18 @@ fn environment(profile: Option<ProfileDriveId>) -> Environment {
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
     }
+}
+
+#[tokio::test]
+async fn the_hosts_memory_and_how_a_vm_ended_come_back() {
+    let served = serve(|uid| Peers::uids([uid]));
+    let worker = client(&served.socket);
+    assert_eq!(worker.memory().await.unwrap(), MEMORY);
+    let killed = EnvironmentId::new();
+    *served.fake.out_of_memory.lock().unwrap() = Some(killed);
+    assert_eq!(worker.vm_exit(killed).await.unwrap(), VmExit::OutOfMemory);
+    let other = worker.vm_exit(EnvironmentId::new()).await.unwrap();
+    assert_eq!(other, VmExit::Other);
 }
 
 #[tokio::test]

@@ -225,11 +225,14 @@ mod ops {
             &self,
             environment: EnvironmentId,
         ) -> Result<(), BackendError> {
-            if command::unit(&unit_name(environment)).await? == Unit::Running {
+            let unit = unit_name(environment);
+            if command::unit(&unit).await? == Unit::Running {
                 return Err(BackendError::new(format!(
                     "environment {environment}'s VM is still running"
                 )));
             }
+            // One that failed is kept, with how it ended; the others are gone already.
+            let _ = command::run("systemctl", ["reset-failed", &unit]).await;
             let tap = self.config.tap_prefix.device(environment);
             if command::link(&tap).await? == Link::Exists {
                 command::run("ip", ["link", "del", "dev", &tap]).await?;

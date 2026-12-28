@@ -20,9 +20,9 @@ use std::time::Duration;
 
 use boxface_api::wire::{
     ApiError, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
-    IDEMPOTENCY_KEY, ImageView, ImportImage, ListeningPortView, OperationEvent, OperationView,
-    PointAlias, ProfileHistory, ProfileView, ScopeSecret, SecretView, StagedImageView, StepDone,
-    StorageView, TemplateView, TerminalOpen, TerminalSize, TerminalView,
+    IDEMPOTENCY_KEY, ImageView, ImportImage, ListeningPortView, MemoryView, OperationEvent,
+    OperationView, PointAlias, ProfileHistory, ProfileView, ScopeSecret, SecretView,
+    StagedImageView, StepDone, StorageView, TemplateView, TerminalOpen, TerminalSize, TerminalView,
 };
 use boxface_catalog::{ImageAlias, ImportSource, ProfileName, ProfileSpec, Template, TemplateName};
 use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
@@ -327,6 +327,11 @@ impl ApiClient {
     /// How the worker's storage is used. For the host's admin.
     pub async fn storage(&self) -> Result<StorageView, ClientError> {
         json(self.request(Method::GET, "/v1/storage")?).await
+    }
+
+    /// The host's memory, and what is promised of it. For the host's admin.
+    pub async fn memory(&self) -> Result<MemoryView, ClientError> {
+        json(self.request(Method::GET, "/v1/memory")?).await
     }
 
     /// Removes the caller's build cache, which their next build fills again.

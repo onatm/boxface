@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use boxface_catalog::{BuildSpec, BuildState, CatalogWorker, ImportSource, StagedImage, Storage};
 use boxface_core::{
-    Environment, EnvironmentId, ImageId, OwnerId, ProfileDriveId, Step, Worker, WorkerError,
-    async_trait,
+    Environment, EnvironmentId, HostMemory, ImageId, OwnerId, ProfileDriveId, Step, VmExit, Worker,
+    WorkerError, async_trait,
 };
 use tokio::sync::Semaphore;
 
@@ -26,6 +26,8 @@ pub struct FakeWorker {
 struct State {
     calls: Vec<(Step, EnvironmentId)>,
     running: BTreeSet<EnvironmentId>,
+    out_of_memory: BTreeSet<EnvironmentId>,
+    memory: Option<HostMemory>,
     failing: HashMap<Step, String>,
     refusing_builds: Option<String>,
     refusing_removals: Option<String>,
@@ -147,6 +149,18 @@ impl FakeWorker {
         self.state().running.remove(&id);
     }
 
+    /// Forgets a running VM, as if the kernel had killed it for lack of memory.
+    pub fn run_out_of_memory(&self, id: EnvironmentId) {
+        let mut state = self.state();
+        state.running.remove(&id);
+        state.out_of_memory.insert(id);
+    }
+
+    /// Reports `memory` from now on. Until then, it can't say what the host has.
+    pub fn set_memory(&self, memory: HostMemory) {
+        self.state().memory = Some(memory);
+    }
+
     /// The steps started so far, with their environments, in order. A run still held, answered
     /// as unavailable or failed is listed too.
     pub fn calls(&self) -> Vec<(Step, EnvironmentId)> {
@@ -193,6 +207,9 @@ impl Worker for FakeWorker {
             Step::StopVm => {
                 state.running.remove(&environment.id);
             }
+            Step::RemoveNetwork => {
+                state.out_of_memory.remove(&environment.id);
+            }
             _ => {}
         }
         Ok(())
@@ -200,6 +217,20 @@ impl Worker for FakeWorker {
 
     async fn running(&self) -> Result<BTreeSet<EnvironmentId>, WorkerError> {
         Ok(self.state().running.clone())
+    }
+
+    async fn vm_exit(&self, environment: EnvironmentId) -> Result<VmExit, WorkerError> {
+        Ok(if self.state().out_of_memory.contains(&environment) {
+            VmExit::OutOfMemory
+        } else {
+            VmExit::Other
+        })
+    }
+
+    async fn memory(&self) -> Result<HostMemory, WorkerError> {
+        self.state()
+            .memory
+            .ok_or_else(|| WorkerError::Failed("the fake was given no memory".into()))
     }
 }
 
