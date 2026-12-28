@@ -39,6 +39,14 @@ impl Login {
     }
 }
 
+impl std::str::FromStr for Login {
+    type Err = InvalidLogin;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
+    }
+}
+
 impl TryFrom<&str> for Login {
     type Error = InvalidLogin;
 
