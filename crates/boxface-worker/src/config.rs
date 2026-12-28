@@ -76,6 +76,9 @@ pub struct FirecrackerConfig {
     pub vm_user: String,
     /// Memory each VM's unit may use beyond the guest's own, in MiB.
     pub memory_overhead_mib: u32,
+    /// Memory kept for the host, in MiB: VMs and builds start only while what they may all use
+    /// leaves it.
+    pub host_reserve_mib: u64,
     /// How long a guest may take to say it is ready.
     pub ready_timeout: Duration,
     /// How long a guest may take to shut down, and then Firecracker to stop, before each is
@@ -176,6 +179,7 @@ struct Paths {
 struct Vms {
     user: Option<String>,
     memory_overhead_mib: Option<u32>,
+    host_reserve_mib: Option<u64>,
     ready_timeout: Option<String>,
     stop_timeout: Option<String>,
     check_every: Option<String>,
@@ -270,6 +274,7 @@ impl std::str::FromStr for Config {
         let vms = (
             missing.take("vms.user", file.vms.user),
             missing.take("vms.memory_overhead_mib", file.vms.memory_overhead_mib),
+            missing.take("vms.host_reserve_mib", file.vms.host_reserve_mib),
             missing.take("vms.ready_timeout", ready_timeout),
             missing.take("vms.stop_timeout", stop_timeout),
             missing.take("vms.check_every", check_every),
@@ -313,6 +318,7 @@ impl std::str::FromStr for Config {
                 (
                     Some(vm_user),
                     Some(memory_overhead_mib),
+                    Some(host_reserve_mib),
                     Some(ready_timeout),
                     Some(stop_timeout),
                     Some(check_every),
@@ -338,6 +344,7 @@ impl std::str::FromStr for Config {
                     firecracker,
                     vm_user,
                     memory_overhead_mib,
+                    host_reserve_mib,
                     ready_timeout,
                     stop_timeout,
                     check_every,
@@ -416,7 +423,7 @@ mod tests {
             error.to_string(),
             "missing keys: socket.path, socket.group, socket.users, paths.state, paths.images, \
              paths.imports, paths.firecracker, vms.user, vms.memory_overhead_mib, \
-             vms.ready_timeout, vms.stop_timeout, vms.check_every, disks.min_free_gib, \
+             vms.host_reserve_mib, vms.ready_timeout, vms.stop_timeout, vms.check_every, disks.min_free_gib, \
              imports.min_free_gib, network.pool, \
              network.tap_prefix, network.nft_table, guest.ready_port, guest.agent_port, \
              guest.group, builds.image, \

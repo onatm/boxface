@@ -18,10 +18,12 @@ firecracker = "/usr/local/bin/firecracker"
 
 [vms]
 # The unprivileged user each VM runs as; memory each VM's unit may use beyond the guest's;
-# how long a guest may take to say it is ready, and to shut down; how often a VM starting or
-# stopping is looked at.
+# memory kept for the host: a VM or a build that would take from it isn't started; how long a
+# guest may take to say it is ready, and to shut down; how often a VM starting or stopping is
+# looked at.
 user = "boxface-vm"
 memory_overhead_mib = 256
+host_reserve_mib = 2048
 ready_timeout = "2m"
 stop_timeout = "30s"
 check_every = "250ms"

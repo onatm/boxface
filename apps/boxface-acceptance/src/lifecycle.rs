@@ -4,6 +4,7 @@ use boxface_api::wire::ErrorCode;
 use boxface_api_client::ClientError;
 use boxface_core::{
     AuditAction, DesiredState, DiskDisposal, EnvironmentId, LifecycleStore, ObservedState,
+    OperationState,
 };
 use boxface_proto::GuestPath;
 use boxface_store::SqliteStore;
@@ -26,7 +27,45 @@ fn refused(outcome: &Result<impl Sized, ClientError>, code: ErrorCode) -> bool {
     outcome.as_ref().err().and_then(ClientError::code) == Some(code)
 }
 
-/// Runs L1 to L6 and S2; the environments L6 left running.
+/// M1: a VM the host has no memory for isn't started, whatever the server's limits allow.
+async fn too_large(s: &mut Suite) -> Fallible<()> {
+    s.report.section("M1: a VM larger than the host's memory");
+    let spec = s.spec("m1", s.image.clone(), s.host.memory_mib()?)?;
+    let key = s.key("m1")?;
+    let created = match s.create(&spec, &key).await {
+        Ok(created) => created,
+        Err(error) => {
+            s.report.note(format!(
+                "not checked: the server refused the create before the worker was asked \
+                 (raise limits.memory_mib above the host's memory to check it): {error}"
+            ));
+            return Ok(());
+        }
+    };
+    let m1 = created.environment;
+    let state = s.finish(created.id).await?.state;
+    s.report.check(
+        "the create fails for want of memory",
+        matches!(&state, OperationState::Failed { error }
+            if error.to_string().contains("not enough memory on the host")),
+    );
+    s.report.note(format!("{state:?}"));
+    s.report.check(
+        "it is left stopped",
+        matches!(
+            s.environment(m1).await?.observed,
+            ObservedState::Stopped { .. }
+        ),
+    );
+    s.report.check("no VM", !host::vm_running(m1).await);
+    s.report.check("no tap", !s.host.tap(m1));
+    let purge = s.client.delete(m1, DiskDisposal::Purge, None).await?;
+    s.report
+        .check("purge succeeds", s.succeeds(purge.id).await?);
+    Ok(())
+}
+
+/// Runs L1 to L6, M1 and S2; the environments L6 left running.
 pub async fn run(s: &mut Suite) -> Fallible<Guests> {
     s.report.section("L1: create, and the same request again");
     let disks = s.host.disks()?;
@@ -130,6 +169,8 @@ pub async fn run(s: &mut Suite) -> Fallible<Guests> {
         "another environment's disk stays",
         s.host.disk(l1_disk).exists(),
     );
+
+    too_large(s).await?;
 
     s.report.section("L6: a create beyond the host's limit");
     let limit = s.client.capabilities().await?.limits.environments;

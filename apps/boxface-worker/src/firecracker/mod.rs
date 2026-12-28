@@ -5,6 +5,7 @@ mod build;
 mod command;
 mod disk;
 mod image;
+mod memory;
 mod network;
 mod vm;
 
@@ -33,6 +34,9 @@ pub struct Firecracker {
     allocating: tokio::sync::Mutex<()>,
     /// Held while a build is started, read or its cache removed: one build runs at a time.
     building: tokio::sync::Mutex<()>,
+    /// Held from checking that a VM or a build fits in the host's memory until its unit runs,
+    /// so two don't take the same memory.
+    launching: tokio::sync::Mutex<()>,
     /// The ready listener of each environment with a running VM.
     listeners: std::sync::Mutex<HashMap<EnvironmentId, JoinHandle<()>>>,
 }
@@ -55,6 +59,7 @@ impl Firecracker {
             config,
             allocating: tokio::sync::Mutex::new(()),
             building: tokio::sync::Mutex::new(()),
+            launching: tokio::sync::Mutex::new(()),
             listeners: std::sync::Mutex::new(HashMap::new()),
         };
         for dir in [

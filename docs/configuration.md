@@ -108,7 +108,7 @@ timeout = "2s"
 | `server.header_timeout` | how long a client may take to send a request's headers, a TLS handshake included |
 | `lifecycle.retry_every` | how long to wait before trying a step again when the worker didn't answer |
 | `lifecycle.reconcile_every` | how often environments whose VMs are gone are found and stopped, and operations left unfinished by a store failure are run again (`kick`) |
-| `limits` | the host's totals across every environment not deleted: how many, and their vCPUs, memory and disk |
+| `limits` | the host's totals across every environment not deleted, stopped ones included: how many, and their vCPUs, memory and disk. They are what you allow, not what the host has: the worker checks its [memory](worker.md#memory) when a VM starts |
 | `catalog.flake_lock` | the flake lock every profile is pinned to: nixpkgs and home-manager, each to a GitHub commit. The repository's is `images/profile/flake.lock`, which `install.sh` copies |
 | `builds.vcpus`, `builds.memory_mib`, `builds.timeout` | each profile build VM's size and time limit |
 | `builds.check_every` | how often the builder looks at the build running, or starts the next |
@@ -150,10 +150,12 @@ firecracker = "/usr/local/bin/firecracker"
 
 [vms]
 # The unprivileged user each VM runs as; memory each VM's unit may use beyond the guest's;
-# how long a guest may take to say it is ready, and to shut down; how often a VM starting or
-# stopping is looked at.
+# memory kept for the host: a VM or a build that would take from it isn't started; how long a
+# guest may take to say it is ready, and to shut down; how often a VM starting or stopping is
+# looked at.
 user = "boxface-vm"
 memory_overhead_mib = 256
+host_reserve_mib = 2048
 ready_timeout = "2m"
 stop_timeout = "30s"
 check_every = "250ms"
@@ -202,6 +204,7 @@ log_lines = 200
 | `imports.min_free_gib` | the free space an import must leave on the images directory's filesystem |
 | `vms.user` | the unprivileged user each VM runs as |
 | `vms.memory_overhead_mib` | memory each VM's unit may use beyond the guest's own |
+| `vms.host_reserve_mib` | memory kept for the host. A VM or a build starts only if its memory and overhead, with those of every one running, leave this much of the host's total ([memory](worker.md#memory)) |
 | `vms.ready_timeout` | how long a guest may take to say it is ready |
 | `vms.stop_timeout` | how long a guest may take to shut down, and then Firecracker to stop, before each is stopped by force |
 | `vms.check_every` | how often the worker looks at a VM that is starting or stopping |

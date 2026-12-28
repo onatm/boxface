@@ -147,6 +147,9 @@ impl Firecracker {
                 )));
             }
         }
+        let memory = self.unit_memory_mib(vm.memory);
+        let _one_at_a_time = self.launching.lock().await;
+        self.require_memory(memory).await?;
         let dir = self.environment_dir(vm.environment);
         let config_path = dir.join("firecracker.json");
         let json = serde_json::to_vec_pretty(&config)
@@ -164,7 +167,6 @@ impl Firecracker {
         // A unit left failed from an earlier run would keep the name taken.
         let _ = command::run("systemctl", ["reset-failed", &unit]).await;
         let user = &self.config.vm_user;
-        let memory = vm.memory.get() + self.config.memory_overhead_mib;
         command::run(
             "systemd-run",
             [
@@ -407,6 +409,7 @@ mod tests {
                 firecracker: "/usr/local/bin/firecracker".into(),
                 vm_user: "boxface-vm".into(),
                 memory_overhead_mib: 256,
+                host_reserve_mib: 2048,
                 ready_timeout: Duration::from_secs(120),
                 stop_timeout: Duration::from_secs(30),
                 check_every: Duration::from_millis(250),
@@ -430,6 +433,7 @@ mod tests {
             guest_gid: 991,
             allocating: tokio::sync::Mutex::new(()),
             building: tokio::sync::Mutex::new(()),
+            launching: tokio::sync::Mutex::new(()),
             listeners: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
