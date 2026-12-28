@@ -4,6 +4,14 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **The worker checks the host's memory.** A VM or a profile build starts only if its memory and overhead fit beside those of every one running, with `vms.host_reserve_mib` left for the host, and only if that much is available now. An environment refused is left stopped, with why; a build waits.
+
+### Changed
+
+- **Breaking:** `worker.toml` needs `vms.host_reserve_mib`, and the worker doesn't start without it. Add it before upgrading ([upgrading](docs/install.md#upgrading)).
+
 ## [0.2.0]
 
 Boxface in Rust: persistent development environments in Firecracker microVMs on one KVM host, rebuilt as libraries an app composes, with the server, the worker, the guest agent and `boxfacectl` built from them. Images carry no tools: the profile an owner chooses brings them. Nothing carries over from 0.1.0: a host is installed afresh, its images imported again, and its environments and secrets made again.

@@ -176,6 +176,10 @@ impl Firecracker {
             }
         }
 
+        let memory = self.unit_memory_mib(build.limits.memory);
+        let _launching = self.launching.lock().await;
+        self.require_memory(memory).await?;
+
         let dir = self.build_dir(profile);
         match tokio::fs::remove_dir_all(&dir).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&dir, e)),
@@ -292,7 +296,6 @@ impl Firecracker {
 
         let _ = command::run("systemctl", ["reset-failed", &unit]).await;
         let user = &self.config.vm_user;
-        let memory = build.limits.memory.get() + self.config.memory_overhead_mib;
         command::run(
             "systemd-run",
             [

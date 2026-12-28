@@ -12,14 +12,14 @@ The protocol is gRPC over the Unix socket, defined in `boxface/worker/v1/worker.
 | --- | --- | --- |
 | `CreateDisk` | `create_disk` | Creates the environment's data disk, empty and formatted, at its size |
 | `CreateNetwork` | `create_network` | Gives the environment its network |
-| `StartVm` | `start_vm` | Starts the VM with its image, data disk, profile drive if any, vCPUs and memory |
+| `StartVm` | `start_vm` | Starts the VM with its image, data disk, profile drive if any, vCPUs and memory; refused if the host hasn't the [memory](#memory) |
 | `WaitReady` | `wait_ready` | Waits until the guest says it is ready, or the VM exits |
 | `StopVm` | `stop_vm` | Shuts the VM down, and stops it if it doesn't |
 | `RemoveNetwork` | `remove_network` | Removes the network and what the worker keeps for the environment; fails while its VM runs |
 | `RemoveDisk` | `purge_disk` | Removes the data disk |
 | `GuestSocket` | (guest calls) | Where a running VM's guest agent is reached: its vsock Unix socket, which the guest group may connect to, and the guest agent's port, as `boxface_client::connect::firecracker` takes them; fails while the VM isn't running |
 | `Inventory` | (reconcile) | The environments with a network, the running VMs, booting or ready, and the data disks |
-| `StartBuild` | (catalog) | Starts building a profile drive from a flake; done already if the drive exists or its build runs, refused while another build runs. The drive's id must be the hash of what it is built from, as `boxface_catalog::BuildInputs::drive` makes it |
+| `StartBuild` | (catalog) | Starts building a profile drive from a flake; done already if the drive exists or its build runs, refused while another build runs, or if the host hasn't the [memory](#memory). The drive's id must be the hash of what it is built from, as `boxface_catalog::BuildInputs::drive` makes it |
 | `BuildStatus` | | `Unknown`, `Running`, `Ready` with what it built, or `Failed` with why; once a build ends, the worker cleans up after it and keeps its outcome |
 | `ProfileDrives`, `RemoveProfileDrive` | | The profile drives the worker has, and removing one; refused while a running VM has it attached |
 | `RemoveBuildCache` | | Removes an owner's Nix store cache; refused while a build runs |
@@ -59,6 +59,19 @@ The worker runs VMs with Firecracker, as root on a Linux host with KVM. At start
 | The guest agent | Each VM's vsock socket is alone in `guest/` in its directory, which is the guest group's, as the socket is; Firecracker runs with `UMask=0007`. Members of the group, such as Boxface's server, connect to the guest agent there, and are let through the VM's directory without listing it: its API socket and the ready socket stay the VM user's |
 | Stopping | Ctrl-Alt-Del through Firecracker's API, then `systemctl stop` if the VM hasn't gone within the stop timeout. If Firecracker refuses the request, can't be reached or doesn't answer within the stop timeout, the worker logs why at `warn` |
 | Inventory | Environment directories and `boxface-vm-*` units, each with its tap device and unit state, and the disks in the state directory |
+
+### Memory
+
+A guest takes the host's memory as it touches it, and rarely gives it back, so VMs that all start can still run the host out later, and the kernel then kills one. The worker therefore starts a VM or a build only if both hold:
+
+- **It is promised.** Its memory and overhead, those of every VM and build running, and `vms.host_reserve_mib` fit in the host's total memory. Running ones count at the most they may use, their unit's `MemoryMax`, however little they use now.
+- **It is there.** Its memory and overhead are no more than the host has available now, which catches other programs that use more than the reserve.
+
+One check runs at a time and holds until the unit runs, so two starts can't take the same memory. What is promised is read from systemd each time, so it survives a worker's restart.
+
+An environment refused is left stopped, with why; stop another and start it again. A build refused waits, and is tried again. A stopped environment holds no memory, so its next start can be refused. To have every start fit what the worker may promise, keep `limits.memory_mib` in `boxface.toml` at most the host's memory less the reserve, the overhead of each environment and a build's memory and overhead. Set it higher to keep more environments stopped, and accept that not all of them run at once.
+
+The host's other programs can still outgrow the reserve once VMs run, and the kernel may then kill one: size the reserve for what else the host does.
 
 ### Profile builds
 

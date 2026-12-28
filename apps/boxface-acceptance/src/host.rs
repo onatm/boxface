@@ -56,6 +56,18 @@ impl Host {
         &self.config.imports
     }
 
+    /// The host's memory in MiB, which no VM fits in beside the worker's reserve.
+    pub fn memory_mib(&self) -> Fallible<u32> {
+        let meminfo = std::fs::read_to_string("/proc/meminfo")?;
+        let kib: u64 = meminfo
+            .lines()
+            .find_map(|line| line.strip_prefix("MemTotal:"))
+            .and_then(|rest| rest.split_whitespace().next())
+            .ok_or_else(|| failure("/proc/meminfo has no MemTotal"))?
+            .parse()?;
+        Ok(u32::try_from(kib.div_ceil(1024))?)
+    }
+
     /// Whether an environment's tap device is there.
     pub fn tap(&self, environment: EnvironmentId) -> bool {
         Path::new("/sys/class/net")

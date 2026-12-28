@@ -81,6 +81,14 @@ pub(crate) enum Unit {
     Stopped,
 }
 
+/// Whether a unit in systemd's active state `state` runs.
+pub(crate) fn is_running(state: &str) -> bool {
+    matches!(
+        state,
+        "active" | "activating" | "deactivating" | "reloading"
+    )
+}
+
 pub(crate) async fn unit(name: &str) -> Result<Unit, BackendError> {
     let output = Command::new("systemctl")
         .args(["is-active", name])
@@ -90,10 +98,13 @@ pub(crate) async fn unit(name: &str) -> Result<Unit, BackendError> {
         .await
         .map_err(|e| BackendError::new(format!("systemctl is-active {name}: {e}")))?;
     // It exits non-zero for every state but active, so only what it prints counts.
-    Ok(match String::from_utf8_lossy(&output.stdout).trim() {
-        "active" | "activating" | "deactivating" | "reloading" => Unit::Running,
-        _ => Unit::Stopped,
-    })
+    Ok(
+        if is_running(String::from_utf8_lossy(&output.stdout).trim()) {
+            Unit::Running
+        } else {
+            Unit::Stopped
+        },
+    )
 }
 
 /// Whether a network device exists.
