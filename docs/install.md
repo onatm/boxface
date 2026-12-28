@@ -144,7 +144,7 @@ It prints a `PASS` or `FAIL` line for each check, and exits 0 when every one pas
 
 ## Upgrading
 
-The install leaves the configuration as it is, and a key a new version needs stops its service until it is there. From 0.2.0, add `host_reserve_mib` to `[vms]` in `/etc/boxface/worker.toml` before installing, such as `host_reserve_mib = 2048` ([configuration](configuration.md#worker-etcboxfaceworkertoml)). The 0.2.0 worker doesn't know the key, so don't restart it in between.
+The install leaves the configuration as it is, and a key a new version needs stops its service until it is there. From 0.2.0, add `host_reserve_mib` to `[vms]` in `/etc/boxface/worker.toml` before installing, such as `host_reserve_mib = 1024` ([configuration](configuration.md#worker-etcboxfaceworkertoml)). The 0.2.0 worker doesn't know the key, so don't restart it in between.
 
 The worker also counts sparse disks at their full size now, so a host whose disks are promised more than it has makes no new ones, and builds wait, until there is room ([disk space](worker.md#disk-space)). Environments there keep running and starting. A running VM gets its `OOMScoreAdjust`, and says so if it runs out of memory, from the next time it starts.
 
