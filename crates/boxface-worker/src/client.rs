@@ -11,8 +11,8 @@ use boxface_catalog::{
     Storage,
 };
 use boxface_core::{
-    DiskGib, DiskId, Environment, EnvironmentId, ImageId, OwnerId, ProfileDriveId, Step, Worker,
-    WorkerError,
+    DiskGib, DiskId, Environment, EnvironmentId, HostMemory, ImageId, OwnerId, ProfileDriveId,
+    Step, VmExit, Worker, WorkerError,
 };
 use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
@@ -209,6 +209,42 @@ impl Worker for WorkerClient {
 
     async fn running(&self) -> Result<BTreeSet<EnvironmentId>, WorkerError> {
         Ok(self.inventory().await?.vms.into_keys().collect())
+    }
+
+    async fn vm_exit(&self, environment: EnvironmentId) -> Result<VmExit, WorkerError> {
+        let request = environment_request(environment);
+        let exit = self
+            .inner
+            .clone()
+            .vm_exit(request)
+            .await
+            .map_err(error)?
+            .into_inner()
+            .exit;
+        match v1::VmExit::try_from(exit) {
+            Ok(v1::VmExit::OutOfMemory) => Ok(VmExit::OutOfMemory),
+            Ok(v1::VmExit::Other) => Ok(VmExit::Other),
+            Ok(v1::VmExit::Unspecified) | Err(_) => Err(answer(format!("VM exit {exit}"))),
+        }
+    }
+
+    async fn memory(&self) -> Result<HostMemory, WorkerError> {
+        let response = self
+            .inner
+            .clone()
+            .memory(v1::MemoryRequest {})
+            .await
+            .map_err(error)?
+            .into_inner();
+        Ok(HostMemory {
+            total: response.total,
+            available: response.available,
+            reserve: response.reserve,
+            overhead: response.overhead,
+            vms: response.vms,
+            vms_promised: response.vms_promised,
+            builds_promised: response.builds_promised,
+        })
     }
 }
 

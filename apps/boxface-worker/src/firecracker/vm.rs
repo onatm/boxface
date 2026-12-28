@@ -3,7 +3,7 @@
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 
-use boxface_core::EnvironmentId;
+use boxface_core::{EnvironmentId, VmExit};
 use http_body_util::{BodyExt, Limited};
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
@@ -149,7 +149,7 @@ impl Firecracker {
         }
         let memory = self.unit_memory_mib(vm.memory);
         let _one_at_a_time = self.launching.lock().await;
-        self.require_memory(memory).await?;
+        self.require_memory(vm.memory).await?;
         let dir = self.environment_dir(vm.environment);
         let config_path = dir.join("firecracker.json");
         let json = serde_json::to_vec_pretty(&config)
@@ -172,7 +172,6 @@ impl Firecracker {
             [
                 "--unit".into(),
                 unit.clone(),
-                "--collect".into(),
                 "--property".into(),
                 format!("User={user}"),
                 "--property".into(),
@@ -209,6 +208,11 @@ impl Firecracker {
                 return Ok(());
             }
             if command::unit(&unit).await? == Unit::Stopped {
+                if self.vm_exit(environment).await? == VmExit::OutOfMemory {
+                    return Err(BackendError::new(
+                        "the kernel killed the VM for lack of memory before the guest was ready",
+                    ));
+                }
                 return Err(BackendError::new(format!(
                     "the VM exited before the guest was ready: {}",
                     command::console_summary(&unit).await
@@ -222,6 +226,18 @@ impl Firecracker {
             }
             tokio::time::sleep(self.config.check_every).await;
         }
+    }
+
+    /// How an environment's VM, which isn't running, ended. A unit that failed is kept with its
+    /// result until `remove_network`; one that is gone has the result of a success.
+    pub(super) async fn vm_exit(&self, environment: EnvironmentId) -> Result<VmExit, BackendError> {
+        let unit = unit_name(environment);
+        let result =
+            command::run("systemctl", ["show", "--property=Result", "--value", &unit]).await?;
+        Ok(match result.trim() {
+            "oom-kill" => VmExit::OutOfMemory,
+            _ => VmExit::Other,
+        })
     }
 
     pub(super) async fn stop_vm(&self, environment: EnvironmentId) -> Result<(), BackendError> {

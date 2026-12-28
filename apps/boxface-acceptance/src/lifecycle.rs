@@ -1,10 +1,12 @@
 //! L1–L6, Go's lifecycle checks, and S2, the audit log.
 
-use boxface_api::wire::ErrorCode;
+use std::time::{Duration, Instant};
+
+use boxface_api::wire::{ErrorCode, OperationView};
 use boxface_api_client::ClientError;
 use boxface_core::{
     AuditAction, DesiredState, DiskDisposal, DiskGib, EnvironmentId, LifecycleStore, ObservedState,
-    OperationState,
+    OperationState, StopCause,
 };
 use boxface_proto::GuestPath;
 use boxface_store::SqliteStore;
@@ -27,46 +29,142 @@ fn refused(outcome: &Result<impl Sized, ClientError>, code: ErrorCode) -> bool {
     outcome.as_ref().err().and_then(ClientError::code) == Some(code)
 }
 
-/// M1: a VM the host has no memory for isn't started, whatever the server's limits allow.
+/// Whether a request was refused for the host's memory, not for the server's limits, which have
+/// the same code.
+fn no_memory(outcome: &Result<OperationView, ClientError>) -> bool {
+    refused(outcome, ErrorCode::CapacityExceeded)
+        && outcome
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains(NO_MEMORY))
+}
+
+const NO_MEMORY: &str = "not enough memory on the host";
+
+/// M1: an environment the host has no memory for is refused before anything is made.
 async fn too_large(s: &mut Suite) -> Fallible<()> {
     s.report.section("M1: a VM larger than the host's memory");
+    let memory = s.client.memory().await?;
+    s.report.note(format!("{memory:?}"));
+    let disks = s.host.disks()?;
     let spec = s.spec("m1", s.image.clone(), s.host.memory_mib()?)?;
-    let key = s.key("m1")?;
-    let created = match s.create(&spec, &key).await {
-        Ok(created) => created,
-        Err(error) => {
+    let outcome = s.client.create(&spec, Some(&s.key("m1")?)).await;
+    match &outcome {
+        Ok(created) => s.made.push(created.environment),
+        Err(error) if !no_memory(&outcome) => {
             s.report.note(format!(
-                "not checked: the server refused the create before the worker was asked \
+                "not checked: the server's limits refused it first \
                  (raise limits.memory_mib above the host's memory to check it): {error}"
             ));
             return Ok(());
         }
-    };
-    let m1 = created.environment;
-    let state = s.finish(created.id).await?.state;
-    s.report.check(
-        "the create fails for want of memory",
-        matches!(&state, OperationState::Failed { error }
-            if error.to_string().contains("not enough memory on the host")),
-    );
-    s.report.note(format!("{state:?}"));
-    s.report.check(
-        "it is left stopped",
-        matches!(
-            s.environment(m1).await?.observed,
-            ObservedState::Stopped { .. }
-        ),
-    );
-    s.report.check("no VM", !host::vm_running(m1).await);
-    s.report.check("no tap", !s.host.tap(m1));
-    let purge = s.client.delete(m1, DiskDisposal::Purge, None).await?;
+        Err(error) => s.report.note(error),
+    }
     s.report
-        .check("purge succeeds", s.succeeds(purge.id).await?);
+        .check("refused for want of memory", no_memory(&outcome));
+    s.report.check("no disk made", s.host.disks()? == disks);
     Ok(())
 }
 
+/// M2: of two environments asked for at once that don't fit together, one runs. Neither is
+/// running when the server is asked, so it is the worker that refuses the other.
+async fn too_large_together(s: &mut Suite) -> Fallible<()> {
+    s.report
+        .section("M2: two VMs that don't fit in the host's memory together");
+    let memory = s.client.memory().await?;
+    let unpromised = [memory.reserve, memory.vms_promised, memory.builds_promised]
+        .into_iter()
+        .fold(memory.total, u64::saturating_sub);
+    let each = unpromised / 5 * 3;
+    if each > memory.available {
+        s.report
+            .note("not checked: other programs use too much of the host's memory");
+        return Ok(());
+    }
+    let guest = each.saturating_sub(memory.overhead) >> 20;
+    let size = u32::try_from(guest)?;
+    let specs = (
+        s.spec("m2a", s.image.clone(), size)?,
+        s.spec("m2b", s.image.clone(), size)?,
+    );
+    let keys = (s.key("m2a")?, s.key("m2b")?);
+    let (first, second) = tokio::join!(
+        s.client.create(&specs.0, Some(&keys.0)),
+        s.client.create(&specs.1, Some(&keys.1)),
+    );
+    let outcomes = [first, second];
+    let mut made = Vec::new();
+    for created in outcomes.iter().flatten() {
+        made.push(created.environment);
+        s.made.push(created.environment);
+    }
+    let mut running = 0;
+    let mut by_worker = 0;
+    let mut limited = false;
+    for outcome in &outcomes {
+        match outcome {
+            Ok(created) => match s.finish(created.id).await?.state {
+                OperationState::Succeeded => running += 1,
+                state => {
+                    let refused = matches!(&state, OperationState::Failed { error }
+                        if error.to_string().contains(NO_MEMORY));
+                    by_worker += usize::from(refused);
+                    s.report.note(format!("{state:?}"));
+                }
+            },
+            Err(error) => {
+                limited |= !no_memory(outcome);
+                s.report.note(error);
+            }
+        }
+    }
+    if limited {
+        s.report
+            .note("not checked: the server's limits refused one first (raise limits to check it)");
+    } else {
+        s.report.check("one runs", running == 1);
+        s.report
+            .check("the worker refuses the other", by_worker == 1);
+    }
+    for id in made {
+        let purge = s.client.delete(id, DiskDisposal::Purge, None).await?;
+        s.report
+            .check("purge succeeds", s.succeeds(purge.id).await?);
+    }
+    Ok(())
+}
+
+/// O2: an environment whose VM the kernel killed for lack of memory says so.
+async fn out_of_memory(s: &mut Suite, id: EnvironmentId) -> Fallible<()> {
+    s.report.section("O2: a VM the kernel kills for memory");
+    host::starve(id).await?;
+    let deadline = Instant::now() + RECONCILE_WAIT;
+    let observed = loop {
+        let observed = s.environment(id).await?.observed;
+        if !matches!(observed, ObservedState::Running) || Instant::now() > deadline {
+            break observed;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    s.report.check(
+        "it is stopped, out of memory",
+        observed
+            == ObservedState::Stopped {
+                cause: Some(StopCause::OutOfMemory),
+            },
+    );
+    s.report.note(format!("{observed:?}"));
+    let start = s.client.start(id, None).await?;
+    s.report
+        .check("it starts again", s.succeeds(start.id).await?);
+    Ok(())
+}
+
+/// The longest the server may take to find that a VM is gone.
+const RECONCILE_WAIT: Duration = Duration::from_secs(120);
+
 /// D1: space promised to a disk isn't given out again, though the disk hasn't taken it; and
-/// O1, with the VM it made: what the kernel is told to spare.
+/// O1 and O2, with the VM it made: what the kernel is told to spare, and what is said when it
+/// doesn't.
 async fn overpromised(s: &mut Suite) -> Fallible<()> {
     s.report
         .section("D1: two disks that don't fit in the free space together");
@@ -126,6 +224,7 @@ async fn overpromised(s: &mut Suite) -> Fallible<()> {
                 host::oom_score(&unit).await? == score,
             );
         }
+        out_of_memory(s, *id).await?;
     }
     for id in made {
         let purge = s.client.delete(id, DiskDisposal::Purge, None).await?;
@@ -135,7 +234,7 @@ async fn overpromised(s: &mut Suite) -> Fallible<()> {
     Ok(())
 }
 
-/// Runs L1 to L6, M1, D1, O1 and S2; the environments L6 left running.
+/// Runs L1 to L6, M1, M2, D1, O1, O2 and S2; the environments L6 left running.
 pub async fn run(s: &mut Suite) -> Fallible<Guests> {
     s.report.section("L1: create, and the same request again");
     let disks = s.host.disks()?;
@@ -241,6 +340,7 @@ pub async fn run(s: &mut Suite) -> Fallible<Guests> {
     );
 
     too_large(s).await?;
+    too_large_together(s).await?;
     overpromised(s).await?;
 
     s.report.section("L6: a create beyond the host's limit");

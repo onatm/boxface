@@ -61,6 +61,7 @@ Every command takes `--config`, and `--json` to print what it returns as the API
 | `list`, `inspect NAME` | the environments, or one |
 | `start NAME`, `stop NAME` | starts or stops one |
 | `delete NAME [--purge-data] [--yes]` | deletes one, keeping its data disk unless `--purge-data`; asks to type its name unless `--yes` |
+| `memory` | the host's memory: what is kept for it, promised to running environments and builds, and free for one more; for the host's admin |
 | `operation ID [--follow]` | an operation, or its steps until it ends |
 | `secret list` | your secrets, with who gets each; never their values |
 | `secret scope VARIABLE --everywhere \| --only COMMAND...` | replaces who gets a secret, such as `secret scope GH_TOKEN --only gh git`, keeping its value |

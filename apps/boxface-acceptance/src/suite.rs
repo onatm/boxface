@@ -36,7 +36,8 @@ pub struct Suite {
     pub run: String,
     /// The checks so far.
     pub report: Report,
-    made: Vec<EnvironmentId>,
+    /// Every environment it made, to purge at the end.
+    pub made: Vec<EnvironmentId>,
 }
 
 impl Suite {

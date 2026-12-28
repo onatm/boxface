@@ -24,6 +24,10 @@ service Worker {
   rpc GuestSocket(EnvironmentRequest) returns (GuestSocketResponse);
   // Shuts an environment's VM down, and stops it if it doesn't. Done already if it is stopped.
   rpc StopVm(EnvironmentRequest) returns (Done);
+  // How an environment's VM, which isn't running, ended. Known until RemoveNetwork.
+  rpc VmExit(EnvironmentRequest) returns (VmExitResponse);
+  // The host's memory, and what is promised of it.
+  rpc Memory(MemoryRequest) returns (MemoryResponse);
   // What the worker has: networks, VMs and data disks.
   rpc Inventory(InventoryRequest) returns (InventoryResponse);
   // Starts building a profile drive in a builder VM. Done already if the drive exists or its
@@ -77,6 +81,34 @@ message StartVmRequest {
   optional string profile = 4;
   uint32 vcpus = 5;
   uint32 memory_mib = 6;
+}
+
+enum VmExit {
+  VM_EXIT_UNSPECIFIED = 0;
+  // The kernel killed it because the host, or the VM's own limit, ran out of memory.
+  VM_EXIT_OUT_OF_MEMORY = 1;
+  // Another way, or the worker can't tell.
+  VM_EXIT_OTHER = 2;
+}
+
+message VmExitResponse {
+  VmExit exit = 1;
+}
+
+message MemoryRequest {}
+
+// Bytes, but for the count of VMs.
+message MemoryResponse {
+  uint64 total = 1;
+  uint64 available = 2;
+  // Kept for the host.
+  uint64 reserve = 3;
+  // What a VM may use beyond its guest's memory.
+  uint64 overhead = 4;
+  // Running VMs, and the most they may use.
+  uint64 vms = 5;
+  uint64 vms_promised = 6;
+  uint64 builds_promised = 7;
 }
 
 message InventoryRequest {}

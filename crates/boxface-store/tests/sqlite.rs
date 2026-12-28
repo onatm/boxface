@@ -10,7 +10,7 @@ use boxface_testing::{CatalogChecks, SecretChecks, StoreChecks};
 async fn an_in_memory_store_passes_the_store_checks() {
     let report = StoreChecks::run(|| async { SqliteStore::memory().await.unwrap() }).await;
     report.assert_passed();
-    assert_eq!(report.passed().len(), 21);
+    assert_eq!(report.passed().len(), 22);
 }
 
 #[tokio::test]
@@ -61,6 +61,7 @@ async fn a_file_keeps_what_was_running_across_a_restart() {
         kind,
         idempotency_key: None,
         limits: boxface_core::Limits::default(),
+        memory: Ok(()),
         // What a store keeps: times to the microsecond.
         at: Timestamp::from_microsecond(Timestamp::now().as_microsecond()).unwrap(),
     };

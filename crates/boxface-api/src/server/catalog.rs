@@ -57,11 +57,11 @@ fn in_path<T: TryFrom<String, Error = boxface_core::InvalidValue>>(
 }
 
 /// The caller as an admin, or `403`.
-fn admin(caller: &Caller) -> Result<Admin, Failure> {
+pub(super) fn admin(caller: &Caller) -> Result<Admin, Failure> {
     caller.admin().ok_or_else(|| {
         Failure(ApiError::new(
             ErrorCode::Forbidden,
-            "only the host's admin may do this: change its images and aliases, or see its storage",
+            "only the host's admin may do this: change its images and aliases, or see its storage and memory",
         ))
     })
 }

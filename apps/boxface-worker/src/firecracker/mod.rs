@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use boxface_catalog::{BuildSpec, BuildState, ImportSource, StagedImage, Storage};
-use boxface_core::{DiskGib, DiskId, EnvironmentId, ImageId, OwnerId, ProfileDriveId};
+use boxface_core::{
+    DiskGib, DiskId, EnvironmentId, HostMemory, ImageId, OwnerId, ProfileDriveId, VmExit,
+};
 use tokio::task::JoinHandle;
 
 use boxface_worker::FirecrackerConfig;
@@ -164,6 +166,14 @@ impl Backend for Firecracker {
 
     async fn stop_vm(&self, environment: EnvironmentId) -> Result<(), BackendError> {
         self.stop_vm(environment).await
+    }
+
+    async fn vm_exit(&self, environment: EnvironmentId) -> Result<VmExit, BackendError> {
+        self.vm_exit(environment).await
+    }
+
+    async fn memory(&self) -> Result<HostMemory, BackendError> {
+        self.memory().await
     }
 
     async fn inventory(&self) -> Result<Inventory, BackendError> {

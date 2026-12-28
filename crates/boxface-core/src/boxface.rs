@@ -11,9 +11,10 @@ use tokio::sync::Mutex;
 
 use crate::{
     Access, AccessError, Cleanup, CreateParams, DiskDisposal, Environment, EnvironmentId, Failure,
-    IdempotencyKey, LifecycleStore, Limits, Operation, OperationError, OperationId, OperationKind,
-    OperationWatch, Principal, Refusal, RequestHash, Role, Step, StoreError, Submission,
-    SubmitError, Worker, WorkerError,
+    HostMemory, IdempotencyKey, LifecycleStore, Limits, MemoryMib, NoMemory, ObservedState,
+    Operation, OperationError, OperationId, OperationKind, OperationWatch, Principal, Refusal,
+    RequestHash, Role, Step, StopCause, StoreError, Submission, SubmitError, VmExit, Worker,
+    WorkerError,
 };
 
 /// Boxface's lifecycle: requests become operations, kept in the store before anything is done,
@@ -179,7 +180,13 @@ impl Boxface {
         self.inner.store.as_ref()
     }
 
-    /// Creates an environment for `principal`, and starts running the operation.
+    /// The host's memory, and what is promised of it, whoever's: for the host's admin.
+    pub async fn memory(&self) -> Result<HostMemory, Error> {
+        Ok(self.inner.worker.memory().await?)
+    }
+
+    /// Creates an environment for `principal`, and starts running the operation. Refused if the
+    /// host hasn't the memory to start it now.
     pub async fn create(
         &self,
         principal: &Principal,
@@ -194,12 +201,14 @@ impl Boxface {
             kind,
             idempotency_key: request.idempotency_key,
             limits: self.inner.limits,
+            memory: self.inner.has_memory(request.params.resources.memory).await,
             at: Timestamp::now(),
         };
         self.submit(submission).await
     }
 
-    /// Starts an environment.
+    /// Starts an environment. Refused if it is stopped and the host hasn't the memory to start it
+    /// now.
     pub async fn start(
         &self,
         principal: &Principal,
@@ -323,6 +332,14 @@ impl Boxface {
                 disk,
             },
         )?;
+        // Only a stopped one is known to need memory it doesn't hold: in any other state its VM
+        // may be running.
+        let memory = match (&kind, &environment.observed) {
+            (OperationKind::Start, ObservedState::Stopped { .. }) => {
+                self.inner.has_memory(environment.resources.memory).await
+            }
+            _ => Ok(()),
+        };
         let submission = Submission {
             actor: principal.owner.clone(),
             owner: environment.owner,
@@ -331,6 +348,7 @@ impl Boxface {
             idempotency_key: key,
             request_hash,
             limits: self.inner.limits,
+            memory,
             at: Timestamp::now(),
         };
         self.submit(submission).await
@@ -526,11 +544,26 @@ impl Inner {
         }
     }
 
+    /// Whether the host has the memory for a guest with `memory`, so that a request it hasn't
+    /// is refused before anything is made. The worker checks again as it starts the VM, and has
+    /// the last word: if it can't say now, the request goes on to it.
+    async fn has_memory(&self, memory: MemoryMib) -> Result<(), NoMemory> {
+        match self.worker.memory().await {
+            Ok(host) => host.check(memory),
+            Err(_) => Ok(()),
+        }
+    }
+
     async fn stop_lost(&self, environment: &Environment) -> Result<Option<Environment>, Error> {
+        // Asked first: removing the network forgets it.
+        let cause = match self.worker.vm_exit(environment.id).await? {
+            VmExit::OutOfMemory => StopCause::OutOfMemory,
+            VmExit::Other => StopCause::VmLost,
+        };
         self.worker.run(Step::RemoveNetwork, environment).await?;
         Ok(self
             .store
-            .stop_lost(environment.id, Timestamp::now())
+            .stop_lost(environment.id, cause, Timestamp::now())
             .await?)
     }
 }

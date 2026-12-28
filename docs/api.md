@@ -50,6 +50,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `DELETE /v1/profiles/{name}` | removes one of the caller's profiles and its revisions; `409 profile_in_use` names the templates that name it |
 | `GET /v1/storage` | how the worker's storage is used, in bytes: `total`, `free`, `images`, `profile_drives`, `build_caches`, `data_disks`. Admin |
 | `DELETE /v1/storage/build-cache` | removes the caller's own build cache, which their next build fills again; `502` while a build runs |
+| `GET /v1/memory` | the host's memory, in bytes: `total`, `available`, what is kept for the host (`reserve`) and promised to running environments (`vms_promised`, for `vms` of them) and builds (`builds_promised`), the `overhead` of each environment, and `free`, the most one more may use with its overhead. Served by `environments`. Admin |
 | `GET /v1/secrets` | the caller's [secrets](secrets.md), by variable: each with its `scope` and times, never its value |
 | `GET /v1/secrets/{variable}` | one |
 | `POST /v1/secrets` | makes a secret: `{"variable", "value", "scope"}`. `201` with it, without its value; `409 secret_exists` if the caller has one of that variable, so a typo never replaces another's value |
@@ -97,7 +98,8 @@ Every error is `{"error": {"code", "message", "retryable"}}`:
 | `unauthorized` | 401 | the identity didn't recognise the request |
 | `forbidden` | 403 | the caller's role on the environment is too low for this, or the route is the admin's |
 | `not_found` | 404 | nothing the caller may see has that id or name; another owner's environment or template is not found, not forbidden |
-| `name_taken`, `environment_deleted`, `idempotency_conflict`, `capacity_exceeded` | 409 | the store refused the request |
+| `name_taken`, `environment_deleted`, `idempotency_conflict` | 409 | the store refused the request |
+| `capacity_exceeded` | 409 | a create would go over the host's limits, or the host hasn't the [memory](worker.md#memory) to create or start the environment now |
 | `image_in_use` | 409 | the image is kept: aliases point to it, or environments use it |
 | `profile_in_use` | 409 | the profile is kept: templates name it |
 | `profile_not_ready` | 409 | the profile has no revision whose drive is ready yet |

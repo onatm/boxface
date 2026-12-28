@@ -155,7 +155,7 @@ firecracker = "/usr/local/bin/firecracker"
 # looked at.
 user = "boxface-vm"
 memory_overhead_mib = 256
-host_reserve_mib = 2048
+host_reserve_mib = 1024
 ready_timeout = "2m"
 stop_timeout = "30s"
 check_every = "250ms"

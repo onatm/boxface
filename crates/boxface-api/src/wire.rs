@@ -10,9 +10,9 @@ use boxface_catalog::{
 };
 use boxface_core::{
     DataDisk, DesiredState, DiskDisposal, DiskGib, DiskId, Environment, EnvironmentId,
-    EnvironmentName, IdempotencyKey, ImageId, Limits, MemoryMib, ObservedState, Operation,
-    OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention, Role, Step,
-    Timestamp, Vcpus,
+    EnvironmentName, HostMemory, IdempotencyKey, ImageId, Limits, MemoryMib, ObservedState,
+    Operation, OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention,
+    Role, Step, Timestamp, Vcpus,
 };
 use boxface_secrets::{Scope, Secret, SecretValue, Variable};
 use std::collections::BTreeMap;
@@ -317,6 +317,43 @@ impl From<Storage> for StorageView {
             profile_drives: storage.profile_drives,
             build_caches: storage.build_caches,
             data_disks: storage.data_disks,
+        }
+    }
+}
+
+/// `GET /v1/memory`: the host's memory and what is promised of it, in bytes but for the count of
+/// VMs. What is running is promised the most it may use, whether or not it uses it yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryView {
+    /// What the host has.
+    pub total: u64,
+    /// The most one more environment may use, `overhead` included.
+    pub free: u64,
+    /// What the host could give out now, whoever took the rest.
+    pub available: u64,
+    /// Kept for the host itself.
+    pub reserve: u64,
+    /// What a VM may use beyond its environment's memory.
+    pub overhead: u64,
+    /// The environments running.
+    pub vms: u64,
+    /// Promised to them.
+    pub vms_promised: u64,
+    /// Promised to profile builds.
+    pub builds_promised: u64,
+}
+
+impl From<HostMemory> for MemoryView {
+    fn from(memory: HostMemory) -> Self {
+        Self {
+            total: memory.total,
+            free: memory.free(),
+            available: memory.available,
+            reserve: memory.reserve,
+            overhead: memory.overhead,
+            vms: memory.vms,
+            vms_promised: memory.vms_promised,
+            builds_promised: memory.builds_promised,
         }
     }
 }
@@ -828,7 +865,8 @@ pub enum ErrorCode {
     EnvironmentDeleted,
     /// `409`: the idempotency key was used with another request.
     IdempotencyConflict,
-    /// `409`: a create would go over one of the host's limits.
+    /// `409`: a create would go over one of the host's limits, or the host hasn't the memory to
+    /// create or start the environment now.
     CapacityExceeded,
     /// `409`: the image is kept, since aliases point to it or environments use it.
     ImageInUse,

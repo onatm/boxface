@@ -194,7 +194,7 @@ impl Firecracker {
 
         let memory = self.unit_memory_mib(build.limits.memory);
         let _launching = self.launching.lock().await;
-        self.require_memory(memory).await?;
+        self.require_memory(build.limits.memory).await?;
 
         let dir = self.build_dir(profile);
         match tokio::fs::remove_dir_all(&dir).await {

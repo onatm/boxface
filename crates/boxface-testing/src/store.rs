@@ -4,10 +4,10 @@ use std::future::Future;
 
 use boxface_core::{
     AuditAction, Cleanup, CreateParams, DesiredState, DiskDisposal, DiskGib, EnvironmentId,
-    EnvironmentName, Failure, IdempotencyKey, LifecycleStore, Limits, MemoryMib, ObservedState,
-    Operation, OperationError, OperationKind, OperationState, OwnerId, Refusal, RequestHash,
-    Resource, Resources, Retention, Step, StopCause, StoreError, Submission, SubmitError,
-    Submitted, Timestamp, Vcpus,
+    EnvironmentName, Failure, IdempotencyKey, LifecycleStore, Limits, MemoryMib, NoMemory,
+    ObservedState, Operation, OperationError, OperationKind, OperationState, OwnerId, Refusal,
+    RequestHash, Resource, Resources, Retention, Step, StopCause, StoreError, Submission,
+    SubmitError, Submitted, Timestamp, Vcpus,
 };
 
 /// Runs every check against a store, each on a fresh one from `fresh`.
@@ -55,6 +55,7 @@ checks!(
     a_deleted_environment_takes_nothing_but_a_purge,
     a_failed_delete_can_be_asked_again,
     limits_count_what_is_kept,
+    a_request_without_memory_is_refused_unless_its_key_was_used,
     a_lost_vm_stops_only_an_idle_running_environment,
     every_request_is_audited,
 );
@@ -181,6 +182,7 @@ pub(crate) fn submission(
         kind,
         idempotency_key: None,
         limits: Limits::default(),
+        memory: Ok(()),
         at: now(),
     }
 }
@@ -773,6 +775,43 @@ async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {
     new(&store, within("c")).await.map(drop)
 }
 
+async fn a_request_without_memory_is_refused_unless_its_key_was_used(
+    store: impl LifecycleStore,
+) -> Outcome {
+    let alice = owner("alice");
+    let no_memory = NoMemory::Unavailable {
+        needs: 2 << 30,
+        reserve: 1 << 30,
+    };
+    let without = |submission: Submission| Submission {
+        memory: Err(no_memory.clone()),
+        ..submission
+    };
+    let request = keyed(create(&alice, "dev"), "a");
+    eq(
+        "a create",
+        refused(&store, without(request.clone())).await?,
+        Refusal::NoMemory(no_memory.clone()),
+    )?;
+    let kept = store.environments(&alice).await.map_err(failed)?;
+    eq("what a refused create left", kept, vec![])?;
+
+    let created = new(&store, request.clone()).await?;
+    let again = store.submit(without(request)).await.map_err(failed)?;
+    eq(
+        "the same create again",
+        again,
+        Submitted::Existing(created.clone()),
+    )?;
+    run(&store, &created, Ok(())).await?;
+    let start = submission(&alice, created.target, OperationKind::Start);
+    eq(
+        "a start",
+        refused(&store, without(start)).await?,
+        Refusal::NoMemory(no_memory.clone()),
+    )
+}
+
 async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleStore) -> Outcome {
     let alice = owner("alice");
     let idle = new(&store, create(&alice, "idle")).await?;
@@ -790,7 +829,10 @@ async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleS
         .map(|environment| environment.id)
         .collect();
     eq("the idle running environments", running, vec![idle.target])?;
-    let stopped = store.stop_lost(idle.target, now()).await.map_err(failed)?;
+    let stopped = store
+        .stop_lost(idle.target, StopCause::OutOfMemory, now())
+        .await
+        .map_err(failed)?;
     eq(
         "stopping the idle one",
         stopped.map(|e| e.id),
@@ -801,7 +843,7 @@ async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleS
         "its observed state",
         environment.observed,
         ObservedState::Stopped {
-            cause: Some(StopCause::VmLost),
+            cause: Some(StopCause::OutOfMemory),
         },
     )?;
     eq(
@@ -809,9 +851,15 @@ async fn a_lost_vm_stops_only_an_idle_running_environment(store: impl LifecycleS
         environment.desired,
         DesiredState::Stopped,
     )?;
-    let stopped = store.stop_lost(busy.target, now()).await.map_err(failed)?;
+    let stopped = store
+        .stop_lost(busy.target, StopCause::VmLost, now())
+        .await
+        .map_err(failed)?;
     eq("stopping one with an operation to run", stopped, None)?;
-    let stopped = store.stop_lost(idle.target, now()).await.map_err(failed)?;
+    let stopped = store
+        .stop_lost(idle.target, StopCause::VmLost, now())
+        .await
+        .map_err(failed)?;
     eq("stopping a stopped one", stopped, None)
 }
 

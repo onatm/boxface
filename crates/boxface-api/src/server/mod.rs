@@ -30,7 +30,8 @@ pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 /// - `POST /v1/environments`, `GET /v1/environments`, `GET /v1/environments/{id}`;
 /// - `POST /v1/environments/{id}/start`, `POST /v1/environments/{id}/stop`,
 ///   `DELETE /v1/environments/{id}?disk=retain|purge`;
-/// - `GET /v1/operations/{id}`, and `GET /v1/operations/{id}/events` as server-sent events.
+/// - `GET /v1/operations/{id}`, and `GET /v1/operations/{id}/events` as server-sent events;
+/// - `GET /v1/memory`, for an admin: the host's memory, and what is promised of it.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called.
 pub fn environments(boxface: boxface_core::Boxface, catalog: Catalog) -> Router {
@@ -224,7 +225,9 @@ impl From<Error> for Failure {
                     Refusal::NameTaken => ErrorCode::NameTaken,
                     Refusal::NotFound => ErrorCode::NotFound,
                     Refusal::Deleted => ErrorCode::EnvironmentDeleted,
-                    Refusal::OverCapacity { .. } => ErrorCode::CapacityExceeded,
+                    Refusal::OverCapacity { .. } | Refusal::NoMemory(_) => {
+                        ErrorCode::CapacityExceeded
+                    }
                     _ => ErrorCode::InvalidRequest,
                 },
                 error.to_string(),

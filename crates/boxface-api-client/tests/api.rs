@@ -689,6 +689,7 @@ async fn an_owner_sees_the_images_and_keeps_templates_but_changes_no_image() {
         ErrorCode::NotFound
     );
     assert_eq!(code(client.storage().await), ErrorCode::Forbidden);
+    assert_eq!(code(client.memory().await), ErrorCode::Forbidden);
     // Their own build cache is theirs to clear.
     client.remove_build_cache().await.unwrap();
     assert_eq!(
@@ -845,6 +846,28 @@ async fn the_admin_sees_the_hosts_storage() {
     let storage = served.client.storage().await.unwrap();
     assert_eq!(storage.free, 60 << 30);
     assert_eq!(storage.build_caches, 3 << 30);
+}
+
+#[tokio::test]
+async fn the_admin_sees_the_hosts_memory_and_a_create_over_it_is_refused() {
+    let served = local().await;
+    served.worker.set_memory(boxface_core::HostMemory {
+        total: 16 << 30,
+        available: 15 << 30,
+        reserve: 2 << 30,
+        overhead: 256 << 20,
+        vms: 2,
+        vms_promised: 13 << 30,
+        builds_promised: 0,
+    });
+    let memory = served.client.memory().await.unwrap();
+    assert_eq!(memory.free, 1 << 30);
+    assert_eq!((memory.vms, memory.vms_promised), (2, 13 << 30));
+    assert_eq!(
+        code(served.client.create(&environment("dev"), None).await),
+        ErrorCode::CapacityExceeded
+    );
+    assert!(served.client.environments().await.unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -1,22 +1,23 @@
 import { type FormEvent, useState } from "react";
 
-import { api, type ImageView, type StorageView } from "../api";
+import { api, type ImageView, type MemoryView, type StorageView } from "../api";
 import { defaults } from "../describe";
 import { came, isAdmin, useCaller } from "../Layout";
 import { Badge, Command, FromTerminal, Pending, Say, bytes, day, shortImage, useAction } from "../ui";
 import { useLoad } from "../useLoad";
 
 async function load() {
-  const [capabilities, storage, images, staged, environments, templates, access] = await Promise.all([
+  const [capabilities, storage, memory, images, staged, environments, templates, access] = await Promise.all([
     api.capabilities(),
     api.storage(),
+    api.memory(),
     api.images(),
     api.staged(),
     api.environments(),
     api.templates(),
     api.access(),
   ]);
-  return { capabilities, storage, images, staged, environments, templates, access };
+  return { capabilities, storage, memory, images, staged, environments, templates, access };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -28,7 +29,7 @@ const KINDS: { key: keyof Omit<StorageView, "total" | "free">; name: string }[] 
   { key: "data_disks", name: "Data disks" },
 ];
 
-/** The host, for its admin: storage, images, the ways in, and its limits. */
+/** The host, for its admin: storage, memory, images, the ways in, and its limits. */
 export function Host() {
   const caller = useCaller();
   if (!isAdmin(caller)) return <p className="muted">Only the host's admin sees this page.</p>;
@@ -46,6 +47,7 @@ function AdminHost() {
         <p className="lead">Boxface {host.capabilities.version}. Only the admin sees this page.</p>
       </div>
       <Storage storage={host.storage} />
+      <Memory memory={host.memory} />
       <Images host={host} reload={reload} />
       <WaysIn host={host} />
       <Limits host={host} />
@@ -79,6 +81,45 @@ function Storage({ storage }: { storage: StorageView }) {
         ))}
       </div>
       <p className="hint">A profile drive is pruned by itself once a newer revision replaces it and nothing uses it.</p>
+    </section>
+  );
+}
+
+function Memory({ memory }: { memory: MemoryView }) {
+  const kinds = [
+    { key: "vms", name: `Running environments (${memory.vms})`, amount: memory.vms_promised },
+    { key: "builds", name: "Profile builds", amount: memory.builds_promised },
+    { key: "reserve", name: "Kept for the host", amount: memory.reserve },
+  ];
+  return (
+    <section className="card stack">
+      <div className="title-line">
+        <h2>Memory</h2>
+        <span className="spacer" />
+        <span>
+          <strong>{bytes(memory.free)} free</strong> <span className="muted">of {bytes(memory.total)}</span>
+        </span>
+      </div>
+      <div className="meter" role="img" aria-label={kinds.map(({ name, amount }) => `${name} ${bytes(amount)}`).join(", ")}>
+        {kinds.map(({ key, amount }) => (
+          <span key={key} className={`meter-${key}`} style={{ width: `${(amount / memory.total) * 100}%` }} />
+        ))}
+      </div>
+      <div className="legend">
+        {kinds.map(({ key, name, amount }) => (
+          <div key={key}>
+            <span className="muted small">
+              <span className={`swatch meter-${key}`} aria-hidden="true" /> {name}
+            </span>
+            <div>{bytes(amount)}</div>
+          </div>
+        ))}
+      </div>
+      <p className="hint">
+        Each counts the most it may use, whether or not it uses it yet. An environment starts only if its memory and{" "}
+        {bytes(memory.overhead)} more are free; a stopped one takes none.
+      </p>
+      <FromTerminal commands={["boxfacectl memory"]} />
     </section>
   );
 }
