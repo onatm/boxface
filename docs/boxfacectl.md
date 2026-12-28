@@ -1,6 +1,6 @@
 # boxfacectl
 
-`boxfacectl` is Boxface's command line. It speaks the [API](api.md), over the server's Unix socket on the host or HTTP(S) from anywhere the API is reached, and covers daily use: images, profiles, environments, secrets' scopes, and terminals and forwards into them. Templates are managed through the API for now.
+`boxfacectl` is Boxface's command line. It speaks the [API](api.md), over the server's Unix socket on the host or HTTP(S) from anywhere the API is reached, and covers daily use: images, profiles, environments, secrets' scopes, terminals and forwards into them, and commands and files. Templates are managed through the API for now.
 
 ## Configuration: `boxfacectl.toml`
 
@@ -56,6 +56,8 @@ Every command takes `--config`, and `--json` to print what it returns as the API
 | `image delete ID` | removes an image nothing uses |
 | `create NAME [--template T] [--image REF] [--profile P \| --no-profile] [--vcpus N] [--memory-mib N] [--disk-gib N]` | makes an environment; what isn't given comes from `T`, then `default` |
 | `connect NAME [--terminal T] [--forward PORT[:GUESTPORT]]...` | attaches to a terminal, below |
+| `exec [-i] [--cwd DIR] [--env NAME=VALUE]... NAME PROGRAM [ARG]...` | runs a command and exits with its code, [below](#commands-and-files) |
+| `cp FROM TO` | copies a file to or from an environment, one side being `NAME:PATH`, [below](#commands-and-files) |
 | `ssh-config --user USER [NAME]...` | prints a `Host` block per environment, or those named, for `~/.ssh/config` to `Include`; [SSH](#ssh) |
 | `ssh-proxy NAME` | relays stdin and stdout to the environment's sshd, starting it if stopped: the `ProxyCommand` of those blocks |
 | `list`, `inspect NAME` | the environments, or one |
@@ -91,7 +93,21 @@ A name or an environment's id names an environment; a deleted one only by its id
 - **Forwards** listen on `127.0.0.1` here while attached, and relay each connection to `127.0.0.1` in the environment: every port of `connect.forwards`, and each `--forward`, whose port taken here is an error.
 - A client that reads too slowly is detached by the guest agent, and `connect` says so; connecting again attaches.
 
-`connect` needs neither SSH nor tmux: the terminal is the guest agent's, so it outlives the connection. For what wants SSH itself, such as an editor's remote mode, `scp` or `rsync`, see below. Signing in (`login`) comes with the auth server.
+`connect` needs neither SSH nor tmux: the terminal is the guest agent's, so it outlives the connection. For what wants SSH itself, such as an editor's remote mode or `rsync`, see [below](#ssh). Signing in (`login`) comes with the auth server.
+
+## Commands and files
+
+`exec` and `cp` are for scripts, and for one thing done without a terminal. They go through the guest agent, so they need no SSH key, and start the environment if it is stopped.
+
+```sh
+boxfacectl exec dev -- cargo test
+boxfacectl cp ./data.csv dev:work/                                        # work/ in the home
+tar -c src | boxfacectl exec -i dev -- tar -x -C /home/dev/work           # a directory
+```
+
+- **`exec`** keeps the command's stdout and stderr apart, and exits with its code; when it couldn't run it, it says why after `error:` and exits with 1. The command runs in the home, or in `--cwd`, and gets no stdin without `-i`. No shell runs unless the command is one: `exec dev -- sh -c 'ls | wc -l'`. Ctrl-C interrupts the command. It has no terminal; `connect` gives one.
+- **`cp`** copies one file, keeping whether it may be executed; to an environment, all its permissions. A `PATH` that isn't absolute is in the home, and one that is a directory gets the file inside. Its directory must be there.
+- **A copy that breaks goes on.** What has arrived is in a hidden `.partial` file beside the destination, and `cp` tries again from there; if it gives up, running it again goes on too. The destination is replaced only once the whole file's SHA-256 matches. The environment needs `dd`, `sha256sum`, `chmod` and `mv`, which Boxface's images have.
 
 ## SSH
 

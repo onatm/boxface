@@ -4,7 +4,9 @@
 
 mod config;
 mod connect;
+mod copy;
 mod detach;
+mod exec;
 mod ssh;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -114,6 +116,31 @@ enum Command {
         /// PORT:GUESTPORT; repeatable.
         #[arg(long = "forward")]
         forwards: Vec<Forward>,
+    },
+    /// Run a command in an environment, starting it if stopped, and exit with its code.
+    Exec {
+        /// Pass stdin to it; else it gets none.
+        #[arg(short = 'i', long)]
+        stdin: bool,
+        /// Where it runs; else the home. A relative one is in the home.
+        #[arg(long)]
+        cwd: Option<String>,
+        /// A variable added to its environment, as NAME=VALUE; repeatable.
+        #[arg(long = "env", value_parser = variable)]
+        env: Vec<boxface_proto::Variable>,
+        /// The environment's name or id.
+        environment: String,
+        /// The program and its arguments; no shell runs unless it is one.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        argv: Vec<String>,
+    },
+    /// Copy a file to or from an environment, starting it if stopped. Run again, a copy that
+    /// was cut short goes on from where it stopped.
+    Cp {
+        /// NAME:PATH in an environment, or a path here. A relative PATH is in the home.
+        from: copy::Place,
+        /// The other side; in it, when it is a directory.
+        to: copy::Place,
     },
     /// Relay SSH to an environment's sshd, on stdin and stdout, starting it if stopped: the
     /// ProxyCommand `ssh-config` writes.
@@ -342,6 +369,15 @@ fn main() -> ExitCode {
     }
 }
 
+fn variable(given: &str) -> Result<boxface_proto::Variable, String> {
+    let (name, value) = given
+        .split_once('=')
+        .ok_or_else(|| format!("{given:?} isn't NAME=VALUE"))?;
+    (name.to_owned(), value.to_owned())
+        .try_into()
+        .map_err(|e: boxface_proto::InvalidValue| e.to_string())
+}
+
 fn config_path(given: Option<PathBuf>) -> Result<PathBuf, Failure> {
     if let Some(path) = given {
         return Ok(path);
@@ -416,6 +452,22 @@ async fn run(cli: Cli) -> Result<Outcome, Failure> {
             let terminal = terminal.unwrap_or_else(|| config.connect.terminal.clone());
             connect(&client, &config, &environment, &terminal, &forwards).await
         }
+        Command::Exec {
+            stdin,
+            cwd,
+            env,
+            environment,
+            argv,
+        } => {
+            let run = exec::Run {
+                argv,
+                cwd,
+                env,
+                stdin,
+            };
+            exec::run(&client, &config, &environment, run).await
+        }
+        Command::Cp { from, to } => copy::copy(&client, &config, from, to).await,
         Command::SshProxy { environment } => ssh::proxy(&client, &environment).await,
         Command::SshConfig { user, environments } => {
             ssh::config(&client, &path, &user, &environments).await

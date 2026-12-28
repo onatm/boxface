@@ -13,15 +13,18 @@ workspace = true
 
 [dependencies]
 boxface-api.workspace = true
-boxface-api-client.workspace = true
+boxface-api-client = { workspace = true, features = ["guest"] }
 boxface-catalog.workspace = true
+boxface-client.workspace = true
 boxface-core.workspace = true
+boxface-proto.workspace = true
 boxface-secrets.workspace = true
 clap = { workspace = true, features = ["derive", "std", "help", "usage", "error-context"] }
 crossterm = { workspace = true }
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml.workspace = true
@@ -30,7 +33,6 @@ uuid.workspace = true
 [dev-dependencies]
 axum.workspace = true
 boxface-api = { workspace = true, features = ["server"] }
-boxface-client.workspace = true
 boxface-identity.workspace = true
 boxface-store = { workspace = true, features = ["sqlite"] }
 boxface-testing.workspace = true
