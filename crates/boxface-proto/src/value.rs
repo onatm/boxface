@@ -75,6 +75,14 @@ impl TryFrom<String> for GuestPath {
     }
 }
 
+impl std::str::FromStr for GuestPath {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
+    }
+}
+
 impl TryFrom<&str> for GuestPath {
     type Error = InvalidValue;
 
@@ -279,6 +287,14 @@ impl TryFrom<String> for TerminalName {
     }
 }
 
+impl std::str::FromStr for TerminalName {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
+    }
+}
+
 impl TryFrom<&str> for TerminalName {
     type Error = InvalidValue;
 
@@ -369,6 +385,14 @@ impl TryFrom<String> for CommandName {
             return Err(InvalidValue::CommandName(s));
         }
         Ok(Self(s))
+    }
+}
+
+impl std::str::FromStr for CommandName {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
     }
 }
 

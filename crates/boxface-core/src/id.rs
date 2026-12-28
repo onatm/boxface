@@ -182,6 +182,14 @@ impl TryFrom<String> for OwnerId {
     }
 }
 
+impl FromStr for OwnerId {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
+    }
+}
+
 impl TryFrom<&str> for OwnerId {
     type Error = InvalidValue;
 
@@ -233,6 +241,14 @@ impl TryFrom<String> for EnvironmentName {
     }
 }
 
+impl FromStr for EnvironmentName {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
+    }
+}
+
 impl TryFrom<&str> for EnvironmentName {
     type Error = InvalidValue;
 
@@ -273,6 +289,14 @@ impl TryFrom<String> for IdempotencyKey {
     fn try_from(value: String) -> Result<Self, Self::Error> {
         text("idempotency key", &value, 255)?;
         Ok(Self(value))
+    }
+}
+
+impl FromStr for IdempotencyKey {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
     }
 }
 
@@ -373,6 +397,16 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn names_owners_and_keys_are_parsed() {
+        assert_eq!("dev".parse::<EnvironmentName>().unwrap().as_str(), "dev");
+        assert!("Dev".parse::<EnvironmentName>().is_err());
+        assert_eq!("alice".parse::<OwnerId>().unwrap().as_str(), "alice");
+        assert!("".parse::<OwnerId>().is_err());
+        assert_eq!("k1".parse::<IdempotencyKey>().unwrap().as_str(), "k1");
+        assert!("".parse::<IdempotencyKey>().is_err());
+    }
 
     #[test]
     fn an_image_id_is_a_sha256_digest() {

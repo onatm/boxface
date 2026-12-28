@@ -194,6 +194,14 @@ impl TryFrom<String> for SecretValue {
     }
 }
 
+impl std::str::FromStr for SecretValue {
+    type Err = InvalidValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value.to_owned())
+    }
+}
+
 impl TryFrom<&str> for SecretValue {
     type Error = InvalidValue;
 

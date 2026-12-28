@@ -2,7 +2,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests may fail by panicking.
 
-use boxface_proto::{Argv, GuestPath, InvalidValue, Port, ProcessName, Variable, v1};
+use boxface_proto::{
+    Argv, CommandName, GuestPath, InvalidValue, Port, ProcessName, TerminalName, Variable, v1,
+};
 
 #[test]
 fn valid_values_are_accepted() {
@@ -87,4 +89,15 @@ fn a_variable_value_never_reaches_a_log() {
         assert!(shown.contains("TOKEN"), "{shown}");
         assert!(!shown.contains("s3cret"), "{shown}");
     }
+}
+
+#[test]
+fn paths_and_names_are_parsed() {
+    let path: GuestPath = "/workspace".parse().unwrap();
+    assert_eq!(path.as_path().to_str(), Some("/workspace"));
+    assert!("workspace".parse::<GuestPath>().is_err());
+    assert!("main".parse::<TerminalName>().is_ok());
+    assert!("".parse::<TerminalName>().is_err());
+    assert!("git".parse::<CommandName>().is_ok());
+    assert!("".parse::<CommandName>().is_err());
 }
