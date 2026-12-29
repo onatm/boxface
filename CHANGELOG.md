@@ -18,7 +18,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 ### Changed
 
 - **The web app says what is left.** Your environments are in a rail beside every page, with what runs in each and "Room for 2 more" in place of the allocation meters. A new environment's size is picked within what is left, and can become the default there. Both say when the host is short of the memory to start one. Stopping says which programs end. A port below 1024 is forwarded to one an ordinary user can listen on, 80 to 8080.
-- **Commands in the web app are easier to read and copy.** Each is whole, says what it does, and has its own Copy, with fields for what only you know. What runs in an environment comes before the ways to connect; SSH, for editors, comes last, in steps.
+- **Commands in the web app are easier to read and copy.** Each is whole, says what it does, and has its own Copy, with fields for what only you know, the SSH tunnel's too. What runs in an environment and its details come before the ways to connect; SSH, for editors, comes last, in steps.
 - **The host page says whether another environment fits.** Its memory and disk are drawn to scale, with what one more needs and what to stop or remove to make room.
 - **What doesn't fit is refused at once.** A create, or a start of a stopped environment, that the host hasn't the memory for now is `409 capacity_exceeded`, and makes nothing.
 - **Sparse disks count at their full size.** A data disk is made, a build started or an image imported only if it fits once every data disk and build cache is full, so guests can't fill the host's filesystem. An owner's first build also needs room for their cache, 40 GiB as `boxface-worker init` writes it.

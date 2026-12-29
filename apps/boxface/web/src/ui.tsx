@@ -313,8 +313,10 @@ export function imageName(id: string, images: ImageView[]): string {
   return image && image.aliases.length > 0 ? image.aliases.join(", ") : shortImage(id);
 }
 
-/** An image by name, and when it was imported. */
+/** An image by its name, if it has one, and when it was imported. */
 export function imageLine(id: string, images: ImageView[]): string {
   const image = images.find((i) => i.id === id);
-  return image ? `${imageName(id, images)}, imported ${day(image.created_at)}` : shortImage(id);
+  if (!image) return shortImage(id);
+  const name = imageName(id, images);
+  return name === shortImage(id) ? `Imported ${day(image.created_at)}` : `${name}, imported ${day(image.created_at)}`;
 }
