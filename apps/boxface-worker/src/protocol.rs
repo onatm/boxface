@@ -177,6 +177,8 @@ impl Backend for Fake {
             profile_drives: 1 << 30,
             build_caches: 5 << 30,
             data_disks: 2 << 30,
+            data_disks_full: Some(20 << 30),
+            largest_disk: Some(10 << 30),
         })
     }
 }

@@ -113,7 +113,20 @@ export function Profiles() {
         </div>
       )}
       <BuildCache />
-      <FromTerminal commands={["boxfacectl profile list", "boxfacectl profile save NAME --package NAME"]} />
+      <FromTerminal
+        commands={[
+          { what: "List your profiles", parts: ["boxfacectl profile list"] },
+          {
+            what: "Save and build one",
+            parts: [
+              "boxfacectl profile save ",
+              { field: "Profile", hint: "tools" },
+              " --package ",
+              { field: "Package", hint: "git" },
+            ],
+          },
+        ]}
+      />
     </>
   );
 }

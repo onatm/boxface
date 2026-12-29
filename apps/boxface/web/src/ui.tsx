@@ -141,7 +141,7 @@ export function Command({ text, primary = false }: { text: string; primary?: boo
   );
 }
 
-export function CopyCommand({ text, label = "Copy", primary = false }: { text: string; label?: string; primary?: boolean }) {
+export function CopyCommand({ text, primary = false, disabled }: { text: string; primary?: boolean; disabled?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -153,24 +153,88 @@ export function CopyCommand({ text, label = "Copy", primary = false }: { text: s
     }
   };
   return (
-    <button type="button" className={primary ? "primary" : undefined} title={text} aria-label={`Copy ${text}`} onClick={() => void copy()}>
-      <span aria-live="polite">{copied ? "Copied" : label}</span>
+    <button type="button" className={primary ? "primary" : undefined} disabled={disabled} aria-label={`Copy ${text}`} onClick={() => void copy()}>
+      <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
     </button>
   );
 }
 
-/** The same from a terminal: a quiet line of commands under what a page does. */
-export function FromTerminal({ commands }: { commands: string[] }) {
+/** A part of a command: as it is, or for the reader to type, quoted for the shell unless it is a command itself. */
+export type Part = string | { field: string; hint: string; raw?: boolean };
+
+const quoted = (value: string) => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`);
+
+/** Text broken at its spaces alone, not within `--forward`. */
+function Words({ text }: { text: string }) {
+  return text.split(/( +)/).map((word, i) => (i % 2 ? word : word && <span key={i}>{word}</span>));
+}
+
+/** A row of a sheet: what a command does, the whole command, and its own Copy, once its fields are typed. */
+export function CommandRow({
+  what,
+  parts,
+  step,
+  note,
+  primary = false,
+}: {
+  what: ReactNode;
+  parts: Part[];
+  step?: number;
+  note?: ReactNode;
+  primary?: boolean;
+}) {
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const valueOf = (part: Exclude<Part, string>) => (typed[part.field] ?? "").trim();
+  const ready = parts.every((part) => typeof part === "string" || valueOf(part) !== "");
+  const text = parts
+    .map((part) => (typeof part === "string" ? part : part.raw ? valueOf(part) : quoted(valueOf(part))))
+    .join("");
   return (
-    <p className="small muted">
-      From a terminal:{" "}
-      {commands.map((command, i) => (
-        <span key={command}>
-          {i > 0 && " · "}
-          <code>{command}</code>
+    <div className="line runs">
+      {step !== undefined && (
+        <span className="step-n" aria-hidden="true">
+          {step}
         </span>
-      ))}
-    </p>
+      )}
+      <div className="grow col tight">
+        <p>{what}</p>
+        <code className="whole">
+          {parts.map((part, i) =>
+            typeof part === "string" ? (
+              <Words key={i} text={part} />
+            ) : (
+              <input
+                key={i}
+                aria-label={part.field}
+                placeholder={part.hint}
+                value={typed[part.field] ?? ""}
+                style={{ width: `${Math.max(part.hint.length, (typed[part.field] ?? "").length) + 3}ch` }}
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setTyped({ ...typed, [part.field]: event.target.value })}
+              />
+            ),
+          )}
+        </code>
+        {note && <p className="small muted">{note}</p>}
+      </div>
+      <CopyCommand text={text} primary={primary} disabled={!ready} />
+    </div>
+  );
+}
+
+/** What a page does, from a terminal: a row for each command. */
+export function FromTerminal({ commands }: { commands: { what: ReactNode; parts: Part[] }[] }) {
+  return (
+    <section className="col">
+      <h2>The same from a terminal</h2>
+      <div className="sheet">
+        {commands.map((command, i) => (
+          <CommandRow key={i} {...command} />
+        ))}
+      </div>
+    </section>
   );
 }
 

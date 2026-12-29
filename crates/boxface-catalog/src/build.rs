@@ -81,4 +81,9 @@ pub struct Storage {
     pub build_caches: u64,
     /// Taken by data disks.
     pub data_disks: u64,
+    /// What the data disks may come to take, each full. `None` from a worker that doesn't say.
+    pub data_disks_full: Option<u64>,
+    /// The largest data disk that could be made now, with every sparse file made full and the
+    /// space the worker keeps free. `None` from a worker that doesn't say.
+    pub largest_disk: Option<u64>,
 }

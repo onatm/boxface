@@ -534,13 +534,18 @@ impl Firecracker {
 
     pub(super) async fn storage(&self) -> Result<Storage, BackendError> {
         let (total, free) = super::disk::filesystem(&self.config.state)?;
+        let data_disks = allocated(&self.disks_dir());
         Ok(Storage {
             total,
             free,
             images: allocated(&self.config.images),
             profile_drives: allocated(&self.profiles_dir()),
             build_caches: allocated(&self.caches_dir()),
-            data_disks: allocated(&self.disks_dir()),
+            data_disks,
+            data_disks_full: Some(
+                data_disks.saturating_add(super::disk::growth(&self.disks_dir(), "")?),
+            ),
+            largest_disk: Some(self.largest_disk()?),
         })
     }
 }

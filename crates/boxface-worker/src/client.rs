@@ -410,6 +410,8 @@ impl CatalogWorker for WorkerClient {
             profile_drives: response.profile_drives,
             build_caches: response.build_caches,
             data_disks: response.data_disks,
+            data_disks_full: response.data_disks_full,
+            largest_disk: response.largest_disk,
         })
     }
 }

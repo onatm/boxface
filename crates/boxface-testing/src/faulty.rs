@@ -114,6 +114,10 @@ impl<S: LifecycleStore> LifecycleStore for FaultyStore<S> {
         self.store.environments(owner).await
     }
 
+    async fn retained(&self, owner: &OwnerId) -> Result<Vec<Environment>, StoreError> {
+        self.store.retained(owner).await
+    }
+
     async fn usage(&self) -> Result<Usage, StoreError> {
         self.store.usage().await
     }

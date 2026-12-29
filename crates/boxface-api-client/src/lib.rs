@@ -21,9 +21,9 @@ use std::time::Duration;
 use boxface_api::wire::{
     ApiError, Capabilities, CreateEnvironment, EnvironmentView, ErrorBody, ErrorCode,
     IDEMPOTENCY_KEY, ImageView, ImportImage, ListeningPortView, MemoryView, OperationEvent,
-    OperationView, PointAlias, ProfileHistory, ProfileView, ScopeSecret, SecretView,
-    StagedImageView, StepDone, StorageView, TemplateView, TerminalOpen, TerminalSize, TerminalView,
-    UsageView,
+    OperationView, PointAlias, ProfileHistory, ProfileView, RetainedDiskView, ScopeSecret,
+    SecretView, StagedImageView, StepDone, StorageView, TemplateView, TerminalOpen, TerminalSize,
+    TerminalView, UsageView,
 };
 use boxface_catalog::{ImageAlias, ImportSource, ProfileName, ProfileSpec, Template, TemplateName};
 use boxface_core::{DiskDisposal, EnvironmentId, IdempotencyKey, ImageId, OperationId};
@@ -141,6 +141,12 @@ impl ApiClient {
     /// The server's version and the host's limits.
     pub async fn capabilities(&self) -> Result<Capabilities, ClientError> {
         json(self.request(Method::GET, "/v1/capabilities")?).await
+    }
+
+    /// The caller's data disks kept from deleted environments. Deleting one's environment again,
+    /// purging, removes it.
+    pub async fn retained_disks(&self) -> Result<Vec<RetainedDiskView>, ClientError> {
+        json(self.request(Method::GET, "/v1/disks")?).await
     }
 
     /// What is in use across every owner, counted as the host's limits count it, and the largest

@@ -1,15 +1,17 @@
 import { type FormEvent, useState } from "react";
+import { Link } from "react-router";
 
-import { api, type ImageView } from "../api";
+import { type ImageView, type RetainedDiskView, api } from "../api";
 import { defaults } from "../describe";
 import { useHome } from "../home";
 import { useCaller } from "../Layout";
-import { type Size, amount, defaultSize, roomFor } from "../room";
+import { useOperations } from "../operations";
+import { type Size, amount, defaultSize, roomFor, sizeWords } from "../room";
 import { Command, FromTerminal, Pending, Say, bytes, came, day, isAdmin, shortImage, useAction } from "../ui";
 import { useLoad } from "../useLoad";
 
 async function load() {
-  const [capabilities, storage, memory, images, staged, environments, templates, access] = await Promise.all([
+  const [capabilities, storage, memory, images, staged, environments, templates, access, disks] = await Promise.all([
     api.capabilities(),
     api.storage(),
     api.memory(),
@@ -18,13 +20,14 @@ async function load() {
     api.environments(),
     api.templates(),
     api.access(),
+    api.disks(),
   ]);
-  return { capabilities, storage, memory, images, staged, environments, templates, access };
+  return { capabilities, storage, memory, images, staged, environments, templates, access, disks };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
 
-/** The host, for its admin: storage, memory, images, the ways in, and its limits. */
+/** The host, for its admin: whether another environment fits, what takes its memory and disk, its limits, images and the ways in. */
 export function Host() {
   const caller = useCaller();
   if (!isAdmin(caller)) return <p className="muted">Only the host's admin sees this page.</p>;
@@ -38,83 +41,332 @@ function AdminHost() {
   return (
     <>
       <Headline host={host} />
+      <MemoryLeft host={host} />
+      <DiskLeft host={host} />
+      <FreeDisk host={host} reload={reload} />
       <Allowed host={host} />
-      <InUse host={host} />
       <Images host={host} reload={reload} />
       <WaysIn host={host} />
       <FromTerminal
-        commands={["boxfacectl memory", "boxfacectl image list", "boxfacectl image import SOURCE --alias main"]}
+        commands={[
+          { what: "See what the host's memory is promised to", parts: ["boxfacectl memory"] },
+          { what: "List the images", parts: ["boxfacectl image list"] },
+          {
+            what: "Import a staged image, and make it main",
+            parts: ["boxfacectl image import ", host.staged[0]?.source ?? { field: "Staged image", hint: "base" }, " --alias main"],
+          },
+        ]}
       />
       <p className="small muted">Boxface {host.capabilities.version}. Only the admin sees this page.</p>
     </>
   );
 }
 
-/** Whether the host itself could take one more of the default size, limits aside. */
-function shortOf({ memory, storage }: Loaded, size: Size | null): string[] {
-  const need = size ?? { memory_mib: 0, disk_gib: 0 };
-  const short = [];
-  if (memory.free < need.memory_mib * 1024 ** 2 || memory.free <= 0) short.push("memory");
-  if (storage.free < need.disk_gib * 1024 ** 3 || storage.free <= 0) short.push("storage");
-  return short;
+const MIB = 1024 ** 2;
+const GIB = 1024 ** 3;
+
+/** Bytes in GiB, always: two places below 10, one from there, so that what is listed adds up. */
+const inGib = (n: number) => (n / GIB).toFixed(n < 10 * GIB ? 2 : 1);
+
+/** What one more environment of a size needs of the host, and what is left for it. */
+function oneMore({ memory, storage }: Loaded, size: Size) {
+  return {
+    memory: { needs: size.memory_mib * MIB + memory.overhead, left: memory.free },
+    // An older worker doesn't say what disks may grow to: what is free is the most it could be.
+    disk: { needs: size.disk_gib * GIB, left: storage.largest_disk ?? storage.free },
+  };
 }
 
 function Headline({ host }: { host: Loaded }) {
   const { home } = useHome();
   const size = defaultSize(home.templates);
-  const short = shortOf(host, size);
-  const room = roomFor(host.capabilities.limits, home.usage, size);
+  const allowed = roomFor(host.capabilities.limits, home.usage, size);
+  if (allowed.none || allowed.count === 0) {
+    return (
+      <div className="col tight">
+        <h1>Your limits leave no room for another</h1>
+        <p className="lead">{size ? `At your default size: ${sizeWords(size)}. ` : ""}Delete an environment, or raise them.</p>
+      </div>
+    );
+  }
+  if (!size) {
+    return (
+      <div className="col tight">
+        <h1>{inGib(host.memory.free)} GiB of memory left</h1>
+        <p className="lead">And {inGib(host.storage.largest_disk ?? host.storage.free)} GiB of disk, for more environments.</p>
+      </div>
+    );
+  }
+  const { memory, disk } = oneMore(host, size);
+  const short = [
+    ...(memory.needs > memory.left ? [{ ...memory, name: "memory" }] : []),
+    ...(disk.needs > disk.left ? [{ ...disk, name: "disk" }] : []),
+  ];
+  if (short.length === 0) {
+    const fits = Math.min(Math.floor(memory.left / memory.needs), Math.floor(disk.left / disk.needs));
+    const count = Math.min(fits, allowed.count ?? fits);
+    return (
+      <div className="col tight">
+        <h1>Room to run {count} more</h1>
+        <p className="lead">
+          At your default size: {sizeWords(size)}.
+          {allowed.count !== null && allowed.count > fits && ` Your limits allow ${allowed.count}, but the host has less.`}
+        </p>
+      </div>
+    );
+  }
+  const stop =
+    short.length === 1 && memory.needs > memory.left
+      ? host.environments
+          .filter((e) => e.observed.state === "running")
+          .map((e) => ({ name: e.name, frees: e.memory_mib * MIB + host.memory.overhead }))
+          .sort((a, b) => a.frees - b.frees)
+          .find(({ frees }) => memory.left + frees >= memory.needs)
+      : undefined;
   return (
-    <div className="col tight">
-      <h1>{short.length > 0 ? `The host is short of ${short.join(" and ")}` : "The host has room to spare"}</h1>
-      <p className="lead">
-        {bytes(host.memory.free)} of memory and {bytes(host.storage.free)} of storage are free.
-        {room.count !== null && ` Your own limits leave room for ${room.count} more.`}
-      </p>
+    <div className="col">
+      <div className="col tight">
+        <h1>No room to start another now</h1>
+        <p className="lead">
+          One at your default size needs{" "}
+          {short.map(({ name, needs, left }) => `${inGib(needs)} GiB of ${name}, and ${inGib(left)} GiB is left`).join("; ")}.
+          {stop && ` Stopping ${stop.name} frees up to ${inGib(stop.frees)} GiB.`}
+        </p>
+      </div>
+      {stop && (
+        <div>
+          <Link className="button" to={`/environments/${encodeURIComponent(stop.name)}`}>
+            Go to {stop.name}
+          </Link>
+        </div>
+      )}
     </div>
   );
 }
 
-/** What environments are given, the limits set, and what the host itself has free. */
+interface Share {
+  name: string;
+  bytes: number;
+  /** Who has it: the host, a running environment, a disk that is only kept, or nobody. */
+  of: "host" | "run" | "kept" | "left";
+}
+
+/** What the host has of one thing, drawn to scale, with what one more environment needs under it. */
+function Scale({
+  title,
+  total,
+  shares,
+  more,
+  note,
+}: {
+  title: string;
+  total: number;
+  shares: Share[];
+  more: { needs: number; left: number } | null;
+  note: string;
+}) {
+  const shown = shares.filter((share) => share.bytes > 0 || share.of === "left");
+  const taken = shown.filter((share) => share.of !== "left").map((share) => `${share.name} ${inGib(share.bytes)}`);
+  const short = more !== null && more.needs > more.left;
+  const width = more ? Math.min(100, (more.needs / total) * 100) : 0;
+  return (
+    <section className="col tight">
+      <div className="line">
+        <h2 className="grow">{title}</h2>
+        <span className="muted">The host has {inGib(total)} GiB</span>
+      </div>
+      <div className="scale" aria-hidden="true">
+        {shown.map((share, i) => (
+          <span key={i} className={share.of} style={{ flexGrow: share.bytes / total }}>
+            <span>{share.name}</span>
+          </span>
+        ))}
+      </div>
+      {more && (
+        <>
+          <div className={short ? "scale-more short" : "scale-more"} style={{ width: `${width}%` }} aria-hidden="true">
+            {width > 30 && "One more"}
+          </div>
+          <p className={short ? "warn" : undefined}>
+            One more needs {inGib(more.needs)} GiB, and {inGib(more.left)} is left.
+          </p>
+        </>
+      )}
+      <p className="small muted">
+        {taken.join(", ")}. {note}
+      </p>
+    </section>
+  );
+}
+
+function MemoryLeft({ host }: { host: Loaded }) {
+  const { memory, environments } = host;
+  const size = defaultSize(host.templates);
+  const own = environments
+    .filter((e) => e.observed.state === "running")
+    .map((e): Share => ({ name: e.name, bytes: e.memory_mib * MIB + memory.overhead, of: "run" }));
+  const others = memory.vms_promised - own.reduce((sum, share) => sum + share.bytes, 0);
+  const programs = memory.total - memory.reserve - memory.vms_promised - memory.builds_promised - memory.free;
+  return (
+    <Scale
+      title="Memory"
+      total={memory.total}
+      shares={[
+        { name: "The host", bytes: memory.reserve, of: "host" },
+        { name: "Other programs", bytes: programs, of: "host" },
+        ...own,
+        { name: "Other environments", bytes: others, of: "run" },
+        { name: "A profile build", bytes: memory.builds_promised, of: "run" },
+        { name: "Left", bytes: memory.free, of: "left" },
+      ]}
+      more={size && oneMore(host, size).memory}
+      note="Stopped environments take none."
+    />
+  );
+}
+
+function DiskLeft({ host }: { host: Loaded }) {
+  const { storage, environments } = host;
+  const size = defaultSize(host.templates);
+  const full = storage.data_disks_full;
+  const left = storage.largest_disk ?? storage.free;
+  const own = environments.map((e): Share => ({
+    name: e.name,
+    bytes: e.disk.size_gib * GIB,
+    of: e.observed.state === "running" ? "run" : "kept",
+  }));
+  const disks: Share[] =
+    full === undefined
+      ? [{ name: "Data disks", bytes: storage.data_disks, of: "run" }]
+      : [...own, { name: "Other disks", bytes: full - own.reduce((sum, share) => sum + share.bytes, 0), of: "kept" }];
+  return (
+    <Scale
+      title="Disk"
+      total={storage.total}
+      shares={[
+        { name: "Everything else", bytes: storage.total - left - (full ?? storage.data_disks), of: "host" },
+        ...disks,
+        { name: "Left", bytes: left, of: "left" },
+      ]}
+      more={size && oneMore(host, size).disk}
+      note={full === undefined ? "Disks may still grow into what is left." : "Each disk counts at its full size."}
+    />
+  );
+}
+
+/** What can go to make room on the disk: the caller's kept disks, and their build cache. */
+function FreeDisk({ host, reload }: { host: Loaded; reload: () => void }) {
+  const action = useAction();
+  if (host.disks.length === 0 && host.storage.build_caches === 0) return null;
+  return (
+    <section className="col">
+      <h2>Free some disk</h2>
+      <div className="sheet">
+        {host.disks.map((disk) => (
+          <KeptDisk key={disk.environment} disk={disk} reload={reload} />
+        ))}
+        {host.storage.build_caches > 0 && (
+          <div className="line">
+            <div className="grow">
+              <b>Your build cache</b>
+              <p className="small muted">The next profile build is slower without it</p>
+              <Say said={action.said} />
+            </div>
+            <button
+              disabled={action.busy}
+              onClick={() => void action.run(api.clearBuildCache, "Cleared.").then((ok) => ok && reload())}
+            >
+              Clear build cache
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** A disk kept from a deleted environment, and purging it, once asked again. */
+function KeptDisk({ disk, reload }: { disk: RetainedDiskView; reload: () => void }) {
+  const { reload: reloadHome } = useHome();
+  const operations = useOperations();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const purge = async () => {
+    setBusy(true);
+    setError(null);
+    const result = await operations.start(() => api.remove(disk.environment, "purge"));
+    setBusy(false);
+    setAsking(false);
+    if (result.ok) {
+      reload();
+      reloadHome();
+    } else setError(result.error ?? "It failed.");
+  };
+  return (
+    <div className="line">
+      <div className="grow">
+        <b className="mono">{disk.name}</b>
+        <p className="small muted">
+          {disk.size_gib} GiB disk, kept when it was deleted {day(disk.deleted_at)}
+        </p>
+        <Say said={error === null ? null : { kind: "error", text: error }} />
+      </div>
+      {asking ? (
+        <>
+          <button className="danger" disabled={busy} onClick={() => void purge()}>
+            {busy ? "Purging…" : "Purge it for good"}
+          </button>
+          <button disabled={busy} onClick={() => setAsking(false)}>
+            Keep it
+          </button>
+        </>
+      ) : (
+        <button className="danger" aria-label={`Purge the disk of ${disk.name}`} onClick={() => setAsking(true)}>
+          Purge…
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The limits set, and what is counted against them. */
 function Allowed({ host }: { host: Loaded }) {
   const { home } = useHome();
   const { limits } = host.capabilities;
   const rows = [
-    { key: "environments", name: "Environments", free: null },
-    { key: "vcpus", name: "vCPUs", free: null },
-    { key: "memory_mib", name: "Memory", free: `${bytes(host.memory.free)} of ${bytes(host.memory.total)}` },
-    { key: "disk_gib", name: "Disk", free: `${bytes(host.storage.free)} of ${bytes(host.storage.total)}` },
+    { key: "environments", name: "Environments", over: false },
+    { key: "vcpus", name: "vCPUs", over: false },
+    { key: "memory_mib", name: "Memory", over: (limits.memory_mib ?? 0) * MIB > host.memory.total },
+    { key: "disk_gib", name: "Disk", over: (limits.disk_gib ?? 0) * GIB > host.storage.total },
   ] as const;
   return (
     <section className="col">
-      <h2>What you allow, and what the host has</h2>
-      <div className="table-wrap">
+      <h2>Your limits</h2>
+      <div className="table-wrap narrow">
         <table>
           <thead>
             <tr>
-              <th scope="col">
-                <span className="visually-hidden">Resource</span>
+              <th scope="col">Limit</th>
+              <th scope="col" className="number">
+                Counted
               </th>
               <th scope="col" className="number">
-                Given to environments
-              </th>
-              <th scope="col" className="number">
-                You allow
-              </th>
-              <th scope="col" className="number">
-                Free on the host
+                At most
               </th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ key, name, free }) => {
+            {rows.map(({ key, name, over }) => {
               const limit = limits[key];
               return (
                 <tr key={key}>
-                  <th scope="row">{name}</th>
+                  <th scope="row">
+                    {name}
+                    {over && <p className="small warn">More than the host has</p>}
+                  </th>
                   <td className="number">{amount(key, home.usage[key])}</td>
                   <td className="number">{limit === undefined ? "No limit" : amount(key, limit)}</td>
-                  <td className="number">{free}</td>
                 </tr>
               );
             })}
@@ -122,52 +374,10 @@ function Allowed({ host }: { host: Loaded }) {
         </table>
       </div>
       <p className="small muted">
-        Given counts everyone's environments, stopped ones too, and disks kept from deleted ones. Free on the host is
-        now: a stopped environment takes no memory, and one starts only if its memory and {bytes(host.memory.overhead)}{" "}
-        more are free. You allow what the server's configuration says.
+        They count everyone's environments, stopped ones too, and disks kept from deleted ones. Change them in the
+        server's configuration, <span className="mono">boxface.toml</span>.
       </p>
     </section>
-  );
-}
-
-/** What takes the host's memory and storage, largest use of each listed plainly. */
-function InUse({ host }: { host: Loaded }) {
-  const { memory, storage } = host;
-  const uses = [
-    {
-      title: "Memory promised",
-      rows: [
-        [`Running environments (${memory.vms})`, memory.vms_promised],
-        ["Profile builds", memory.builds_promised],
-        ["Kept for the host", memory.reserve],
-      ],
-    },
-    {
-      title: "Storage in use",
-      rows: [
-        ["Data disks", storage.data_disks],
-        ["Build caches", storage.build_caches],
-        ["Profile drives", storage.profile_drives],
-        ["Images", storage.images],
-      ],
-    },
-  ] as const;
-  return (
-    <div className="pair">
-      {uses.map(({ title, rows }) => (
-        <section key={title} className="col">
-          <h2>{title}</h2>
-          <div className="sheet">
-            {rows.map(([name, amount]) => (
-              <div key={name} className="line">
-                <span className="grow">{name}</span>
-                <span className="mono">{bytes(amount)}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
   );
 }
 
@@ -211,10 +421,10 @@ function Images({ host, reload }: { host: Loaded; reload: () => void }) {
       ))}
       <Say said={action.said} />
       {images.length === 0 ? (
-        <p className="muted">
-          None yet. Build one on the host with <code>images/profile-images.sh</code> and copy it into the worker's
-          imports directory: it shows here, ready to import.
-        </p>
+        <div className="col tight muted">
+          <p>None yet. Build one on the host, and copy it into the worker's imports directory: it shows here, ready to import.</p>
+          <Command text="images/profile-images.sh" />
+        </div>
       ) : (
         <div className="table-wrap">
           <table>

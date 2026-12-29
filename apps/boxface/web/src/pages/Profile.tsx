@@ -190,7 +190,15 @@ export function Profile() {
         <p className="small muted">An environment keeps the revision it was made with.</p>
       </section>
 
-      <FromTerminal commands={[`boxfacectl profile show ${name}`, `boxfacectl profile save ${name} --package NAME`]} />
+      <FromTerminal
+        commands={[
+          { what: "See its revisions and builds", parts: [`boxfacectl profile show ${name}`] },
+          {
+            what: "Save and build it with a package",
+            parts: [`boxfacectl profile save ${name} --package `, { field: "Package", hint: "jq" }],
+          },
+        ]}
+      />
       <div className="line">
         <p className="small muted grow">Environments made with it keep their tools once it is removed.</p>
         <button className="danger" onClick={() => setRemoving(true)}>

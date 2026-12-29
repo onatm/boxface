@@ -271,6 +271,12 @@ impl Boxface {
         Ok(self.inner.store.environments(&principal.owner).await?)
     }
 
+    /// The principal's deleted environments whose disks are retained, oldest first. Deleting one
+    /// again, purging, gives its disk's space back.
+    pub async fn retained(&self, principal: &Principal) -> Result<Vec<Environment>, Error> {
+        Ok(self.inner.store.retained(&principal.owner).await?)
+    }
+
     /// What is in use across every owner, counted as the host's [`Limits`] count it. Totals only,
     /// so any caller may see them.
     pub async fn usage(&self) -> Result<Usage, Error> {

@@ -14,7 +14,7 @@ import { useHome } from "../home";
 import { Progress, useOperations } from "../operations";
 import { programOf } from "../Rail";
 import { sizeWords } from "../room";
-import { Box, Command, CopyCommand, Dialog, Say, Segments, ago, day, imageLine, shortImage, useAction } from "../ui";
+import { Box, Command, CommandRow, Dialog, Say, Segments, ago, day, imageLine, shortImage, useAction } from "../ui";
 import { useLoad } from "../useLoad";
 
 /** One environment: its state, the way in, what runs inside, what it is made from, and the way out. */
@@ -79,7 +79,6 @@ export function Environment({ environment }: { environment: EnvironmentView }) {
       {busy && <p className="small muted">You can leave this page. It goes on without you.</p>}
       <Say said={action.said} />
 
-      <Connect name={name} running={running} moving={moving} terminals={terminals} />
       {running && (
         <section className="col">
           <h2>Running inside</h2>
@@ -89,6 +88,7 @@ export function Environment({ environment }: { environment: EnvironmentView }) {
           )}
         </section>
       )}
+      <Connect name={name} running={running} moving={moving} terminals={terminals} />
       <MadeFrom environment={environment} />
 
       <div className="line">
@@ -132,9 +132,9 @@ export function Environment({ environment }: { environment: EnvironmentView }) {
 /** The port here for one in there. An ordinary user can't listen below 1024 here, so those move up: 22 to 8022. */
 const portHere = (port: number) => (port < 1024 ? port + 8000 : port);
 
-const WAYS = ["Terminal", "Editor over SSH", "One command"] as const;
+const WAYS = ["Terminal", "One command", "Copy a file", "Editor"] as const;
 
-/** The commands that get in: one shown at a time, the terminal first. */
+/** The commands that get in: one way shown at a time, the terminal first, and SSH last, for what needs it. */
 function Connect({
   name,
   running,
@@ -160,24 +160,69 @@ function Connect({
           {main && <p className="small muted">Joins the terminal where {programOf(main.argv)} is running.</p>}
         </>
       )}
-      {way === "Editor over SSH" && (
-        <>
-          <Command text={`ssh ${name}.boxface`} primary={running} />
-          <p className="small muted">
-            Needs your key in its <code>~/.ssh/authorized_keys</code>, and once it is made, on your computer:{" "}
-            <code>boxfacectl ssh-config --user dev &gt; ~/.ssh/boxface</code>, with <code>Include ~/.ssh/boxface</code> in{" "}
-            <code>~/.ssh/config</code>. The user is the image's.
-          </p>
-        </>
-      )}
       {way === "One command" && (
+        <div className="sheet">
+          <CommandRow
+            what="Run a command in its home, and exit with its code"
+            parts={[`boxfacectl exec ${name} -- `, { field: "Command", hint: "git status", raw: true }]}
+            primary={running}
+          />
+        </div>
+      )}
+      {way === "Copy a file" && (
         <>
-          <Command text={`boxfacectl exec ${name} -- git status`} primary={running} />
-          <p className="small muted">Runs it in the home and exits with its code. No SSH key needed.</p>
+          <div className="sheet">
+            <CommandRow
+              what={`Copy a file into ${name}'s home`}
+              parts={["boxfacectl cp ", { field: "File on your computer", hint: "data.csv" }, ` ${name}:`]}
+            />
+            <CommandRow
+              what="Copy one back, to the directory you are in"
+              parts={[`boxfacectl cp ${name}:`, { field: `File in ${name}`, hint: "work/out.csv" }, " ."]}
+            />
+          </div>
+          <p className="small muted">A copy that breaks goes on from where it stopped.</p>
         </>
       )}
+      {way === "Editor" && <Editor name={name} running={running} />}
       {!running && !moving && <p className="small muted">Its disk keeps everything. No terminals or ports until it runs.</p>}
     </section>
+  );
+}
+
+/** SSH, for tools that speak it: set up by hand, since boxfacectl never edits ~/.ssh/config. */
+function Editor({ name, running }: { name: string; running: boolean }) {
+  return (
+    <>
+      <p className="muted">Only for editors and tools that use SSH, such as VS Code or rsync. Set it up on your computer:</p>
+      <div className="sheet">
+        <CommandRow
+          step={1}
+          what="Write down your environments for SSH"
+          parts={["boxfacectl ssh-config --user dev > ~/.ssh/boxface"]}
+          note="dev is the user in Boxface's own images."
+        />
+        <CommandRow
+          step={2}
+          what="Have SSH read that file. Once per computer"
+          parts={[
+            `printf 'Include ~/.ssh/boxface\\n%s\\n' "$(cat ~/.ssh/config)" > ~/.ssh/config.new && mv ~/.ssh/config.new ~/.ssh/config`,
+          ]}
+        />
+        <CommandRow
+          step={3}
+          what={`Put your public key in ${name}`}
+          parts={[
+            `boxfacectl exec -i ${name} -- sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < ~/.ssh/id_ed25519.pub`,
+          ]}
+          note="Each new environment needs 1 and 3 again. Your key may have another name than id_ed25519.pub."
+        />
+      </div>
+      <p className="muted">
+        Then connect to the SSH host <span className="mono">{name}.boxface</span>, or:
+      </p>
+      <Command text={`ssh ${name}.boxface`} primary={running} />
+    </>
   );
 }
 
@@ -193,7 +238,9 @@ function Inside({
   ports: ListeningPortView[];
   reload: () => void;
 }) {
-  if (terminals.length === 0 && ports.length === 0) {
+  // Its sshd is always there, and reached another way.
+  const forwarded = ports.filter((port) => port.port !== 22);
+  if (terminals.length === 0 && forwarded.length === 0) {
     return <p className="muted">No terminals open, and nothing listening.</p>;
   }
   return (
@@ -201,20 +248,21 @@ function Inside({
       {terminals.map((terminal) => (
         <Terminal key={`terminal-${terminal.name}`} environment={environment.id} terminal={terminal} closed={reload} />
       ))}
-      {[...ports]
+      {[...forwarded]
         .sort((a, b) => Number(!a.program) - Number(!b.program) || a.port - b.port)
         .map((port) => (
-          <div key={`${port.address}:${port.port}`} className="line">
-            <b className="mono key">{port.port}</b>
-            <div className="grow">
-              {port.program ? <span className="mono">{port.program}</span> : "A system service"}
-              <p className="small muted">Listening in {environment.name} only, until you forward it to localhost:{portHere(port.port)}</p>
-            </div>
-            <CopyCommand
-              text={`boxfacectl connect ${environment.name} --forward ${portHere(port.port) === port.port ? port.port : `${portHere(port.port)}:${port.port}`}`}
-              label="Copy forward"
-            />
-          </div>
+          <CommandRow
+            key={`${port.address}:${port.port}`}
+            what={
+              <>
+                {port.program ? <b className="mono">{port.program}</b> : "A system service"} on {port.port}, opens at{" "}
+                <b>localhost:{portHere(port.port)}</b> on your computer
+              </>
+            }
+            parts={[
+              `boxfacectl connect ${environment.name} --forward ${portHere(port.port) === port.port ? port.port : `${portHere(port.port)}:${port.port}`}`,
+            ]}
+          />
         ))}
     </div>
   );
@@ -234,9 +282,8 @@ function Terminal({
   const attached = terminal.clients === 0 ? "nobody attached" : `${terminal.clients} attached`;
   return (
     <div className="line">
-      <b className="mono key">{terminal.name}</b>
       <div className="grow">
-        <span className="mono">{terminal.argv.join(" ")}</span>
+        <b className="mono">{terminal.name}</b>, running <span className="mono">{terminal.argv.join(" ")}</span>
         <p className="small muted">
           Open for {ago(terminal.started_at)}, {attached}
         </p>

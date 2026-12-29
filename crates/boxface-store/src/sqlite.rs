@@ -139,6 +139,21 @@ impl LifecycleStore for SqliteStore {
         .collect()
     }
 
+    async fn retained(&self, owner: &OwnerId) -> Result<Vec<Environment>, StoreError> {
+        sqlx::query(concat!(
+            environment_select!(),
+            " WHERE e.owner = ? AND e.observed_state = 'deleted' AND d.retention = 'retained' \
+             ORDER BY e.created_at, e.id"
+        ))
+        .bind(owner.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::backend)?
+        .iter()
+        .map(read_environment)
+        .collect()
+    }
+
     async fn usage(&self) -> Result<Usage, StoreError> {
         let mut tx = self.begin_tx().await?;
         let usage = usage(&mut tx).await?;
