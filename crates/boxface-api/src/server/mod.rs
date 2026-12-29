@@ -31,7 +31,8 @@ pub use serve::{Listener, ServeError, Tls, TlsError, Transport, serve};
 /// - `POST /v1/environments/{id}/start`, `POST /v1/environments/{id}/stop`,
 ///   `DELETE /v1/environments/{id}?disk=retain|purge`;
 /// - `GET /v1/operations/{id}`, and `GET /v1/operations/{id}/events` as server-sent events;
-/// - `GET /v1/usage`: what is in use across every owner, as the host's limits count it;
+/// - `GET /v1/usage`: what is in use across every owner, as the host's limits count it,
+///   and the largest environment the host has the memory to start;
 /// - `GET /v1/memory`, for an admin: the host's memory, and what is promised of it.
 ///
 /// Every route asks the request's [`ListenerIdentity`] who called.

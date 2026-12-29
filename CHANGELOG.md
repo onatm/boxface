@@ -12,11 +12,11 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **An environment says when it ran out of memory.** One whose VM the kernel killed for lack of memory is stopped with the cause `out_of_memory`, not `vm_lost`.
 - **Commands and files from the command line.** `boxfacectl exec` runs a command in an environment, with its output, exit code and, with `-i`, its input here. `boxfacectl cp` copies a file either way, goes on after a broken connection, and replaces the destination only once its checksum matches. Neither needs an SSH key.
 - **One firewall for IPv4 and IPv6 in the guest.** The guest's kernel takes nftables' `inet` tables, with `fib`, `redirect` and `reject` rules, so a container can limit what it reaches, as Harbor does for benchmarks. It comes with a rebuilt image.
-- **What is in use.** `GET /v1/usage` gives the host's environments, vCPUs, memory and disk in use across every owner, counted as its limits count them.
+- **What is in use.** `GET /v1/usage` gives the host's environments, vCPUs, memory and disk in use across every owner, counted as its limits count them, and the largest environment the host has the memory to start now.
 
 ### Changed
 
-- **The web app says what is left.** Your environments are in a rail beside every page, with what runs in each and "Room for 2 more" in place of the allocation meters. A new environment's size is picked within what is left, and can become the default there. Stopping says which programs end.
+- **The web app says what is left.** Your environments are in a rail beside every page, with what runs in each and "Room for 2 more" in place of the allocation meters. A new environment's size is picked within what is left, and can become the default there. Both say when the host is short of the memory to start one. Stopping says which programs end.
 - **What doesn't fit is refused at once.** A create, or a start of a stopped environment, that the host hasn't the memory for now is `409 capacity_exceeded`, and makes nothing.
 - **Sparse disks count at their full size.** A data disk is made, a build started or an image imported only if it fits once every data disk and build cache is full, so guests can't fill the host's filesystem. An owner's first build also needs room for their cache, 40 GiB as `boxface-worker init` writes it.
 - **Breaking:** `worker.toml` needs `vms.host_reserve_mib`, and the worker doesn't start without it. Add it before upgrading ([upgrading](docs/install.md#upgrading)).

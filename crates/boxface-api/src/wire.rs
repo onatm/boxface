@@ -561,7 +561,8 @@ impl From<Limits> for LimitsView {
     }
 }
 
-/// `GET /v1/usage`: what is in use across every owner, counted as the host's limits count it.
+/// `GET /v1/usage`: what is in use across every owner, counted as the host's limits count it,
+/// and what could start now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageView {
     /// Environments that aren't deleted.
@@ -572,15 +573,21 @@ pub struct UsageView {
     pub memory_mib: u64,
     /// Data disks not purged, in GiB.
     pub disk_gib: u64,
+    /// The most memory an environment may have to start now, in MiB: what the host itself has
+    /// free, whatever the limits say. Absent if the worker can't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largest_start_mib: Option<u64>,
 }
 
-impl From<Usage> for UsageView {
-    fn from(usage: Usage) -> Self {
+impl UsageView {
+    /// `usage`, and what `memory` leaves for one more, if the worker said.
+    pub fn new(usage: Usage, memory: Option<HostMemory>) -> Self {
         Self {
             environments: usage.environments,
             vcpus: usage.vcpus,
             memory_mib: usage.memory_mib,
             disk_gib: usage.disk_gib,
+            largest_start_mib: memory.map(|memory| memory.largest_guest_mib()),
         }
     }
 }

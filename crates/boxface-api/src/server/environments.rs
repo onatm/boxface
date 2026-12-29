@@ -52,7 +52,10 @@ pub(super) fn router(boxface: Boxface, catalog: Catalog) -> Router {
 }
 
 async fn usage(State(boxface): State<Boxface>) -> Result<Json<UsageView>, Failure> {
-    Ok(Json(boxface.usage().await?.into()))
+    let usage = boxface.usage().await?;
+    // A create asks the same, and goes on without an answer: so does this.
+    let memory = boxface.memory().await.ok();
+    Ok(Json(UsageView::new(usage, memory)))
 }
 
 async fn memory(

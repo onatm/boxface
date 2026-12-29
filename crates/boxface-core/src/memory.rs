@@ -32,6 +32,12 @@ impl HostMemory {
             .min(self.available)
     }
 
+    /// The most memory a guest may have for its VM to fit, in MiB: what [`check`](Self::check)
+    /// allows.
+    pub fn largest_guest_mib(&self) -> u64 {
+        self.free().saturating_sub(self.overhead) >> 20
+    }
+
     /// Whether a VM fits whose guest has `guest`.
     pub fn check(&self, guest: MemoryMib) -> Result<(), NoMemory> {
         let needs = (u64::from(guest.get()) << 20).saturating_add(self.overhead);
@@ -121,6 +127,24 @@ mod tests {
              with 2048 MiB kept for the host and 8192 MiB promised to 2 running VMs and 1792 MiB \
              to a profile build"
         );
+    }
+
+    #[test]
+    fn the_largest_guest_is_the_last_that_fits() {
+        for host in [
+            idle(16 << 30, 15 << 30),
+            idle(16 << 30, (3 << 30) + 12_345),
+            HostMemory {
+                vms: 2,
+                vms_promised: 9 << 30,
+                ..idle(16 << 30, 15 << 30)
+            },
+        ] {
+            let largest = u32::try_from(host.largest_guest_mib()).unwrap();
+            assert_eq!(host.check(largest.try_into().unwrap()), Ok(()));
+            assert!(host.check((largest + 1).try_into().unwrap()).is_err());
+        }
+        assert_eq!(idle(16 << 30, 0).largest_guest_mib(), 0);
     }
 
     #[test]

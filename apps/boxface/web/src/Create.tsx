@@ -5,7 +5,7 @@ import { api, type CreateEnvironment } from "./api";
 import { DEFAULT, defaults, latestReady } from "./describe";
 import { useHome } from "./home";
 import { useOperations } from "./operations";
-import { type Size, amount, defaultSize, roomFor, sizeWords } from "./room";
+import { type Left, type Size, amount, defaultSize, roomFor, sizeWords } from "./room";
 import { Dialog, Say, day, gib, imageName, useAction } from "./ui";
 
 type Choice = "default" | "double" | "custom";
@@ -41,7 +41,13 @@ export function Create({ close }: { close: () => void }) {
   const saved = defaults(home.templates);
   const base = defaultSize(home.templates);
   const double = base && { vcpus: base.vcpus * 2, memory_mib: base.memory_mib * 2, disk_gib: base.disk_gib * 2 };
-  const { lefts } = roomFor(limits, home.usage, base);
+  const { lefts: allowed } = roomFor(limits, home.usage, base);
+  // A create starts it too, so the host's free memory holds as well as the limits.
+  const now = home.usage.largest_start_mib;
+  const memory = allowed.find((left) => left.key === "memory_mib");
+  const short = now !== undefined && now < (memory?.left ?? Infinity);
+  const free: Left | null = short ? { key: "memory_mib", name: "Memory", limit: now, left: now, fits: null } : null;
+  const lefts = free ? [...allowed.map((left) => (left === memory ? free : left)), ...(memory ? [] : [free])] : allowed;
   const over = (size: Size | null) =>
     size ? lefts.filter((left) => left.key !== "environments" && size[left.key] > left.left) : [];
 
@@ -106,7 +112,7 @@ export function Create({ close }: { close: () => void }) {
       <button type="button" aria-pressed={choice === value} disabled={over(of).length > 0} onClick={() => setChoice(value)}>
         <b>{name}</b>
         {over(of).length > 0 ? (
-          <span>Larger than what is left</span>
+          <span>{over(of).every((left) => left === free) ? "More memory than is free now" : "Larger than what is left"}</span>
         ) : (
           <>
             <span>{of.vcpus} vCPU</span>
@@ -175,7 +181,7 @@ export function Create({ close }: { close: () => void }) {
             problems.map((left) => (
               <p key={left.key}>
                 {amount(left.key, left.key === "environments" ? 1 : size[left.key])} {WORDS[left.key]} is more than the{" "}
-                {amount(left.key, left.left)} left.
+                {amount(left.key, left.left)} {left === free ? MEMORY_NOW : "left."}
               </p>
             ))}
         </div>
@@ -261,5 +267,6 @@ export function Create({ close }: { close: () => void }) {
   );
 }
 
+const MEMORY_NOW = "the host has free to start one now. Stopping a running environment frees its memory.";
 const WORDS = { environments: "environment", vcpus: "vCPUs", memory_mib: "of memory", disk_gib: "of disk" };
 const CARD = { environments: "", vcpus: "vCPU", memory_mib: "memory", disk_gib: "disk" };

@@ -1,4 +1,4 @@
-// How many more environments fit, by the host's limits: not how busy the host is.
+// How many more environments fit by the host's limits, and whether the host has the memory to start one.
 
 import type { LimitsView, TemplateView, UsageView } from "./api";
 import { defaults } from "./describe";
@@ -59,6 +59,11 @@ export function defaultSize(templates: TemplateView[]): Size | null {
   const saved = defaults(templates);
   if (saved?.vcpus === undefined || saved.memory_mib === undefined || saved.disk_gib === undefined) return null;
   return { vcpus: saved.vcpus, memory_mib: saved.memory_mib, disk_gib: saved.disk_gib };
+}
+
+/** Whether the host is short of the memory to start one of `size` now; `false` if it can't say. */
+export function shortOfMemory(usage: UsageView, size: Size | null): boolean {
+  return size !== null && usage.largest_start_mib !== undefined && usage.largest_start_mib < size.memory_mib;
 }
 
 /** An amount of a limit, in the unit it is said in. */

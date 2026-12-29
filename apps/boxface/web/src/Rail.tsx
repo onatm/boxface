@@ -5,8 +5,8 @@ import { type CallerView, type EnvironmentView, api } from "./api";
 import { MOVING, defaults, stateOf } from "./describe";
 import { type Home, useHome } from "./home";
 import { useOperations } from "./operations";
-import { type Room, amount, defaultSize, roomFor, sizeWords } from "./room";
-import { Box, Dialog, type Tone, ago, came, isAdmin, useWide } from "./ui";
+import { type Room, amount, defaultSize, roomFor, shortOfMemory, sizeWords } from "./room";
+import { Box, Dialog, type Tone, ago, came, gib, isAdmin, useWide } from "./ui";
 import { useLoad } from "./useLoad";
 
 /** Over this many places, the words stand alone. */
@@ -47,6 +47,9 @@ export function Rail({ caller }: { caller: CallerView }) {
               </button>
             ) : (
               <p className="small muted">The most this host allows</p>
+            )}
+            {room.count > 0 && shortOfMemory(home.usage, size) && (
+              <p className="small warn">Not enough memory to start one now</p>
             )}
           </div>
         )}
@@ -194,10 +197,19 @@ export function RoomDialog() {
             ))}
           </tbody>
         </table>
+        {size && shortOfMemory(home.usage, size) && (
+          <p className="warn">
+            The host is short of memory, whatever the limits allow:{" "}
+            {home.usage.largest_start_mib
+              ? `one of up to ${gib(home.usage.largest_start_mib)} GiB can start now`
+              : "none can start now"}.
+            Stopping a running environment frees its memory.
+          </p>
+        )}
         <p className="small muted">
           Stopped environments count, and so do disks kept from deleted ones
           {others > 0 && `. ${others} of the environments here ${others === 1 ? "is" : "are"} someone else's`}. These are
-          the limits set for this host, not how busy it is: a start is still refused while the host is short of memory.
+          the limits set for this host, not how busy it is.
         </p>
         {room.count === 0 && home.environments.length > 0 && (
           <div className="col tight">
