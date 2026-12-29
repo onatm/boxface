@@ -5,7 +5,7 @@ import { api } from "../api";
 import { changes, defaults, latestReady, packagesOf, profileOf } from "../describe";
 import { FromTerminal, Pending, Say, day, useAction } from "../ui";
 import { useLoad } from "../useLoad";
-import { BuildState, Editor } from "./Profile";
+import { Editor, buildWords } from "./Profile";
 
 async function load() {
   const [profiles, templates, environments] = await Promise.all([
@@ -17,7 +17,7 @@ async function load() {
   return { histories, templates, environments };
 }
 
-/** The caller's profiles: each one's tools, its latest build, and who has it. */
+/** The caller's profiles: which one new environments get, then each one's tools, build and users. */
 export function Profiles() {
   const [loaded, reload] = useLoad(load);
   const navigate = useNavigate();
@@ -34,16 +34,14 @@ export function Profiles() {
 
   if (loaded.state !== "loaded") return <Pending loaded={loaded} />;
   const { histories, templates, environments } = loaded.value;
-  const inDefaults = defaults(templates)?.profile;
+  const given = defaults(templates)?.profile;
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h1>Profiles</h1>
-          <p className="lead">
-            Build reusable sets of tools and dotfiles with Nix.
-          </p>
+      <div className="line">
+        <div className="col tight grow">
+          <h1>{histories.length === 0 ? "No profiles yet" : `New environments get ${given ?? "no tools"}`}</h1>
+          <p className="lead">A profile is a set of tools and dotfiles, built once and used by any environment.</p>
         </div>
         {!creating && (
           <button className="primary" onClick={() => setCreating(true)}>
@@ -52,29 +50,17 @@ export function Profiles() {
         )}
       </div>
       {creating && (
-        <Editor
-          saved={(name) => navigate(`/profiles/${encodeURIComponent(name)}`)}
-          cancel={() => setCreating(false)}
-        />
+        <Editor saved={(name) => navigate(`/profiles/${encodeURIComponent(name)}`)} cancel={() => setCreating(false)} />
       )}
-      {histories.length === 0 && !creating && <p className="card empty">No profiles yet.</p>}
       {histories.length > 0 && (
-        <div className="card flush table-wrap">
-          <table className="list">
+        <div className="table-wrap">
+          <table>
             <thead>
               <tr>
-                <th scope="col" style={{ width: "20%" }}>
-                  Profile
-                </th>
-                <th scope="col" style={{ width: "40%" }}>
-                  Tools
-                </th>
-                <th scope="col" style={{ width: "20%" }}>
-                  Latest
-                </th>
-                <th scope="col" style={{ width: "20%" }}>
-                  Who has it
-                </th>
+                <th scope="col">Profile</th>
+                <th scope="col">Tools</th>
+                <th scope="col">Latest</th>
+                <th scope="col">Used by</th>
               </tr>
             </thead>
             <tbody>
@@ -86,39 +72,38 @@ export function Profiles() {
                 return (
                   <tr key={history.name}>
                     <th scope="row">
-                      <Link className="name" to={`/profiles/${encodeURIComponent(history.name)}`}>
+                      <Link className="mono" to={`/profiles/${encodeURIComponent(history.name)}`}>
                         {history.name}
                       </Link>
                     </th>
                     <td>
-                      <div className="mono small">{packages ? packages.join(" ") : "a Home Manager module"}</div>
-                      {latest?.spec.dotfiles && <div className="muted small">and dotfiles</div>}
+                      <span className="mono small">{packages ? packages.join(" ") : "A Home Manager module"}</span>
+                      {latest?.spec.dotfiles && <p className="small muted">and dotfiles</p>}
                     </td>
                     <td>
                       {latest && (
                         <>
-                          <div>
-                            r{latest.number} <BuildState build={latest.build} />
-                          </div>
-                          <div className="muted small">
-                            {changes(previous?.spec, latest.spec) || "rebuilt"} · {day(latest.created_at)}
-                          </div>
+                          <span className={latest.build.state === "failed" ? "bad" : undefined}>
+                            Revision {latest.number}, {buildWords(latest.build).toLowerCase()}
+                          </span>
+                          <p className="small muted">
+                            {changes(previous?.spec, latest.spec) || "Rebuilt"} · {day(latest.created_at)}
+                          </p>
                           {ready && ready.number !== latest.number && (
-                            <div className="muted small">New environments still get r{ready.number}</div>
+                            <p className="small muted">Revision {ready.number} still works</p>
                           )}
                         </>
                       )}
                     </td>
                     <td>
-                      {inDefaults === history.name && <div>New environments</div>}
-                      <div className="muted small">
-                        {users.length === 0 ? (inDefaults === history.name ? "" : "Nobody") : users.map((e) => (
-                          <div key={e.id}>
-                            <Link to={`/environments/${encodeURIComponent(e.name)}`}>{e.name}</Link>
-                            {" "}· r{profileOf(e.profile, [history])?.revision?.number}
-                          </div>
-                        ))}
-                      </div>
+                      {given === history.name && "New environments"}
+                      {users.length === 0 && given !== history.name && <span className="muted">Nobody</span>}
+                      {users.map((e) => (
+                        <p key={e.id} className="small muted">
+                          <Link to={`/environments/${encodeURIComponent(e.name)}`}>{e.name}</Link>, on{" "}
+                          {profileOf(e.profile, [history])?.revision?.number}
+                        </p>
+                      ))}
                     </td>
                   </tr>
                 );
@@ -137,18 +122,17 @@ export function Profiles() {
 function BuildCache() {
   const action = useAction();
   return (
-    <section className="card defaults">
-      <div>
-        <div className="label">Your build cache</div>
-        <p className="muted small">
-          Builds keep what they downloaded, so the next is quicker. Clearing it frees the space; it can't be cleared
-          while one of your builds runs.
+    <div className="line">
+      <div className="grow">
+        <p className="small muted">
+          Builds keep what they download, so the next one is quicker. Clearing it frees the space, once none of your
+          builds runs.
         </p>
         <Say said={action.said} />
       </div>
       <button disabled={action.busy} onClick={() => void action.run(api.clearBuildCache, "Cleared your build cache.")}>
-        Clear it
+        Clear build cache
       </button>
-    </section>
+    </div>
   );
 }

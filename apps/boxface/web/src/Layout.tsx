@@ -1,8 +1,13 @@
-import { createContext, useContext } from "react";
-import { NavLink, Outlet } from "react-router";
+import { createContext, useContext, useEffect, useRef } from "react";
+import { Link, Outlet, useLocation } from "react-router";
 
-import { ApiError, api, type CallerView, type Via } from "./api";
+import { ApiError, type CallerView, api } from "./api";
+import { Create } from "./Create";
+import { HomeProvider, useHome } from "./home";
 import { OperationsProvider } from "./operations";
+import { needsSetup } from "./pages/FirstRun";
+import { Brand, Rail, RoomDialog } from "./Rail";
+import { useWide } from "./ui";
 import { useLoad } from "./useLoad";
 
 const CallerContext = createContext<CallerView | null>(null);
@@ -14,76 +19,63 @@ export function useCaller(): CallerView {
   return caller;
 }
 
-export function isAdmin(caller: CallerView): boolean {
-  return caller.authority === "admin";
-}
-
-/** The places, in order: what you use every day, then the host, which is the admin's alone. */
-const PLACES: { to: string; name: string; admin?: boolean }[] = [
-  { to: "/", name: "Environments" },
-  { to: "/profiles", name: "Profiles" },
-  { to: "/secrets", name: "Secrets" },
-  { to: "/host", name: "Host", admin: true },
-];
-
-/** How the caller came, in a few words. */
-export function came(via: Via): string {
-  return via.kind === "host" ? "from this host" : `over ${via.network}`;
-}
-
 export function Layout() {
   const [caller] = useLoad(api.caller);
-  return (
-    <div className="shell">
-      <header className="top">
-        <div className="brand">
-          <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
-            <rect x="3" y="3" width="26" height="26" rx="6" fill="currentColor" />
-            <rect x="10" y="10" width="12" height="12" rx="2" className="brand-hole" />
-          </svg>
-          Boxface
-        </div>
-        {caller.state === "loaded" && (
-          <>
-            <nav aria-label="Places">
-              {PLACES.filter((place) => !place.admin || isAdmin(caller.value)).map((place) => (
-                <NavLink
-                  key={place.to}
-                  to={place.to}
-                  end={place.to === "/"}
-                  className={({ isActive }) => (isActive || isEnvironment(place.to) ? "active" : undefined)}
-                >
-                  {place.name}
-                </NavLink>
-              ))}
-            </nav>
-            <div className="who">
-              <strong>{caller.value.owner}</strong>
-              <span>
-                {isAdmin(caller.value) ? "Admin" : "Owner"} · {came(caller.value.via)}
-              </span>
-            </div>
-          </>
-        )}
-      </header>
+  if (caller.state !== "loaded") {
+    return (
       <main>
-        {caller.state === "loading" && <p className="muted">Loading…</p>}
-        {caller.state === "failed" && <Refused error={caller.error} />}
-        {caller.state === "loaded" && (
-          <CallerContext.Provider value={caller.value}>
-            <OperationsProvider>
-              <Outlet />
-            </OperationsProvider>
-          </CallerContext.Provider>
-        )}
+        <div className="page">
+          <Brand />
+          {caller.state === "loading" ? <p className="muted">Loading…</p> : <Refused error={caller.error} />}
+        </div>
       </main>
-    </div>
+    );
+  }
+  return (
+    <CallerContext.Provider value={caller.value}>
+      <OperationsProvider>
+        <HomeProvider>
+          <Shell caller={caller.value} />
+        </HomeProvider>
+      </OperationsProvider>
+    </CallerContext.Provider>
   );
 }
 
-/** An environment's own page lights up Environments too. */
-function isEnvironment(to: string): boolean {
-  return to === "/" && window.location.pathname.startsWith("/environments/");
+/** The rail beside the page; on a phone, the rail is the first screen and each page is its own. */
+function Shell({ caller }: { caller: CallerView }) {
+  const { home, asking, ask } = useHome();
+  const { pathname } = useLocation();
+  const wide = useWide();
+  const main = useRef<HTMLElement>(null);
+  const shown = useRef(pathname);
+  useEffect(() => {
+    if (shown.current === pathname) return;
+    shown.current = pathname;
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true });
+  }, [pathname]);
+
+  const first = pathname === "/";
+  return (
+    <div className="shell">
+      <header className="top">
+        {first ? <Brand /> : <Link to="/">Environments</Link>}
+        <span className="small muted">{caller.owner}</span>
+      </header>
+      {wide && <Rail caller={caller} />}
+      {(wide || !first || needsSetup(home) || home.environments.length === 0) && (
+        <main ref={main} tabIndex={-1}>
+          <div className="page">
+            <Outlet />
+          </div>
+        </main>
+      )}
+      {!wide && first && <Rail caller={caller} />}
+      {asking === "create" && <Create close={() => ask(null)} />}
+      {asking === "room" && <RoomDialog />}
+    </div>
+  );
 }
 
 function Refused({ error }: { error: Error }) {

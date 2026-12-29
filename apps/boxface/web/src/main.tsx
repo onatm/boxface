@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 
 import { Layout } from "./Layout";
-import { Environments } from "./pages/Environments";
+import { Environments, Start } from "./pages/Environments";
 import { Host } from "./pages/Host";
 import { Profile } from "./pages/Profile";
 import { Profiles } from "./pages/Profiles";
@@ -16,7 +16,7 @@ if (root) {
       <BrowserRouter>
         <Routes>
           <Route element={<Layout />}>
-            <Route index element={<Environments />} />
+            <Route index element={<Start />} />
             <Route path="environments/:name" element={<Environments />} />
             <Route path="profiles" element={<Profiles />} />
             <Route path="profiles/:name" element={<Profile />} />

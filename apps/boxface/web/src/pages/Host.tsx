@@ -1,9 +1,11 @@
 import { type FormEvent, useState } from "react";
 
-import { api, type ImageView, type MemoryView, type StorageView } from "../api";
+import { api, type ImageView } from "../api";
 import { defaults } from "../describe";
-import { came, isAdmin, useCaller } from "../Layout";
-import { Badge, Command, FromTerminal, Pending, Say, bytes, day, shortImage, useAction } from "../ui";
+import { useHome } from "../home";
+import { useCaller } from "../Layout";
+import { type Size, amount, defaultSize, roomFor } from "../room";
+import { Command, FromTerminal, Pending, Say, bytes, came, day, isAdmin, shortImage, useAction } from "../ui";
 import { useLoad } from "../useLoad";
 
 async function load() {
@@ -22,13 +24,6 @@ async function load() {
 
 type Loaded = Awaited<ReturnType<typeof load>>;
 
-const KINDS: { key: keyof Omit<StorageView, "total" | "free">; name: string }[] = [
-  { key: "images", name: "Images" },
-  { key: "profile_drives", name: "Profile drives" },
-  { key: "build_caches", name: "Build caches" },
-  { key: "data_disks", name: "Data disks" },
-];
-
 /** The host, for its admin: storage, memory, images, the ways in, and its limits. */
 export function Host() {
   const caller = useCaller();
@@ -42,87 +37,137 @@ function AdminHost() {
   const host = loaded.value;
   return (
     <>
-      <div>
-        <h1>Host</h1>
-        <p className="lead">Boxface {host.capabilities.version}. Only the admin sees this page.</p>
-      </div>
-      <div className="split even">
-        <Storage storage={host.storage} />
-        <Memory memory={host.memory} />
-      </div>
-      <Limits host={host} />
+      <Headline host={host} />
+      <Allowed host={host} />
+      <InUse host={host} />
       <Images host={host} reload={reload} />
       <WaysIn host={host} />
+      <FromTerminal
+        commands={["boxfacectl memory", "boxfacectl image list", "boxfacectl image import SOURCE --alias main"]}
+      />
+      <p className="small muted">Boxface {host.capabilities.version}. Only the admin sees this page.</p>
     </>
   );
 }
 
-function Storage({ storage }: { storage: StorageView }) {
+/** Whether the host itself could take one more of the default size, limits aside. */
+function shortOf({ memory, storage }: Loaded, size: Size | null): string[] {
+  const need = size ?? { memory_mib: 0, disk_gib: 0 };
+  const short = [];
+  if (memory.free < need.memory_mib * 1024 ** 2 || memory.free <= 0) short.push("memory");
+  if (storage.free < need.disk_gib * 1024 ** 3 || storage.free <= 0) short.push("storage");
+  return short;
+}
+
+function Headline({ host }: { host: Loaded }) {
+  const { home } = useHome();
+  const size = defaultSize(home.templates);
+  const short = shortOf(host, size);
+  const room = roomFor(host.capabilities.limits, home.usage, size);
   return (
-    <section className="card stack">
-      <div className="title-line">
-        <h2>Storage</h2>
-        <span className="spacer" />
-        <span>
-          <strong>{bytes(storage.free)} free</strong> <span className="muted">of {bytes(storage.total)}</span>
-        </span>
+    <div className="col tight">
+      <h1>{short.length > 0 ? `The host is short of ${short.join(" and ")}` : "The host has room to spare"}</h1>
+      <p className="lead">
+        {bytes(host.memory.free)} of memory and {bytes(host.storage.free)} of storage are free.
+        {room.count !== null && ` Your own limits leave room for ${room.count} more.`}
+      </p>
+    </div>
+  );
+}
+
+/** What environments are given, the limits set, and what the host itself has free. */
+function Allowed({ host }: { host: Loaded }) {
+  const { home } = useHome();
+  const { limits } = host.capabilities;
+  const rows = [
+    { key: "environments", name: "Environments", free: null },
+    { key: "vcpus", name: "vCPUs", free: null },
+    { key: "memory_mib", name: "Memory", free: `${bytes(host.memory.free)} of ${bytes(host.memory.total)}` },
+    { key: "disk_gib", name: "Disk", free: `${bytes(host.storage.free)} of ${bytes(host.storage.total)}` },
+  ] as const;
+  return (
+    <section className="col">
+      <h2>What you allow, and what the host has</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="visually-hidden">Resource</span>
+              </th>
+              <th scope="col" className="number">
+                Given to environments
+              </th>
+              <th scope="col" className="number">
+                You allow
+              </th>
+              <th scope="col" className="number">
+                Free on the host
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ key, name, free }) => {
+              const limit = limits[key];
+              return (
+                <tr key={key}>
+                  <th scope="row">{name}</th>
+                  <td className="number">{amount(key, home.usage[key])}</td>
+                  <td className="number">{limit === undefined ? "No limit" : amount(key, limit)}</td>
+                  <td className="number">{free}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-      <div className="meter" role="img" aria-label={KINDS.map(({ key, name }) => `${name} ${bytes(storage[key])}`).join(", ")}>
-        {KINDS.map(({ key }) => (
-          <span key={key} className={`meter-${key}`} style={{ width: `${(storage[key] / storage.total) * 100}%` }} />
-        ))}
-      </div>
-      <div className="legend">
-        {KINDS.map(({ key, name }) => (
-          <div key={key}>
-            <span className="muted small">
-              <span className={`swatch meter-${key}`} aria-hidden="true" /> {name}
-            </span>
-            <div>{bytes(storage[key])}</div>
-          </div>
-        ))}
-      </div>
-      <p className="hint">A profile drive is pruned by itself once a newer revision replaces it and nothing uses it.</p>
+      <p className="small muted">
+        Given counts everyone's environments, stopped ones too, and disks kept from deleted ones. Free on the host is
+        now: a stopped environment takes no memory, and one starts only if its memory and {bytes(host.memory.overhead)}{" "}
+        more are free. You allow what the server's configuration says.
+      </p>
     </section>
   );
 }
 
-function Memory({ memory }: { memory: MemoryView }) {
-  const kinds = [
-    { key: "vms", name: `Running environments (${memory.vms})`, amount: memory.vms_promised },
-    { key: "builds", name: "Profile builds", amount: memory.builds_promised },
-    { key: "reserve", name: "Kept for the host", amount: memory.reserve },
-  ];
+/** What takes the host's memory and storage, largest use of each listed plainly. */
+function InUse({ host }: { host: Loaded }) {
+  const { memory, storage } = host;
+  const uses = [
+    {
+      title: "Memory promised",
+      rows: [
+        [`Running environments (${memory.vms})`, memory.vms_promised],
+        ["Profile builds", memory.builds_promised],
+        ["Kept for the host", memory.reserve],
+      ],
+    },
+    {
+      title: "Storage in use",
+      rows: [
+        ["Data disks", storage.data_disks],
+        ["Build caches", storage.build_caches],
+        ["Profile drives", storage.profile_drives],
+        ["Images", storage.images],
+      ],
+    },
+  ] as const;
   return (
-    <section className="card stack">
-      <div className="title-line">
-        <h2>Memory</h2>
-        <span className="spacer" />
-        <span>
-          <strong>{bytes(memory.free)} free</strong> <span className="muted">of {bytes(memory.total)}</span>
-        </span>
-      </div>
-      <div className="meter" role="img" aria-label={kinds.map(({ name, amount }) => `${name} ${bytes(amount)}`).join(", ")}>
-        {kinds.map(({ key, amount }) => (
-          <span key={key} className={`meter-${key}`} style={{ width: `${(amount / memory.total) * 100}%` }} />
-        ))}
-      </div>
-      <div className="legend">
-        {kinds.map(({ key, name, amount }) => (
-          <div key={key}>
-            <span className="muted small">
-              <span className={`swatch meter-${key}`} aria-hidden="true" /> {name}
-            </span>
-            <div>{bytes(amount)}</div>
+    <div className="pair">
+      {uses.map(({ title, rows }) => (
+        <section key={title} className="col">
+          <h2>{title}</h2>
+          <div className="sheet">
+            {rows.map(([name, amount]) => (
+              <div key={name} className="line">
+                <span className="grow">{name}</span>
+                <span className="mono">{bytes(amount)}</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <p className="hint">
-        Each counts the most it may use, whether or not it uses it yet. An environment starts only if its memory and{" "}
-        {bytes(memory.overhead)} more are free; a stopped one takes none.
-      </p>
-      <FromTerminal commands={["boxfacectl memory"]} />
-    </section>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -134,7 +179,7 @@ function Images({ host, reload }: { host: Loaded; reload: () => void }) {
 
   const usedBy = (image: ImageView) => {
     const names = environments.filter((e) => e.image === image.id).map((e) => e.name);
-    if (template && (template === image.id || image.aliases.includes(template))) names.push("the defaults");
+    if (template && (template === image.id || image.aliases.includes(template))) names.push("new environments");
     return names;
   };
 
@@ -147,20 +192,14 @@ function Images({ host, reload }: { host: Loaded; reload: () => void }) {
       .then((ok) => ok && reload());
 
   return (
-    <section className="card stack">
-      <div className="title-line">
-        <h2>Images</h2>
-        <span className="spacer" />
-        <span className="muted small">
-          Templates name one by an alias; <code>main</code> is the usual one
-        </span>
-      </div>
+    <section className="col">
+      <h2>Images</h2>
       {staged.map((s) => (
-        <div key={s.source} className="staged">
-          <span>
-            <strong>Ready to import:</strong> <span className="mono">{s.source}</span>, {bytes(s.bytes)}
+        <div key={s.source} className="line">
+          <span className="grow">
+            <b>Ready to import:</b> <span className="mono">{s.source}</span>, {bytes(s.bytes)}
           </span>
-          <span className="buttons">
+          <span className="line">
             <button className="primary" disabled={action.busy} onClick={() => importIt(s.source, true)}>
               Import and make it main
             </button>
@@ -178,19 +217,13 @@ function Images({ host, reload }: { host: Loaded; reload: () => void }) {
         </p>
       ) : (
         <div className="table-wrap">
-          <table className="list plain">
+          <table>
             <thead>
               <tr>
-                <th scope="col" style={{ width: "30%" }}>
-                  Image
-                </th>
-                <th scope="col" style={{ width: "18%" }}>
-                  Aliases
-                </th>
-                <th scope="col" style={{ width: "28%" }}>
-                  Used by
-                </th>
-                <th scope="col" style={{ width: "24%" }}>
+                <th scope="col">Image</th>
+                <th scope="col">Aliases</th>
+                <th scope="col">Used by</th>
+                <th scope="col">
                   <span className="visually-hidden">Actions</span>
                 </th>
               </tr>
@@ -226,23 +259,19 @@ function ImageRow({
     <tr>
       <td>
         <div>Imported {day(image.created_at)}</div>
-        <div className="mono muted small" title={image.id}>
+        <div className="mono small muted" title={image.id}>
           {shortImage(image.id)}
         </div>
       </td>
       <td>
-        {image.aliases.length === 0 && <span className="muted">none</span>}
-        {image.aliases.map((alias) => (
-          <Badge key={alias} {...(alias === "main" ? { kind: "main" as const } : {})}>
-            {alias}
-          </Badge>
-        ))}
+        {image.aliases.length === 0 ? <span className="muted">None</span> : <b className="mono">{image.aliases.join(", ")}</b>}
       </td>
       <td>
-        {used.length === 0 ? <span className="muted">nothing of yours</span> : used.join(", ")}
+        {used.length === 0 ? <span className="muted">Nothing of yours</span> : used.join(", ")}
         <Say said={action.said} />
       </td>
-      <td className="actions">
+      <td>
+        <div className="line">
         {!isMain && !removing && (
           <button
             disabled={action.busy}
@@ -270,6 +299,7 @@ function ImageRow({
             <button onClick={() => setRemoving(false)}>Keep it</button>
           </>
         )}
+        </div>
       </td>
     </tr>
   );
@@ -288,10 +318,10 @@ function Alias({ images, reload }: { images: ImageView[]; reload: () => void }) 
   };
   return (
     <details>
-      <summary className="muted">Point another alias</summary>
-      <form className="inline-form" onSubmit={(event) => void submit(event)}>
-        <input name="alias" required placeholder="alias, such as next" spellCheck={false} aria-label="Alias" className="mono" />
-        <select name="image" aria-label="Image" required defaultValue="">
+      <summary>Point another alias</summary>
+      <form className="line" onSubmit={(event) => void submit(event)}>
+        <input name="alias" required placeholder="alias, such as next" spellCheck={false} aria-label="Alias" className="grow" />
+        <select name="image" aria-label="Image" className="grow" required defaultValue="">
           <option value="" disabled>
             Image
           </option>
@@ -314,59 +344,35 @@ function WaysIn({ host }: { host: Loaded }) {
   const caller = useCaller();
   const { ways } = host.access;
   return (
-    <section className="card stack">
+    <section className="col">
       <h2>Ways in</h2>
       {ways.length === 0 && <p className="muted">This server names no ways in.</p>}
-      <div className="ways">
-        {ways.map((way) => (
-          <article key={way.name} className="way stack tight">
-            <strong>{way.name}</strong>
-            <p className="small">{way.state}</p>
-            {way.url && (
-              <p className="small mono">
-                <a href={way.url}>{way.url}</a>
-              </p>
-            )}
-            {way.steps.length > 0 && (
-              <ol className="small">
-                {way.steps.map((step, i) => (
-                  <li key={i}>
-                    {step.text}
-                    {step.command && <Command text={step.command} />}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </article>
-        ))}
-      </div>
-      <p className="hint">You came in {came(caller.via)}. A way is set up on the host; this page only reads.</p>
-    </section>
-  );
-}
-
-function Limits({ host }: { host: Loaded }) {
-  const { limits } = host.capabilities;
-  const limit = (n: number | undefined, unit: string) => (n === undefined ? "no limit" : `${n}${unit}`);
-  return (
-    <section className="card stack">
-      <h2>Limits</h2>
-      <div className="limits">
-        <span>
-          <span className="muted">Environments</span> {limit(limits.environments, "")}
-        </span>
-        <span>
-          <span className="muted">vCPUs</span> {limit(limits.vcpus, "")}
-        </span>
-        <span>
-          <span className="muted">Memory</span> {limit(limits.memory_mib && limits.memory_mib / 1024, " GiB")}
-        </span>
-        <span>
-          <span className="muted">Disk</span> {limit(limits.disk_gib, " GiB")}
-        </span>
-      </div>
-      <p className="hint">Totals across every environment on the host, set in the server's configuration.</p>
-      <FromTerminal commands={["boxfacectl image list", "boxfacectl image import SOURCE --alias main"]} />
+      {ways.length > 0 && (
+        <div className="sheet">
+          {ways.map((way) => (
+            <article key={way.name} className="col tight">
+              <b>{way.name}</b>
+              <p>{way.state}</p>
+              {way.url && (
+                <p className="mono small">
+                  <a href={way.url}>{way.url}</a>
+                </p>
+              )}
+              {way.steps.length > 0 && (
+                <ol className="col">
+                  {way.steps.map((step, i) => (
+                    <li key={i} className="col tight">
+                      {step.text}
+                      {step.command && <Command text={step.command} />}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+      <p className="small muted">You came in {came(caller.via)}. A way is set up on the host; this page only reads.</p>
     </section>
   );
 }
