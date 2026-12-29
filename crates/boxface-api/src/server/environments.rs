@@ -22,7 +22,7 @@ use super::{Failure, Named, catalog_failure};
 use crate::Caller;
 use crate::wire::{
     ApiError, CreateEnvironment, DeleteQuery, EnvironmentView, ErrorBody, ErrorCode,
-    IDEMPOTENCY_KEY, MemoryView, OperationView, StepDone, UsageView,
+    IDEMPOTENCY_KEY, MemoryView, OperationView, RetainedDiskView, StepDone, UsageView,
 };
 
 /// What the routes need: core, and the catalog for a create.
@@ -46,9 +46,20 @@ pub(super) fn router(boxface: Boxface, catalog: Catalog) -> Router {
         .route("/v1/environments/{id}/stop", post(stop))
         .route("/v1/operations/{id}", get(operation))
         .route("/v1/operations/{id}/events", get(events))
+        .route("/v1/disks", get(disks))
         .route("/v1/usage", get(usage))
         .route("/v1/memory", get(memory))
         .with_state(Lifecycle { boxface, catalog })
+}
+
+async fn disks(
+    State(boxface): State<Boxface>,
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<Vec<RetainedDiskView>>, Failure> {
+    let retained = boxface.retained(&caller.principal).await?;
+    Ok(Json(
+        retained.into_iter().map(RetainedDiskView::from).collect(),
+    ))
 }
 
 async fn usage(State(boxface): State<Boxface>) -> Result<Json<UsageView>, Failure> {

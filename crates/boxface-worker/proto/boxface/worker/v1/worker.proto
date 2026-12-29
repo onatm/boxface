@@ -232,4 +232,8 @@ message StorageResponse {
   uint64 profile_drives = 4;
   uint64 build_caches = 5;
   uint64 data_disks = 6;
+  // What the data disks may come to take, each full. Absent from a worker that doesn't say.
+  optional uint64 data_disks_full = 7;
+  // The largest data disk that could be made now. Absent from a worker that doesn't say.
+  optional uint64 largest_disk = 8;
 }

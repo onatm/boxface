@@ -171,6 +171,18 @@ export interface StorageView {
   profile_drives: number;
   build_caches: number;
   data_disks: number;
+  /** What the data disks may come to take; absent from an older worker. */
+  data_disks_full?: number;
+  /** The largest data disk that could be made now; absent from an older worker. */
+  largest_disk?: number;
+}
+
+/** A disk kept when its environment was deleted: deleting that again, purging, removes it. */
+export interface RetainedDiskView {
+  environment: string;
+  name: string;
+  size_gib: number;
+  deleted_at: string;
 }
 
 /** Bytes, but for `vms`, the environments running. */
@@ -262,6 +274,7 @@ export const api = {
   usage: () => call<UsageView>("GET", "/v1/usage"),
   storage: () => call<StorageView>("GET", "/v1/storage"),
   memory: () => call<MemoryView>("GET", "/v1/memory"),
+  disks: () => call<RetainedDiskView[]>("GET", "/v1/disks"),
   clearBuildCache: () => call<void>("DELETE", "/v1/storage/build-cache"),
 
   environments: () => call<EnvironmentView[]>("GET", "/v1/environments"),

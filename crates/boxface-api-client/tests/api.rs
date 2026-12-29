@@ -253,6 +253,30 @@ async fn an_environment_is_created_stopped_started_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_disk_kept_from_a_deleted_environment_is_listed_until_purged() {
+    let served = local().await;
+    let client = &served.client;
+    let id = client
+        .create(&environment("dev"), None)
+        .await
+        .unwrap()
+        .environment;
+    assert!(client.retained_disks().await.unwrap().is_empty());
+
+    for (disk, listed) in [(DiskDisposal::Retain, 1), (DiskDisposal::Purge, 0)] {
+        let deleted = client.delete(id, disk, None).await.unwrap();
+        client.wait(deleted.id).await.unwrap();
+        let retained = client.retained_disks().await.unwrap();
+        assert_eq!(retained.len(), listed);
+        assert!(
+            retained
+                .iter()
+                .all(|kept| kept.environment == id && kept.name.as_str() == "dev")
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_key_sent_again_gets_the_same_operation_and_another_request_is_refused() {
     let served = local().await;
     let client = &served.client;
@@ -847,10 +871,14 @@ async fn the_admin_sees_the_hosts_storage() {
         profile_drives: 1 << 30,
         build_caches: 3 << 30,
         data_disks: 20 << 30,
+        data_disks_full: Some(40 << 30),
+        largest_disk: None,
     });
     let storage = served.client.storage().await.unwrap();
     assert_eq!(storage.free, 60 << 30);
     assert_eq!(storage.build_caches, 3 << 30);
+    assert_eq!(storage.data_disks_full, Some(40 << 30));
+    assert_eq!(storage.largest_disk, None);
 }
 
 #[tokio::test]

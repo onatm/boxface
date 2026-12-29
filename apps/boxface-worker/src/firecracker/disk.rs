@@ -66,6 +66,22 @@ impl Firecracker {
         remove_file(&path).await
     }
 
+    /// The largest data disk [`require_space`](Self::require_space) would let through now.
+    pub(super) fn largest_disk(&self) -> Result<u64, BackendError> {
+        let (_, free) = filesystem(&self.config.state)?;
+        Ok(free
+            .saturating_sub(self.promised_space()?)
+            .saturating_sub(self.config.min_free_gib.saturating_mul(GIB)))
+    }
+
+    /// How much more the sparse files made may take.
+    fn promised_space(&self) -> Result<u64, BackendError> {
+        // Nothing writes to a profile drive once it is published.
+        Ok(growth(&self.disks_dir(), "")?
+            .saturating_add(growth(&self.caches_dir(), "")?)
+            .saturating_add(growth(&self.profiles_dir(), ".partial")?))
+    }
+
     /// Fails unless `bytes` more for `what`, on the filesystem `at` is on, would leave
     /// `min_free_gib` free there once every sparse file made has grown to its size. The caller
     /// holds `allocating_space` until its files are made, so that the next one counts them.
@@ -83,10 +99,7 @@ impl Firecracker {
         };
         // The sparse files are all in the state directory.
         let promised = if device(at)? == device(&self.config.state)? {
-            // Nothing writes to a profile drive once it is published.
-            growth(&self.disks_dir(), "")?
-                .saturating_add(growth(&self.caches_dir(), "")?)
-                .saturating_add(growth(&self.profiles_dir(), ".partial")?)
+            self.promised_space()?
         } else {
             0
         };
@@ -120,7 +133,7 @@ pub(super) fn filesystem(path: &Path) -> Result<(u64, u64), BackendError> {
 
 /// How much more the files in `dir` whose names end in `suffix` may take, sparse as they are:
 /// their sizes less what they take now.
-fn growth(dir: &Path, suffix: &str) -> Result<u64, BackendError> {
+pub(super) fn growth(dir: &Path, suffix: &str) -> Result<u64, BackendError> {
     let entries = match std::fs::read_dir(dir) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
         entries => entries.map_err(|e| io(dir, e))?,
@@ -187,5 +200,26 @@ mod tests {
             refused.starts_with("not enough free space for a data disk"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn the_largest_disk_leaves_what_is_promised_and_kept_free() {
+        let state = tempfile::tempdir().unwrap();
+        let worker = crate::firecracker::vm::tests::backend_at(state.path());
+        std::fs::create_dir(worker.disks_dir()).unwrap();
+        let before = worker.largest_disk().unwrap();
+        let (_, free) = filesystem(state.path()).unwrap();
+        // Others write to this filesystem while the test runs.
+        let near = |a: u64, b: u64| a.abs_diff(b) < GIB;
+        let kept = worker.config.min_free_gib * GIB;
+        assert!(
+            near(before, free.saturating_sub(kept)),
+            "{before} of {free}"
+        );
+
+        let disk = std::fs::File::create(worker.disks_dir().join("a.ext4")).unwrap();
+        disk.set_len(before / 2).unwrap();
+        let after = worker.largest_disk().unwrap();
+        assert!(near(after, before - before / 2), "{after} of {before}");
     }
 }

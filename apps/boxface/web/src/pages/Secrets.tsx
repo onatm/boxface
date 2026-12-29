@@ -49,7 +49,20 @@ export function Secrets() {
       <p className="small muted">
         Running environments get a change within seconds. Programs already open keep what they started with.
       </p>
-      <FromTerminal commands={["boxfacectl secret list", "boxfacectl secret scope VARIABLE --only gh git"]} />
+      <FromTerminal
+        commands={[
+          { what: "List your secrets, without their values", parts: ["boxfacectl secret list"] },
+          {
+            what: "Give one only to the commands you name",
+            parts: [
+              "boxfacectl secret scope ",
+              { field: "Variable", hint: "GH_TOKEN" },
+              " --only ",
+              { field: "Commands", hint: "gh git", raw: true },
+            ],
+          },
+        ]}
+      />
       {asking === "new" && <New close={() => setAsking(null)} done={done} />}
       {asking && asking !== "new" && <Edit secret={asking} close={() => setAsking(null)} done={done} changed={reload} />}
     </>

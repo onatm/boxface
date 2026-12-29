@@ -52,6 +52,7 @@ checks!(
     a_failure_not_cleaned_up_leaves_an_error,
     finishing_needs_a_running_operation,
     a_delete_keeps_the_disk_unless_asked_to_purge_it,
+    retained_disks_are_listed_until_purged,
     a_deleted_environment_takes_nothing_but_a_purge,
     a_failed_delete_can_be_asked_again,
     limits_count_what_is_kept,
@@ -623,6 +624,35 @@ async fn a_delete_keeps_the_disk_unless_asked_to_purge_it(store: impl LifecycleS
         store.environments(&alice).await.map_err(failed)?.len(),
         0,
     )
+}
+
+async fn retained_disks_are_listed_until_purged(store: impl LifecycleStore) -> Outcome {
+    let (alice, bob) = (owner("alice"), owner("bob"));
+    let created = new(&store, create(&alice, "dev")).await?;
+    run(&store, &created, Ok(())).await?;
+    for (disk, listed) in [
+        (None, vec![]),
+        (Some(DiskDisposal::Retain), vec![created.target]),
+        (Some(DiskDisposal::Purge), vec![]),
+    ] {
+        if let Some(disk) = disk {
+            let delete = new(
+                &store,
+                submission(&alice, created.target, OperationKind::Delete { disk }),
+            )
+            .await?;
+            run(&store, &delete, Ok(())).await?;
+        }
+        let retained = store.retained(&alice).await.map_err(failed)?;
+        let ids: Vec<_> = retained.iter().map(|environment| environment.id).collect();
+        eq("the retained", ids, listed)?;
+        eq(
+            "another owner's",
+            store.retained(&bob).await.map_err(failed)?.len(),
+            0,
+        )?;
+    }
+    Ok(())
 }
 
 async fn a_deleted_environment_takes_nothing_but_a_purge(store: impl LifecycleStore) -> Outcome {

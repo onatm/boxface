@@ -126,6 +126,7 @@ main:focus { outline: none; }
 .table-wrap { overflow-x: auto; position: relative; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border-top: 2px solid var(--text); border-bottom: 1px solid var(--border); font-size: 14px; overflow-wrap: break-word; }
 .table-wrap table { min-width: 620px; }
+.table-wrap.narrow table { min-width: 0; }
 th, td { padding: 13px 20px; border-top: 1px solid var(--line); text-align: left; font-weight: 400; vertical-align: top; }
 thead th { border-top: 0; font-size: 13px; color: var(--muted); }
 tbody th { font-weight: 600; }
@@ -135,6 +136,23 @@ tr.first td { font-weight: 600; }
 
 .command { display: flex; align-items: center; gap: 8px; min-height: 56px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 5px 5px 16px; }
 .command code { flex: 1; min-width: 0; font-size: 15px; white-space: pre-wrap; }
+
+/* A command in a row: whole, broken at spaces, its next lines set in; what is to type is a field in it. */
+code.whole { display: block; font-size: 15px; padding-left: 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+code.whole span { display: inline-block; max-width: 100%; text-indent: 0; }
+code.whole input { width: auto; max-width: 100%; min-height: 44px; padding: 0 8px; margin: 2px 0; text-indent: 0; border-color: var(--accent); background: var(--accent-soft); }
+.step-n { flex: none; align-self: flex-start; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; }
+
+/* What the host has, to scale; a segment too thin for its name shows none of it. */
+.scale { display: flex; gap: 2px; height: 52px; border-radius: 8px; overflow: hidden; }
+.scale > span { flex: 0 1 0; min-width: 3px; display: flex; align-items: center; overflow: hidden; font-size: 13px; }
+.scale > span > span { padding: 0 0 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scale .host { background: var(--border); }
+.scale .run { background: var(--ok); color: var(--surface); }
+.scale .kept { background: var(--ok-soft); color: var(--ok); }
+.scale .left { background: var(--surface); }
+.scale-more { height: 36px; border: 2px dashed var(--edge); border-radius: 8px; padding: 0 10px; display: flex; align-items: center; font-size: 13px; }
+.scale-more.short { border-color: var(--warn); }
 
 .said { font-size: 14px; }
 .said.ok { color: var(--ok); }
@@ -226,6 +244,8 @@ pre.log { margin: 8px 0; background: #17181c; color: #d7d9e0; border-radius: 8px
   .sheet .grow { flex-basis: 130px; }
   .sheet .key.wide { width: 100%; }
   .command { flex-wrap: wrap; padding: 12px; }
-  .command code, .command button { flex: 1 0 100%; }
+  .command code, .command button, .sheet .runs > button { flex: 1 0 100%; }
+  .segments button { padding: 0 9px; }
+  th, td { padding: 13px 16px; }
   .dialog { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; padding: 24px 16px; }
 }

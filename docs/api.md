@@ -48,7 +48,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `GET /v1/profiles/{name}` | one, with its revisions, newest first: each with its `spec`, its `drive`, and its `build`: `{"state": "pending"}`, with `waiting` saying why if the worker refused to start its build, such as for too little free space; `"building"`, `"ready"` (with `closure_mib`, `dotfiles_commit` and `log_tail`), `"failed"` (with `error` and `log_tail`) or `"pruned"` |
 | `PUT /v1/profiles/{name}` | saves a spec to one of the caller's profiles, made if it is new: `{"home": {"packages": [...]} or {"module": "..."}, "unfree": "refused" or "allowed", "dotfiles"?: {"repository", "reference"?}}`. `201` with a new revision; `200` if the latest builds the same drive already, which is built again if it failed or was pruned |
 | `DELETE /v1/profiles/{name}` | removes one of the caller's profiles and its revisions; `409 profile_in_use` names the templates that name it |
-| `GET /v1/storage` | how the worker's storage is used, in bytes: `total`, `free`, `images`, `profile_drives`, `build_caches`, `data_disks`. Admin |
+| `GET /v1/storage` | how the worker's storage is used, in bytes: `total`, `free`, `images`, `profile_drives`, `build_caches`, `data_disks`; `data_disks_full`, what the data disks may come to take; and `largest_disk`, the largest that could be made now ([disk space](worker.md#disk-space)). The last two are absent if the worker is older. Admin |
 | `DELETE /v1/storage/build-cache` | removes the caller's own build cache, which their next build fills again; `502` while a build runs |
 | `GET /v1/memory` | the host's memory, in bytes: `total`, `available`, what is kept for the host (`reserve`) and promised to running environments (`vms_promised`, for `vms` of them) and builds (`builds_promised`), the `overhead` of each environment, and `free`, the most one more may use with its overhead. Served by `environments`. Admin |
 | `GET /v1/secrets` | the caller's [secrets](secrets.md), by variable: each with its `scope` and times, never its value |
@@ -60,6 +60,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `GET /v1/caller` | who the server takes the caller to be: their `owner`, `authority` (`owner` or `admin`), and `via`, how they came: `{"kind": "host"}`, from this host or a tunnel to it, or `{"kind": "network", "network", "login"}` |
 | `GET /v1/access` | the ways to reach the API from elsewhere, as the app's `Access` says them: `{"ways": [{"name", "state", "url"?, "steps": [{"text", "command"?}]}]}`; see [access](#access) |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
+| `GET /v1/disks` | the caller's data disks kept from deleted environments: `environment`, `name`, `size_gib`, `deleted_at`. `DELETE /v1/environments/{id}?disk=purge` removes one. Served by `environments` |
 | `GET /v1/usage` | what is in use across every owner, counted as the limits count it: `environments`, `vcpus`, `memory_mib`, `disk_gib`; and `largest_start_mib`, the most memory an environment may have to start now, by what the host has free, absent if the worker can't say. Totals only. Served by `environments` |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 

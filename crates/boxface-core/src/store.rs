@@ -42,6 +42,9 @@ pub trait LifecycleStore: Send + Sync {
     /// The owner's environments that aren't deleted, oldest first.
     async fn environments(&self, owner: &OwnerId) -> Result<Vec<Environment>, StoreError>;
 
+    /// The owner's deleted environments whose disks are retained, oldest first.
+    async fn retained(&self, owner: &OwnerId) -> Result<Vec<Environment>, StoreError>;
+
     /// What is in use across every owner, counted as `submit` checks a create against [`Limits`].
     async fn usage(&self) -> Result<Usage, StoreError>;
 

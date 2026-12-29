@@ -306,9 +306,21 @@ function Finish({
       <Say said={action.said} />
       <FromTerminal
         commands={[
-          "boxfacectl profile save tools --package git",
-          "boxfacectl setup SOURCE main --profile tools --vcpus N --memory-mib N --disk-gib N",
-          "boxfacectl create dev",
+          { what: "Build a profile of tools", parts: ["boxfacectl profile save tools --package git"] },
+          {
+            what: "Import a staged image as main, and save your defaults",
+            parts: [
+              "boxfacectl setup ",
+              { field: "Staged image", hint: "base" },
+              " main --profile tools --vcpus ",
+              { field: "vCPUs to give", hint: "2" },
+              " --memory-mib ",
+              { field: "MiB of memory to give", hint: "2048" },
+              " --disk-gib ",
+              { field: "GiB of disk to give", hint: "10" },
+            ],
+          },
+          { what: "Create an environment", parts: ["boxfacectl create dev"] },
         ]}
       />
     </form>

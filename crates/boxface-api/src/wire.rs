@@ -306,6 +306,13 @@ pub struct StorageView {
     pub build_caches: u64,
     /// Taken by data disks.
     pub data_disks: u64,
+    /// What the data disks may come to take, each full. Absent if the worker doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_disks_full: Option<u64>,
+    /// The largest data disk that could be made now, with every disk and build cache full.
+    /// Absent if the worker doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largest_disk: Option<u64>,
 }
 
 impl From<Storage> for StorageView {
@@ -317,6 +324,8 @@ impl From<Storage> for StorageView {
             profile_drives: storage.profile_drives,
             build_caches: storage.build_caches,
             data_disks: storage.data_disks,
+            data_disks_full: storage.data_disks_full,
+            largest_disk: storage.largest_disk,
         }
     }
 }
@@ -414,6 +423,31 @@ impl EnvironmentView {
             role,
             created_at: environment.created_at,
             updated_at: environment.updated_at,
+        }
+    }
+}
+
+/// `GET /v1/disks`: a data disk kept when its environment was deleted. Deleting the environment
+/// again with `disk=purge` removes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetainedDiskView {
+    /// The deleted environment's id.
+    pub environment: EnvironmentId,
+    /// The name it had.
+    pub name: EnvironmentName,
+    /// The disk's size.
+    pub size_gib: DiskGib,
+    /// When the environment was deleted.
+    pub deleted_at: Timestamp,
+}
+
+impl From<Environment> for RetainedDiskView {
+    fn from(environment: Environment) -> Self {
+        Self {
+            environment: environment.id,
+            name: environment.name,
+            size_gib: environment.disk.size,
+            deleted_at: environment.updated_at,
         }
     }
 }

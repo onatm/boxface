@@ -435,6 +435,8 @@ impl<B: Backend> worker_server::Worker for Service<B> {
             profile_drives: storage.profile_drives,
             build_caches: storage.build_caches,
             data_disks: storage.data_disks,
+            data_disks_full: storage.data_disks_full,
+            largest_disk: storage.largest_disk,
         }))
     }
 }
