@@ -11,6 +11,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **The host's memory is shown.** What is kept for the host, promised to running environments and builds, and free for one more: on the host page, with `boxfacectl memory`, and at `GET /v1/memory`, for the admin.
 - **An environment says when it ran out of memory.** One whose VM the kernel killed for lack of memory is stopped with the cause `out_of_memory`, not `vm_lost`.
 - **Commands and files from the command line.** `boxfacectl exec` runs a command in an environment, with its output, exit code and, with `-i`, its input here. `boxfacectl cp` copies a file either way, goes on after a broken connection, and replaces the destination only once its checksum matches. Neither needs an SSH key.
+- **One firewall for IPv4 and IPv6 in the guest.** The guest's kernel takes nftables' `inet` tables, with `fib`, `redirect` and `reject` rules, so a container can limit what it reaches, as Harbor does for benchmarks. It comes with a rebuilt image.
 
 ### Changed
 
