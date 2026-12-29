@@ -143,7 +143,8 @@ impl ApiClient {
         json(self.request(Method::GET, "/v1/capabilities")?).await
     }
 
-    /// What is in use across every owner, counted as the host's limits count it.
+    /// What is in use across every owner, counted as the host's limits count it, and the largest
+    /// environment the host has the memory to start.
     pub async fn usage(&self) -> Result<UsageView, ClientError> {
         json(self.request(Method::GET, "/v1/usage")?).await
     }

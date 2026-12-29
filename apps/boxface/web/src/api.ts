@@ -198,7 +198,10 @@ export interface Capabilities {
 }
 
 /** What is in use across every owner, counted as the limits count it. */
-export type UsageView = Required<LimitsView>;
+export interface UsageView extends Required<LimitsView> {
+  /** The most memory an environment may have to start now; absent if the worker can't say. */
+  largest_start_mib?: number;
+}
 
 export interface TerminalView {
   name: string;

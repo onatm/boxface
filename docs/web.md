@@ -18,7 +18,7 @@ Its places follow what you do, not the API's resources: your environments, and t
 
 "Room for N more" is how many more environments of the default size the host's limits allow, by the limit that runs out first. It takes `GET /v1/usage` from the limits in `GET /v1/capabilities`: the count a create is checked against, so everyone's environments count, stopped ones too, and so do disks kept from deleted ones. "Why N?" shows each limit. A limit not set isn't shown, and without any there is no such line.
 
-It is not how busy the host is: a start can still be refused while the host is short of memory. Only an admin sees that, on `/host`.
+It is not how busy the host is, which `largest_start_mib` in the same answer says: the most memory an environment may have to start now. When that is less than the default size, the rail says so beside the room, and the New environment dialog takes no size above it, since a create starts the environment too.
 
 The server names two ways: Tailscale, from its configuration and tailscaled's state (signed in or not, HTTPS certificates, its listener, and whether `tailscale serve` sends requests to it), and an SSH tunnel to the host's socket. See [reaching it from elsewhere](install.md#reaching-it-from-elsewhere).
 

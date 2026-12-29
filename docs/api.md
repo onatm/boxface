@@ -60,7 +60,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 | `GET /v1/caller` | who the server takes the caller to be: their `owner`, `authority` (`owner` or `admin`), and `via`, how they came: `{"kind": "host"}`, from this host or a tunnel to it, or `{"kind": "network", "network", "login"}` |
 | `GET /v1/access` | the ways to reach the API from elsewhere, as the app's `Access` says them: `{"ways": [{"name", "state", "url"?, "steps": [{"text", "command"?}]}]}`; see [access](#access) |
 | `GET /v1/capabilities` | the server's version and the host's limits; a limit not set is absent |
-| `GET /v1/usage` | what is in use across every owner, counted as the limits count it: `environments`, `vcpus`, `memory_mib`, `disk_gib`. Totals only. Served by `environments` |
+| `GET /v1/usage` | what is in use across every owner, counted as the limits count it: `environments`, `vcpus`, `memory_mib`, `disk_gib`; and `largest_start_mib`, the most memory an environment may have to start now, by what the host has free, absent if the worker can't say. Totals only. Served by `environments` |
 | `GET /health` | `ok`, asking no identity and saying nothing else |
 
 - Every route but `/health` asks the listener's identity first; a request it doesn't recognise is `401`.

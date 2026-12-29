@@ -295,6 +295,8 @@ async fn refusals_come_back_as_their_codes() {
     // The refused creates count for nothing.
     let usage = client.usage().await.unwrap();
     assert_eq!((usage.environments, usage.memory_mib), (1, 2048));
+    // This worker can't say what memory there is.
+    assert_eq!(usage.largest_start_mib, None);
 }
 
 #[tokio::test]
@@ -866,6 +868,8 @@ async fn the_admin_sees_the_hosts_memory_and_a_create_over_it_is_refused() {
     let memory = served.client.memory().await.unwrap();
     assert_eq!(memory.free, 1 << 30);
     assert_eq!((memory.vms, memory.vms_promised), (2, 13 << 30));
+    let usage = served.client.usage().await.unwrap();
+    assert_eq!(usage.largest_start_mib, Some(768));
     assert_eq!(
         code(served.client.create(&environment("dev"), None).await),
         ErrorCode::CapacityExceeded
