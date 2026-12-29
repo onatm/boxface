@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use boxface_api::{GuestConnection, GuestError, Guests, Listener, Transport, serve};
@@ -20,6 +21,9 @@ use tokio::sync::oneshot;
 struct HarnessGuests {
     guest: boxface_client::Guest,
     socket: PathBuf,
+    /// The next connection breaks once this many bytes went to the guest agent, or came from
+    /// it; none does at 0.
+    cut: std::sync::Arc<AtomicU64>,
 }
 
 #[async_trait]
@@ -32,7 +36,21 @@ impl Guests for HarnessGuests {
         let connection = tokio::net::UnixStream::connect(&self.socket)
             .await
             .map_err(|e| GuestError(e.to_string()))?;
-        Ok(Box::new(connection))
+        let cut = self.cut.swap(0, Ordering::SeqCst);
+        if cut == 0 {
+            return Ok(Box::new(connection));
+        }
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            let (from_client, mut to_client) = tokio::io::split(theirs);
+            let (from_guest, mut to_guest) = connection.into_split();
+            let (mut from_client, mut from_guest) = (from_client.take(cut), from_guest.take(cut));
+            tokio::select! {
+                _ = tokio::io::copy(&mut from_client, &mut to_guest) => {}
+                _ = tokio::io::copy(&mut from_guest, &mut to_client) => {}
+            }
+        });
+        Ok(Box::new(ours))
     }
 }
 
@@ -44,7 +62,8 @@ struct Served {
     /// The worker and the builder behind the catalog, which the tests step through builds.
     worker: FakeWorker,
     builder: boxface_catalog::Builder,
-    _guest: GuestHarness,
+    guest: GuestHarness,
+    cut: std::sync::Arc<AtomicU64>,
     _stop: oneshot::Sender<()>,
     _dir: tempfile::TempDir,
 }
@@ -65,9 +84,11 @@ async fn served(forwards: &[u16]) -> Served {
     let secrets = boxface_secrets::Secrets::new(store.clone(), keeper);
     let boxface = Boxface::builder(store, worker.clone(), NoSharing).build();
     let guest = GuestHarness::start().await.unwrap();
+    let cut = std::sync::Arc::new(AtomicU64::new(0));
     let guests = std::sync::Arc::new(HarnessGuests {
         guest: guest.guest().clone(),
         socket: guest.socket().to_owned(),
+        cut: cut.clone(),
     });
     let app = axum::Router::new()
         .merge(boxface_api::environments(boxface.clone(), catalog.clone()))
@@ -102,7 +123,8 @@ async fn served(forwards: &[u16]) -> Served {
         secrets,
         worker,
         builder,
-        _guest: guest,
+        guest,
+        cut,
         _stop: stop,
         _dir: dir,
     }
@@ -634,4 +656,165 @@ async fn connect_forwards_ports_while_attached() {
     assert_eq!(&answer, b"pong\n");
     attached.type_in(b"\x1d").await;
     assert_eq!(attached.exit_code().await, Some(0));
+}
+
+#[tokio::test]
+async fn exec_passes_output_input_and_the_exit_code_through() {
+    let served = served(&[]).await;
+    running(&served).await;
+
+    let script = "echo out; echo err >&2; echo $MARK; pwd; cat; exit 7";
+    let root = served.guest.root().to_string();
+    let run = [
+        "exec", "--env", "MARK=a=b", "--cwd", &root, "dev", "sh", "-c", script,
+    ];
+    let output = ctl(&served.config, &run).await;
+    assert_eq!(output.status.code(), Some(7));
+    assert_eq!(text(&output.stdout), format!("out\na=b\n{root}\n"));
+    assert_eq!(text(&output.stderr), "err\n");
+
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_boxfacectl"))
+        .arg("--config")
+        .arg(&served.config)
+        .args(["exec", "-i", "dev", "--", "cat"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let sent: Vec<u8> = bytes(3 * 1024 * 1024);
+    let mut stdin = child.stdin.take().unwrap();
+    let input = sent.clone();
+    tokio::spawn(async move { stdin.write_all(&input).await });
+    let output = child.wait_with_output().await.unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout == sent, "cat gave back something else");
+
+    let missing = ctl(&served.config, &["exec", "dev", "no-such-program"]).await;
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(text(&missing.stderr).contains("not found"));
+}
+
+#[tokio::test]
+async fn ctrl_c_interrupts_what_exec_runs() {
+    let served = served(&[]).await;
+    running(&served).await;
+    let script = "trap 'echo caught; exit 5' INT; echo ready; while :; do sleep 0.1; done";
+    let mut pty = Pty::spawn(&served.config, &["exec", "dev", "sh", "-c", script]);
+    pty.until("ready").await;
+    pty.type_in(b"\x03").await;
+    pty.until("caught").await;
+    assert_eq!(pty.exit_code().await, Some(5));
+}
+
+/// Bytes with no period a copy's blocks could hide.
+fn bytes(len: usize) -> Vec<u8> {
+    let mut state = 1_u32;
+    std::iter::repeat_with(|| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 24) as u8
+    })
+    .take(len)
+    .collect()
+}
+
+/// The files a copy gathers in, in a directory.
+fn partials(dir: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    let partial = |path: &PathBuf| path.extension().is_some_and(|e| e == "partial");
+    paths.filter(partial).collect()
+}
+
+#[tokio::test]
+async fn cp_copies_a_file_both_ways_and_goes_on_when_the_connection_breaks() {
+    use std::os::unix::fs::PermissionsExt;
+    let served = served(&[]).await;
+    running(&served).await;
+    let here = tempfile::tempdir().unwrap();
+    let there = served.guest.root().as_path().to_owned();
+    let from = here.path().join("it's a tool");
+    let contents = bytes(5 * 1024 * 1024 + 17);
+    std::fs::write(&from, &contents).unwrap();
+    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o750)).unwrap();
+
+    // Into a directory, broken once on the way.
+    served.cut.store(2 * 1024 * 1024, Ordering::SeqCst);
+    let to = format!("dev:{}", there.display());
+    let output = ctl(&served.config, &["cp", from.to_str().unwrap(), &to]).await;
+    let said = text(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("the connection broke"), "{said}");
+    assert!(said.contains("going on from"), "{said}");
+    let copied = there.join("it's a tool");
+    assert!(std::fs::read(&copied).unwrap() == contents);
+    let mode = std::fs::metadata(&copied).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o750);
+    assert!(partials(&there).is_empty());
+
+    // And back, over a file that is there, broken once on the way.
+    let back = here.path().join("back");
+    std::fs::write(&back, "old").unwrap();
+    served.cut.store(2 * 1024 * 1024, Ordering::SeqCst);
+    let source = format!("dev:{}", copied.display());
+    let output = ctl(&served.config, &["cp", &source, back.to_str().unwrap()]).await;
+    let said = text(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("going on from"), "{said}");
+    assert!(std::fs::read(&back).unwrap() == contents);
+    let mode = std::fs::metadata(&back).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111);
+    assert!(partials(here.path()).is_empty());
+
+    // An empty file is a file.
+    let empty = here.path().join("empty");
+    std::fs::write(&empty, "").unwrap();
+    let to = format!("dev:{}/nothing", there.display());
+    ok(&served, &["cp", empty.to_str().unwrap(), &to]).await;
+    assert_eq!(std::fs::read(there.join("nothing")).unwrap(), b"");
+}
+
+#[tokio::test]
+async fn cp_never_puts_a_damaged_copy_in_place() {
+    let served = served(&[]).await;
+    running(&served).await;
+    let here = tempfile::tempdir().unwrap();
+    let there = served.guest.root().as_path().to_owned();
+    let from = here.path().join("data");
+    std::fs::write(&from, bytes(300 * 1024)).unwrap();
+    let to = there.join("data");
+    std::fs::write(&to, "old").unwrap();
+
+    // What an earlier copy left, damaged since.
+    let digest = ctl(
+        &served.config,
+        &["exec", "dev", "sha256sum", from.to_str().unwrap()],
+    )
+    .await;
+    let digest = text(&digest.stdout)[..16].to_owned();
+    let partial = there.join(format!(".data.{digest}.partial"));
+    std::fs::write(&partial, vec![0; 128 * 1024]).unwrap();
+
+    let arguments = [
+        "cp",
+        from.to_str().unwrap(),
+        &format!("dev:{}", to.display()),
+    ];
+    let output = ctl(&served.config, &arguments).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("isn't what was sent"));
+    assert_eq!(std::fs::read(&to).unwrap(), b"old");
+    assert!(partials(&there).is_empty());
+    ok(&served, &arguments).await;
+    assert!(std::fs::read(&to).unwrap() == bytes(300 * 1024));
+
+    for (from, to) in [("here", "there"), ("dev:/a", "dev:/b")] {
+        let refused = ctl(&served.config, &["cp", from, to]).await;
+        assert!(text(&refused.stderr).contains("one side is NAME:PATH"));
+    }
+    let dir = ctl(
+        &served.config,
+        &["cp", here.path().to_str().unwrap(), "dev:/tmp"],
+    )
+    .await;
+    assert!(text(&dir.stderr).contains("cp copies one file"));
 }

@@ -10,6 +10,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 - **The kernel spares environments.** If the host runs out of memory all the same, it kills a build first, then the host's other programs, and environments, the server and the worker last.
 - **The host's memory is shown.** What is kept for the host, promised to running environments and builds, and free for one more: on the host page, with `boxfacectl memory`, and at `GET /v1/memory`, for the admin.
 - **An environment says when it ran out of memory.** One whose VM the kernel killed for lack of memory is stopped with the cause `out_of_memory`, not `vm_lost`.
+- **Commands and files from the command line.** `boxfacectl exec` runs a command in an environment, with its output, exit code and, with `-i`, its input here. `boxfacectl cp` copies a file either way, goes on after a broken connection, and replaces the destination only once its checksum matches. Neither needs an SSH key.
 
 ### Changed
 
