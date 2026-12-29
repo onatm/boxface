@@ -129,6 +129,9 @@ export function Environment({ environment }: { environment: EnvironmentView }) {
   );
 }
 
+/** The port here for one in there. An ordinary user can't listen below 1024 here, so those move up: 22 to 8022. */
+const portHere = (port: number) => (port < 1024 ? port + 8000 : port);
+
 const WAYS = ["Terminal", "Editor over SSH", "One command"] as const;
 
 /** The commands that get in: one shown at a time, the terminal first. */
@@ -205,9 +208,12 @@ function Inside({
             <b className="mono key">{port.port}</b>
             <div className="grow">
               {port.program ? <span className="mono">{port.program}</span> : "A system service"}
-              <p className="small muted">Listening in {environment.name} only, until you forward it</p>
+              <p className="small muted">Listening in {environment.name} only, until you forward it to localhost:{portHere(port.port)}</p>
             </div>
-            <CopyCommand text={`boxfacectl connect ${environment.name} --forward ${port.port}`} label="Copy forward" />
+            <CopyCommand
+              text={`boxfacectl connect ${environment.name} --forward ${portHere(port.port) === port.port ? port.port : `${portHere(port.port)}:${port.port}`}`}
+              label="Copy forward"
+            />
           </div>
         ))}
     </div>
