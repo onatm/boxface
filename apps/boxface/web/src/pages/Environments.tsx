@@ -1,24 +1,22 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { Link } from "react-router";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import {
   api,
   type Capabilities,
   type CreateEnvironment,
   type EnvironmentView,
-  type ImageView,
-  type OperationView,
-  type ProfileHistory,
   type TemplateView,
 } from "../api";
 import { DEFAULT, MOVING, canStart, defaults, latestReady, profileOf, stateOf } from "../describe";
 import { Progress, useOperations } from "../operations";
-import { Dot, FromTerminal, Pending, Say, imageName, mib, shortImage, useAction } from "../ui";
+import { CopyCommand, Dot, FromTerminal, Pending, Say, mib, shortImage, useAction } from "../ui";
 import { useLoad } from "../useLoad";
+import { Environment } from "./Environment";
 import { FirstRun } from "./FirstRun";
 
 /** Everything the page reads: each profile's history too, to name the revision behind a drive. */
-export async function loadHome() {
+async function loadHome() {
   const [environments, images, templates, profiles, capabilities] = await Promise.all([
     api.environments(),
     api.images(),
@@ -36,7 +34,32 @@ export type Home = Awaited<ReturnType<typeof loadHome>>;
 export function Environments() {
   const [loaded, reload] = useLoad(loadHome);
   const operations = useOperations();
-  const [creating, setCreating] = useState(false);
+  const { name } = useParams();
+  const location = useLocation();
+  const creating = operations.of(location.state?.creating);
+  const [params] = useSearchParams();
+  const filter = params.get("state") ?? "All";
+  const [dialog, setDialog] = useState<"create" | "defaults" | null>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const modal = useRef<HTMLDialogElement>(null);
+  const [wide] = useState(() => window.matchMedia("(min-width: 64rem)"));
+  const [desktop, setDesktop] = useState(wide.matches);
+  useEffect(() => {
+    const resize = () => setDesktop(wide.matches);
+    wide.addEventListener("change", resize);
+    return () => wide.removeEventListener("change", resize);
+  }, [wide]);
+  useEffect(() => {
+    if (dialog) modal.current?.showModal();
+  }, [dialog]);
+
+  const ready = loaded.state === "loaded";
+  useEffect(() => {
+    if (name && ready) {
+      inspector.current?.focus({ preventScroll: true });
+      inspector.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [name, ready]);
 
   const moving =
     loaded.state === "loaded" &&
@@ -55,63 +78,97 @@ export function Environments() {
   const main = images.some((image) => image.aliases.includes("main"));
   const saved = defaults(templates);
 
-  if (environments.length === 0 && (!main || !saved)) return <FirstRun home={home} reload={reload} />;
+  if (!name && environments.length === 0 && (!main || !saved)) return <FirstRun home={home} reload={reload} />;
+
+  const visible = environments.filter((e) => filter === "All" || group(e) === filter);
+  const selected = name ? environments.find((e) => e.name === name) : desktop ? visible[0] : undefined;
+  const search = filter === "All" ? "" : `?state=${encodeURIComponent(filter)}`;
+  const close = () => setDialog(null);
 
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Environments</h1>
-          <p className="lead">Your VMs, each with its own data disk. Stopping one keeps everything.</p>
-        </div>
-        {!creating && (
-          <button className="primary" onClick={() => setCreating(true)}>
-            New environment
-          </button>
+        <h1>Environments</h1>
+        <button className="primary" onClick={() => setDialog(saved ? "create" : "defaults")}>
+          {saved ? "New environment" : "Set creation defaults"}
+        </button>
+      </div>
+      <div className="workspace">
+        {(desktop || !name) && (
+          <div className="stack">
+            <div className="card flush inventory">
+              <nav className="filters" aria-label="Filter environments">
+                {["All", "Running", "Stopped", "Failed", "In progress"].map((label) => {
+                  const count = label === "All" ? environments.length : environments.filter((e) => group(e) === label).length;
+                  if (!count && label !== "All" && label !== filter) return null;
+                  return (
+                    <Link key={label} to={label === "All" ? "/" : `/?state=${label}`} aria-current={filter === label}>
+                      {label} {count}
+                    </Link>
+                  );
+                })}
+              </nav>
+              {visible.length === 0 && (
+                <p className="muted">{environments.length ? "No matching environments." : "Create your first environment to get started."}</p>
+              )}
+              {visible.map((environment) => (
+                <Row
+                  key={environment.id}
+                  environment={environment}
+                  home={home}
+                  reload={reload}
+                  selected={selected === environment}
+                  search={search}
+                />
+              ))}
+            </div>
+            <div className="page-head allocation">
+              <Room environments={environments} capabilities={home.capabilities} />
+              <button className="link" onClick={() => setDialog("defaults")}>Creation defaults</button>
+            </div>
+            <details>
+              <summary>CLI reference</summary>
+              <FromTerminal commands={["boxfacectl list", "boxfacectl create NAME", "boxfacectl connect NAME"]} />
+            </details>
+          </div>
+        )}
+        {(selected || name) && (
+          <aside ref={inspector} tabIndex={-1} className="card stack inspector" aria-label="Environment details">
+            {!desktop && <Link to={`/${search}`}>← Back to environments</Link>}
+            {selected ? (
+              <Environment key={selected.id} environment={selected} home={home} reload={reload} />
+            ) : creating ? (
+              <Progress followed={creating} />
+            ) : (
+              <p className="muted">You have no environment named {name}, or it was deleted.</p>
+            )}
+          </aside>
         )}
       </div>
-      <Room environments={environments} capabilities={home.capabilities} />
-      {creating && <Create home={home} done={() => setCreating(false)} reload={reload} />}
-      {environments.length === 0 ? (
-        !creating && (
-          <div className="card empty">
-            <p>No environments yet.</p>
-            <button className="primary" onClick={() => setCreating(true)}>
-              Make your first
-            </button>
-          </div>
-        )
-      ) : (
-        <div className="card flush table-wrap">
-          <table className="list">
-            <thead>
-              <tr>
-                <th scope="col" style={{ width: "22%" }}>
-                  Name
-                </th>
-                <th scope="col" style={{ width: "32%" }}>
-                  State
-                </th>
-                <th scope="col" style={{ width: "30%" }}>
-                  Inside
-                </th>
-                <th scope="col" style={{ width: "16%" }}>
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {environments.map((environment) => (
-                <Row key={environment.id} environment={environment} home={home} reload={reload} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {dialog && (
+        <dialog ref={modal} className="card" onCancel={close} aria-label={dialog === "create" ? "New environment" : "Creation defaults"}>
+          {dialog === "create" ? (
+            <Create home={home} done={close} reload={reload} />
+          ) : (
+            <DefaultsForm
+              home={home}
+              saved={saved}
+              done={(changed) => {
+                close();
+                if (changed) reload();
+              }}
+            />
+          )}
+        </dialog>
       )}
-      <Defaults home={home} reload={reload} />
-      <FromTerminal commands={["boxfacectl list", "boxfacectl create NAME", "boxfacectl connect NAME"]} />
     </>
   );
+}
+
+function group(environment: EnvironmentView) {
+  if (MOVING.has(environment.observed.state)) return "In progress";
+  if (stateOf(environment).tone === "bad") return "Failed";
+  return environment.observed.state === "running" ? "Running" : "Stopped";
 }
 
 /** How much of the host's limits the caller's environments take. Limits not set aren't shown. */
@@ -126,29 +183,40 @@ function Room({ environments, capabilities }: { environments: EnvironmentView[];
   ].filter((row) => row.limit !== undefined);
   if (rows.length === 0) return null;
   return (
-    <section className="room" aria-label="Room on this host">
-      {rows.map(({ label, used, limit, unit }) => {
-        const share = limit ? Math.min(1, used / limit) : 0;
-        return (
-          <div key={label} className="card meter-card">
-            <span className="muted">{label}</span>
-            <strong>
-              {round(used)}
-              {unit} <span className="muted">of {round(limit ?? 0)}{unit}</span>
-            </strong>
-            <span className="meter-track">
-              <span className={share > 0.85 ? "meter-fill warn" : "meter-fill"} style={{ width: `${share * 100}%` }} />
-            </span>
-          </div>
-        );
-      })}
-    </section>
+    <details open={rows.some(({ used, limit }) => used > (limit ?? 0) * 0.85)}>
+      <summary>Allocation{limits.environments !== undefined && ` · ${environments.length} of ${limits.environments} environments`}</summary>
+      <div className="room">
+        {rows.map(({ label, used, limit, unit }) => {
+          const share = limit ? Math.min(1, used / limit) : 0;
+          return (
+            <div key={label} className="card meter-card">
+              <span className="muted">{label}</span>
+              <strong>
+                {round(used)}
+                {unit} <span className="muted">of {round(limit ?? 0)}{unit}</span>
+              </strong>
+              <span className="meter-track">
+                <span className={share > 0.85 ? "meter-fill warn" : "meter-fill"} style={{ width: `${share * 100}%` }} />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </details>
   );
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-function Row({ environment, home, reload }: { environment: EnvironmentView; home: Home; reload: () => void }) {
+function Row({ environment, home, reload, selected, search }: {
+  environment: EnvironmentView;
+  home: Home;
+  reload: () => void;
+  selected: boolean;
+  search: string;
+}) {
+  const profile = profileOf(environment.profile, home.histories);
+  const navigate = useNavigate();
   const operations = useOperations();
   const action = useAction();
   const { id, name } = environment;
@@ -157,133 +225,44 @@ function Row({ environment, home, reload }: { environment: EnvironmentView; home
   const running = environment.observed.state === "running";
   const busy = followed?.ended === "running" || MOVING.has(environment.observed.state);
 
-  /** Starts an operation; a refusal before it began is said here, a failure after by its progress. */
-  const begin = async (start: () => Promise<OperationView>) => {
+  const start = async () => {
     action.clear();
     let began = false;
     const result = await operations.start(async () => {
-      const operation = await start();
+      const operation = await api.start(id);
       began = true;
+      navigate(`/environments/${encodeURIComponent(name)}`);
       return operation;
     }, reload);
-    if (!result.ok && !began && result.error) action.fail(result.error);
+    if (!began && result.error) action.fail(result.error);
   };
 
   return (
-    <tr>
-      <th scope="row">
-        <Link className="name" to={`/environments/${encodeURIComponent(name)}`}>
-          {name}
-        </Link>
-        <div className="muted small">
-          {environment.vcpus} vCPU · {mib(environment.memory_mib)} · {environment.disk.size_gib} GiB
-        </div>
-      </th>
-      <td>
-        <div className={`state ${state.tone}`}>
-          <Dot tone={followed?.ended === "running" ? "moving" : state.tone} />
-          {state.title}
-        </div>
-        {followed ? (
-          <Progress followed={followed} />
-        ) : (
-          state.detail && <div className="muted small">{state.detail}</div>
-        )}
-        <Say said={action.said} />
-      </td>
-      <td>
-        <Inside environment={environment} images={home.images} histories={home.histories} />
-      </td>
-      <td className="actions">
-        {running && (
-          <button disabled={busy} onClick={() => void begin(() => api.stop(id))}>
-            Stop
-          </button>
-        )}
-        {canStart(environment) && (
-          <button disabled={busy} className={state.tone === "bad" ? "primary" : undefined} onClick={() => void begin(() => api.start(id))}>
-            Start
-          </button>
-        )}
-        <Link className="button" to={`/environments/${encodeURIComponent(name)}`}>
-          Open
-        </Link>
-      </td>
-    </tr>
-  );
-}
-
-/** What an environment holds: its image and profile, and whether new environments get newer ones. */
-export function Inside({
-  environment,
-  images,
-  histories,
-}: {
-  environment: EnvironmentView;
-  images: ImageView[];
-  histories: ProfileHistory[];
-}) {
-  const profile = profileOf(environment.profile, histories);
-  const main = images.find((image) => image.aliases.includes("main"));
-  return (
-    <>
-      <div>
-        {imageName(environment.image, images)} ·{" "}
-        {profile === null ? (
-          "no profile"
-        ) : (
-          <>
-            {profile.revision ? (
-              <Link to={`/profiles/${encodeURIComponent(profile.name)}`}>{profile.name}</Link>
-            ) : (
-              profile.name
-            )}
-            {profile.revision && ` r${profile.revision.number}`}
-          </>
-        )}
-      </div>
-      {main && environment.image !== main.id && (
-        <div className="warn small">main has moved on: new environments get the newer image.</div>
+    <div className={selected ? "vm selected" : "vm"}>
+      <Link className="name" to={`/environments/${encodeURIComponent(name)}${search}`} aria-current={selected}>
+        {name}
+        <span className="muted small">
+          {profile?.name ?? "No profile"} · {environment.vcpus} vCPU · {mib(environment.memory_mib)} RAM
+        </span>
+      </Link>
+      <span className={`state ${state.tone}`}>
+        <Dot tone={followed?.ended === "running" ? "moving" : state.tone} />
+        {state.title}
+      </span>
+      {!busy && running && <CopyCommand text={`boxfacectl connect ${name}`} label="Copy command" />}
+      {!busy && canStart(environment) && (
+        <button onClick={() => void start()}>
+          {state.tone === "bad" ? "Retry" : "Start"}
+        </button>
       )}
-      {profile?.newer && (
-        <div className="warn small">
-          r{profile.newer.number} is ready: new environments get it.
-        </div>
-      )}
-    </>
-  );
-}
-
-/** What a new environment gets, in one line, and changing it. */
-function Defaults({ home, reload }: { home: Home; reload: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const saved = defaults(home.templates);
-  return (
-    <section className="card defaults">
-      {!editing ? (
-        <>
-          <div>
-            <div className="label">New environments get</div>
-            <div>{saved ? gets(saved, home) : "Nothing yet: save the defaults first."}</div>
-          </div>
-          <button onClick={() => setEditing(true)}>Change the defaults</button>
-        </>
-      ) : (
-        <DefaultsForm
-          home={home}
-          saved={saved}
-          done={(changed) => {
-            setEditing(false);
-            if (changed) reload();
-          }}
-        />
-      )}
-    </section>
+      {followed && !selected && <Progress followed={followed} />}
+      <Say said={action.said} />
+    </div>
   );
 }
 
 /** A template in a sentence: image, profile with the revision it gives now, and sizes. */
-export function gets(template: TemplateView, home: Pick<Home, "images" | "histories">): string {
+function gets(template: TemplateView, home: Pick<Home, "images" | "histories">): string {
   const parts: string[] = [];
   if (template.image) {
     const alias = home.images.some((i) => i.aliases.includes(template.image ?? ""));
@@ -303,7 +282,7 @@ export function gets(template: TemplateView, home: Pick<Home, "images" | "histor
 }
 
 /** The `default` template, as a form: what `boxfacectl create NAME` and this page use. */
-export function DefaultsForm({
+function DefaultsForm({
   home,
   saved,
   done,
@@ -333,7 +312,7 @@ export function DefaultsForm({
 
   return (
     <form className="stack wide" onSubmit={(event) => void submit(event)}>
-      <div className="label">New environments get</div>
+      <h2>Creation defaults</h2>
       <div className="row">
         <label>
           System
@@ -405,6 +384,8 @@ export function DefaultsForm({
 function Create({ home, done, reload }: { home: Home; done: () => void; reload: () => void }) {
   const operations = useOperations();
   const action = useAction();
+  const navigate = useNavigate();
+  const [submitting, setSubmitting] = useState(false);
   const [changing, setChanging] = useState(false);
   const saved = defaults(home.templates);
 
@@ -424,38 +405,41 @@ function Create({ home, done, reload }: { home: Home; done: () => void; reload: 
       }
     }
     action.clear();
-    const result = await operations.start(() => api.create(body), reload);
-    if (result.ok) done();
-    else if (result.error) action.fail(result.error);
+    setSubmitting(true);
+    const result = await operations.start(async () => {
+      const operation = await api.create(body);
+      done();
+      navigate(`/environments/${encodeURIComponent(body.name)}`, { state: { creating: operation.environment } });
+      return operation;
+    }, reload);
+    if (result.error) {
+      setSubmitting(false);
+      action.fail(result.error);
+    }
   };
 
   const ready = home.histories.filter((h) => latestReady(h));
   return (
-    <form className="card stack wide" onSubmit={(event) => void submit(event)} autoComplete="off">
+    <form className="stack wide" onSubmit={(event) => void submit(event)} autoComplete="off">
       <h2>New environment</h2>
-      <div className="inline-form">
+      <label>
+        Name
         <input
+          autoFocus
           name="name"
           required
           pattern="[a-z][a-z0-9\-]*"
           maxLength={63}
           placeholder="name, such as dev"
-          aria-label="Name"
           spellCheck={false}
           className="mono"
         />
-        <button className="primary" disabled={!saved}>
-          Create
-        </button>
-        <button type="button" onClick={done}>
-          Cancel
-        </button>
-      </div>
+      </label>
       <p className="muted">
-        {saved ? <>It gets {gets(saved, home)}. </> : <>Save the defaults below first. </>}
+        {saved ? <>It gets {gets(saved, home)}. </> : <>Save the creation defaults first. </>}
         {saved && !changing && (
           <button type="button" className="link" onClick={() => setChanging(true)}>
-            Change for this one
+            Customize this environment
           </button>
         )}
       </p>
@@ -485,6 +469,10 @@ function Create({ home, done, reload }: { home: Home; done: () => void; reload: 
           </label>
         </div>
       )}
+      <div className="buttons">
+        <button className="primary" disabled={!saved || submitting}>Create and start</button>
+        <button type="button" onClick={done}>Cancel</button>
+      </div>
       <Say said={action.said} />
     </form>
   );

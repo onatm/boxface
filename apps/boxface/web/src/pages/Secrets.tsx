@@ -55,7 +55,10 @@ export function Secrets() {
           never shown again, here or anywhere.
         </p>
       </div>
-      <Add added={reload} />
+      <details className="card" open={secrets.state === "loaded" && secrets.value.length === 0}>
+        <summary>New secret</summary>
+        <Add added={reload} />
+      </details>
       <Pending loaded={secrets} />
       {secrets.state === "loaded" && secrets.value.length === 0 && <p className="card empty">No secrets yet.</p>}
       {secrets.state === "loaded" && secrets.value.length > 0 && (
@@ -121,7 +124,7 @@ function Add({ added }: { added: () => void }) {
     }
   };
   return (
-    <form className="card add-secret" onSubmit={(event) => void submit(event)} autoComplete="off">
+    <form className="add-secret section" onSubmit={(event) => void submit(event)} autoComplete="off">
       <label>
         Variable
         <input name="variable" required maxLength={128} pattern="[A-Z_][A-Z0-9_]*" spellCheck={false} placeholder="GH_TOKEN" className="mono" />
@@ -209,7 +212,7 @@ function Row({ secret, changed }: { secret: SecretView; changed: () => void }) {
         {editing === null && (
           <>
             <button onClick={() => setEditing("value")}>Replace value</button>
-            <button onClick={() => setEditing("scope")}>Given to…</button>
+            <button onClick={() => setEditing("scope")}>Edit scope</button>
             <button className="danger" aria-label={`Remove ${variable}`} onClick={() => setEditing("remove")}>
               Remove
             </button>

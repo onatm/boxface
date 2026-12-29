@@ -1,53 +1,19 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { api, type Disposal, type EnvironmentView, type OperationView } from "../api";
 import { MOVING, canStart, changes, packagesOf, profileOf, stateOf } from "../describe";
 import { Progress, useOperations } from "../operations";
-import { Command, Dot, Pending, Say, ago, day, imageLine, mib, shortImage, useAction } from "../ui";
+import { Command, CopyCommand, Dot, Say, ago, day, imageLine, mib, shortImage, useAction } from "../ui";
 import { useLoad } from "../useLoad";
-import { type Home, loadHome } from "./Environments";
+import type { Home } from "./Environments";
 
 /** One environment: how to get in, what it holds, its size, and starting, stopping or deleting it. */
-export function Environment() {
-  const name = useParams().name ?? "";
-  const [loaded, reload] = useLoad(loadHome);
-  const operations = useOperations();
-
-  const environment = loaded.state === "loaded" ? loaded.value.environments.find((e) => e.name === name) : undefined;
-  const moving =
-    environment !== undefined &&
-    (MOVING.has(environment.observed.state) || operations.of(environment.id)?.ended === "running");
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(reload, 2000);
-    return () => clearInterval(timer);
-  }, [moving, reload]);
-
-  if (loaded.state !== "loaded") return <Pending loaded={loaded} />;
-  if (!environment) {
-    return (
-      <>
-        <Crumbs name={name} />
-        <p className="muted">You have no environment named {name}, or it was deleted.</p>
-      </>
-    );
-  }
-  return <Loaded environment={environment} home={loaded.value} reload={reload} />;
-}
-
-function Crumbs({ name }: { name: string }) {
-  return (
-    <p className="crumbs">
-      <Link to="/">Environments</Link> / {name}
-    </p>
-  );
-}
-
-function Loaded({ environment, home, reload }: { environment: EnvironmentView; home: Home; reload: () => void }) {
+export function Environment({ environment, home, reload }: { environment: EnvironmentView; home: Home; reload: () => void }) {
   const operations = useOperations();
   const navigate = useNavigate();
   const action = useAction();
+  const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { id, name } = environment;
   const followed = operations.of(id);
@@ -69,37 +35,57 @@ function Loaded({ environment, home, reload }: { environment: EnvironmentView; h
 
   return (
     <>
-      <Crumbs name={name} />
-      <div className="page-head">
-        <div className="title-line">
-          <h1 className="mono">{name}</h1>
-          <span className={`pill ${followed?.ended === "running" ? "moving" : state.tone}`}>
-            <Dot tone={followed?.ended === "running" ? "moving" : state.tone} />
+      <div>
+        <div className="page-head">
+          <h2 className="mono">{name}</h2>
+          <span className={`state ${state.tone}`}>
+            <Dot tone={state.tone} />
             {state.title}
           </span>
         </div>
+        <p className="muted small">
+          {environment.vcpus} vCPU · {mib(environment.memory_mib)} RAM · {environment.disk.size_gib} GiB disk
+        </p>
+      </div>
+      {state.detail && !followed && <p className={state.tone === "bad" ? "said error" : "muted"}>{state.detail}</p>}
+      {followed && <Progress followed={followed} />}
+      <Say said={action.said} />
+      <GetIn environment={environment} />
+      <details className="section">
+        <summary>System and tools · created {day(environment.created_at)}</summary>
+        <Inside environment={environment} home={home} />
+      </details>
+      <div className="section">
+        {stopping && running && (
+          <div className="stack">
+            <p>Stop {name}? Running processes will end. Your data disk stays intact.</p>
+            <div className="buttons">
+              <button disabled={busy} onClick={() => void begin(() => api.stop(id)).then(() => setStopping(false))}>
+                Stop environment
+              </button>
+              <button onClick={() => setStopping(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
         <div className="buttons">
-          {running && (
-            <button disabled={busy} onClick={() => void begin(() => api.stop(id))}>
-              Stop
+          {running && !stopping && !deleting && (
+            <button disabled={busy} onClick={() => setStopping(true)}>
+              Stop…
             </button>
           )}
-          {canStart(environment) && (
+          {!deleting && canStart(environment) && (
             <button className="primary" disabled={busy} onClick={() => void begin(() => api.start(id))}>
-              Start
+              {state.tone === "bad" ? "Retry" : "Start"}
             </button>
           )}
-          {!deleting && (
+          {!deleting && !stopping && (
             <button className="danger" disabled={busy} onClick={() => setDeleting(true)}>
               Delete…
             </button>
           )}
         </div>
       </div>
-      {state.detail && !followed && <p className={state.tone === "bad" ? "said error" : "muted"}>{state.detail}</p>}
-      {followed && <Progress followed={followed} />}
-      <Say said={action.said} />
-      {deleting && (
+      {deleting && !busy && (
         <Delete
           environment={environment}
           cancel={() => setDeleting(false)}
@@ -111,24 +97,6 @@ function Loaded({ environment, home, reload }: { environment: EnvironmentView; h
           }
         />
       )}
-
-      <div className="split">
-        <GetIn environment={environment} />
-        <section className="card stack">
-          <h2>Size</h2>
-          <dl className="facts">
-            <dt>vCPUs</dt>
-            <dd>{environment.vcpus}</dd>
-            <dt>Memory</dt>
-            <dd>{mib(environment.memory_mib)}</dd>
-            <dt>Data disk</dt>
-            <dd>{environment.disk.size_gib} GiB</dd>
-            <dt>Made</dt>
-            <dd>{day(environment.created_at)}</dd>
-          </dl>
-        </section>
-      </div>
-      <Inside environment={environment} home={home} />
     </>
   );
 }
@@ -148,57 +116,49 @@ function GetIn({ environment }: { environment: EnvironmentView }) {
   }, [running, reload]);
 
   return (
-    <section className="card stack">
-      <h2>Get in</h2>
+    <section className="section stack">
       <div className="stack tight">
-        <div className="label">Terminal</div>
+        <strong>Connect from your terminal</strong>
         <Command text={`boxfacectl connect ${name}`} />
-        <p className="hint">{running ? "Attaches to its terminal." : "Starts it, then attaches to its terminal."}</p>
+        {!running && <p className="hint">Starts the VM, then attaches to its terminal.</p>}
+        {inside.state === "failed" && <p role="alert" className="said error">{inside.error.message}</p>}
         {inside.state === "loaded" && inside.value && inside.value.terminals.length > 0 && (
-          <ul className="lines">
-            {inside.value.terminals.map((terminal) => (
-              <Terminal key={terminal.name} environment={id} terminal={terminal} closed={reload} />
-            ))}
-          </ul>
+          <div className="section">
+            <strong>Terminals</strong>
+            <ul className="lines">
+              {inside.value.terminals.map((terminal) => (
+                <Terminal key={terminal.name} environment={id} terminal={terminal} closed={reload} />
+              ))}
+            </ul>
+          </div>
         )}
       </div>
       {running && (
         <div className="stack tight">
-          <div className="label">Listening inside it</div>
-          {inside.state === "loaded" && inside.value && inside.value.ports.length === 0 && (
-            <p className="muted">Nothing listens yet.</p>
-          )}
-          {inside.state === "loaded" && inside.value && inside.value.ports.length > 0 && (
-            <>
-              <ul className="ports">
-                {[...inside.value.ports]
-                  .sort((a, b) => Number(!a.program) - Number(!b.program) || a.port - b.port)
-                  .map((port) => (
-                    <li key={`${port.address}:${port.port}`}>
-                      <span className="mono strong">{port.port}</span>{" "}
-                      <span className="muted">{port.program ?? "a system service"}</span>
-                    </li>
-                  ))}
-              </ul>
-              <p className="hint">
-                Reach one from your computer with{" "}
-                <code>
-                  boxfacectl connect {name} --forward {inside.value.ports.find((p) => p.program)?.port ?? "PORT"}
-                </code>
-                .
-              </p>
-            </>
+          <strong className="section">Listening ports</strong>
+          {inside.state === "loaded" && inside.value && (
+            <ul className="lines">
+              {inside.value.ports.length === 0 && <li className="muted">No listening ports</li>}
+              {[...inside.value.ports]
+                .sort((a, b) => Number(!a.program) - Number(!b.program) || a.port - b.port)
+                .map((port) => (
+                  <li key={`${port.address}:${port.port}`}>
+                    <span><code>{port.port}</code> · {port.program ?? "System service"}</span>
+                    <CopyCommand text={`boxfacectl connect ${name} --forward ${port.port}`} label="Copy forward command" />
+                  </li>
+                ))}
+            </ul>
           )}
         </div>
       )}
-      <div className="stack tight">
-        <div className="label">SSH, for editors and file copies</div>
+      <details>
+        <summary>SSH for editors and file transfers</summary>
         <Command text={`ssh ${name}.boxface`} />
         <p className="hint">
           Once, on your computer: <code>boxfacectl ssh-config --user dev &gt; ~/.ssh/boxface</code>, with{" "}
           <code>Include ~/.ssh/boxface</code> in <code>~/.ssh/config</code>. The user is the image's.
         </p>
-      </div>
+      </details>
     </section>
   );
 }
@@ -254,47 +214,44 @@ function Inside({ environment, home }: { environment: EnvironmentView; home: Hom
   const main = home.images.find((image) => image.aliases.includes("main"));
   const packages = profile?.revision ? packagesOf(profile.revision.spec) : null;
   return (
-    <section className="card stack">
-      <h2>What's inside</h2>
-      <div className="split even">
-        <div className="stack tight">
-          <div className="label">System</div>
-          <div>{imageLine(environment.image, home.images)}</div>
-          <div className="mono muted small">{shortImage(environment.image)}</div>
-          {main && environment.image !== main.id && (
-            <p className="warn small">main has moved on to a newer image. This environment keeps its own.</p>
-          )}
-        </div>
-        <div className="stack tight">
-          <div className="label">Tools</div>
-          {profile === null && <p className="muted">No profile: the system alone.</p>}
-          {profile && !profile.revision && <p className="muted">From a profile that was removed.</p>}
-          {profile?.revision && (
-            <>
-              <div>
-                <Link to={`/profiles/${encodeURIComponent(profile.name)}`}>{profile.name}</Link>, revision{" "}
-                {profile.revision.number}
+    <section className="stack">
+      <div className="stack tight">
+        <div className="label">System</div>
+        <div>{imageLine(environment.image, home.images)}</div>
+        <div className="mono muted small">{shortImage(environment.image)}</div>
+        {main && environment.image !== main.id && (
+          <p className="warn small">main has moved on to a newer image. This environment keeps its own.</p>
+        )}
+      </div>
+      <div className="stack tight">
+        <div className="label">Tools</div>
+        {profile === null && <p className="muted">No profile: the system alone.</p>}
+        {profile && !profile.revision && <p className="muted">From a profile that was removed.</p>}
+        {profile?.revision && (
+          <>
+            <div>
+              <Link to={`/profiles/${encodeURIComponent(profile.name)}`}>{profile.name}</Link>, revision{" "}
+              {profile.revision.number}
+            </div>
+            {packages ? (
+              <div className="chips">
+                {packages.map((p) => (
+                  <span key={p} className="chip">
+                    {p}
+                  </span>
+                ))}
               </div>
-              {packages ? (
-                <div className="chips">
-                  {packages.map((p) => (
-                    <span key={p} className="chip">
-                      {p}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="muted">A Home Manager module.</p>
-              )}
-              {profile.newer && (
-                <p className="warn small">
-                  Revision {profile.newer.number} is ready: {changes(profile.revision.spec, profile.newer.spec) || "a rebuild"}.
-                  New environments get it.
-                </p>
-              )}
-            </>
-          )}
-        </div>
+            ) : (
+              <p className="muted">A Home Manager module.</p>
+            )}
+            {profile.newer && (
+              <p className="warn small">
+                Revision {profile.newer.number} is ready: {changes(profile.revision.spec, profile.newer.spec) || "a rebuild"}.
+                New environments get it.
+              </p>
+            )}
+          </>
+        )}
       </div>
     </section>
   );
