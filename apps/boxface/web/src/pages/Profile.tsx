@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { type BuildView, type ProfileSpec, type RevisionView, api } from "../api";
 import { DEFAULT, changes, defaults, latestReady, packagesOf, profileOf } from "../describe";
-import { Badge, FromTerminal, Pending, Say, ago, day, useAction } from "../ui";
+import { Dialog, FromTerminal, Pending, Say, Segments, ago, bytes, day, useAction } from "../ui";
 import { useLoad } from "../useLoad";
 
 /** Packages often added, offered as one click each. */
@@ -25,23 +25,23 @@ export const SUGGESTED = [
 ];
 
 /** Packages nixpkgs calls unfree, among those offered. */
-const UNFREE = new Set(["claude-code", "codex"]);
+export const UNFREE = new Set(["claude-code", "codex"]);
 
 const BUILDING = new Set(["pending", "building"]);
 
-/** A build's state in a few words. */
-export function BuildState({ build }: { build: BuildView }) {
+/** A build's state in a word. */
+export function buildWords(build: BuildView): string {
   switch (build.state) {
     case "ready":
-      return <Badge kind="ok">Ready, {build.closure_mib} MiB</Badge>;
+      return "Ready";
     case "failed":
-      return <Badge kind="warn">Failed</Badge>;
+      return "Failed";
     case "pending":
-      return <Badge>{build.waiting ? "Waiting" : "Queued"}</Badge>;
+      return build.waiting ? "Waiting" : "Queued";
     case "building":
-      return <Badge kind="main">Building</Badge>;
+      return "Building";
     case "pruned":
-      return <Badge>Pruned</Badge>;
+      return "Pruned";
   }
 }
 
@@ -61,7 +61,7 @@ async function load(name: string) {
   return { history, templates, environments };
 }
 
-/** One profile: a build in progress, its tools to change, who has which revision, and its revisions. */
+/** One profile: how its latest build stands, its tools to change, and its revisions with who has each. */
 export function Profile() {
   const name = useParams().name ?? "";
   const navigate = useNavigate();
@@ -85,21 +85,35 @@ export function Profile() {
     .map((environment) => ({ environment, of: profileOf(environment.profile, [history]) }))
     .filter(({ of }) => of?.revision);
 
+  const inProgress = latest !== undefined && BUILDING.has(latest.build.state);
+  const gets = inDefaults
+    ? ready
+      ? `New environments get revision ${ready.number}${inProgress ? " until it is done" : ""}.`
+      : "New environments get it once a revision builds."
+    : "New environments don't get it.";
   return (
     <>
-      <p className="crumbs">
-        <Link to="/profiles">Profiles</Link> / {name}
-      </p>
-      <div className="page-head">
-        <div>
-          <h1>{name}</h1>
-          <p className="lead">
-            The tools and dotfiles in an environment's home. New environments get the latest revision that built.
+      <div className="line">
+        <div className="col tight grow">
+          <Link className="small" to="/profiles">
+            Profiles
+          </Link>
+          <h1 className="name">
+            <span className="mono">{name}</span>{" "}
+            {latest === undefined
+              ? "has no revisions"
+              : inProgress
+                ? `is building revision ${latest.number}`
+                : latest.build.state === "failed"
+                  ? `failed to build revision ${latest.number}`
+                  : `is ready, at revision ${latest.number}`}
+          </h1>
+          <p className="muted">
+            {gets}
+            {latest?.build.state === "ready" && ` ${bytes(latest.build.closure_mib * 1024 ** 2)}.`}
           </p>
         </div>
-        {inDefaults ? (
-          <span className="muted">In the defaults for new environments</span>
-        ) : (
+        {!inDefaults && (
           <button onClick={() => void action.run(() => putInDefaults(name)).then((ok) => ok && reload())}>
             Use for new environments
           </button>
@@ -107,293 +121,285 @@ export function Profile() {
       </div>
       <Say said={action.said} />
 
-      {latest && BUILDING.has(latest.build.state) && (
-        <section className="card stack building">
-          <div className="title-line">
-            <h2>Revision {latest.number} is building</h2>
-            <span className="muted">for {ago(latest.created_at)}</span>
-            <span className="mono small">{changes(previous?.spec, latest.spec)}</span>
-          </div>
-          {latest.build.state === "pending" && latest.build.waiting && (
-            <p className="said error">Waiting: {latest.build.waiting}</p>
-          )}
-          <p className="hint">You can leave this page: the build goes on, and Profiles shows when it ends.</p>
+      {latest && inProgress && (
+        <section className="col tight">
+          <p>
+            {latest.build.state === "building" ? `Building for ${ago(latest.created_at)}` : buildWords(latest.build)}:{" "}
+            <span className="mono small">{changes(previous?.spec, latest.spec) || "a rebuild"}</span>
+          </p>
+          {latest.build.state === "pending" && latest.build.waiting && <p className="warn">{latest.build.waiting}</p>}
+          <p className="small muted">You can leave this page. The build goes on, and Profiles shows when it ends.</p>
         </section>
       )}
       {latest?.build.state === "failed" && (
-        <section className="card stack failed">
-          <h2>Revision {latest.number} failed to build</h2>
+        <section className="col tight">
           <p className="said error">{latest.build.error}</p>
-          <p className="hint">
-            {ready ? `New environments still get revision ${ready.number}. ` : ""}Change the tools below and save to try
-            again.
-          </p>
           <pre className="log">{latest.build.log_tail}</pre>
+          <p className="small muted">Change the tools below and save to try again.</p>
         </section>
       )}
 
-      <div className="split">
-        {latest && <Editor name={name} spec={latest.spec} saved={reload} />}
-        <section className="card stack">
-          <h2>Who has which</h2>
-          <dl className="facts">
-            <dt>New environments</dt>
-            <dd>{inDefaults ? (ready ? `r${ready.number}` : "none built yet") : "not in the defaults"}</dd>
-            {having.map(({ environment, of }) => (
-              <div key={environment.id} className="contents">
-                <dt>
-                  <Link className="mono" to={`/environments/${encodeURIComponent(environment.name)}`}>
-                    {environment.name}
-                  </Link>
-                </dt>
-                <dd className={of?.newer ? "warn" : undefined}>r{of?.revision?.number}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="hint">
-            {having.length === 0
-              ? "No environment of yours has it."
-              : "An environment keeps the revision it was made with."}
-          </p>
-        </section>
-      </div>
+      {latest && inProgress && (
+        <details>
+          <summary>Change it again</summary>
+          <Editor key={latest.number} name={name} latest={latest} saved={reload} />
+        </details>
+      )}
+      {latest && !inProgress && <Editor key={latest.number} name={name} latest={latest} saved={reload} />}
 
-      <section className="card stack">
+      <section className="col">
         <h2>Revisions</h2>
-        <ul className="revisions">
-          {history.revisions.map((revision, i) => (
-            <Revision key={revision.number} revision={revision} before={history.revisions[i + 1]} />
-          ))}
-        </ul>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Revision</th>
+                <th scope="col">Change</th>
+                <th scope="col">Build</th>
+                <th scope="col">Used by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.revisions.map((revision, i) => (
+                <tr key={revision.number}>
+                  <th scope="row" className="mono">
+                    {revision.number}
+                  </th>
+                  <td>
+                    <Revision revision={revision} before={history.revisions[i + 1]} />
+                  </td>
+                  <td>
+                    <span className={revision.build.state === "failed" ? "bad" : undefined}>{buildWords(revision.build)}</span>
+                    <span className="muted"> · {day(revision.created_at)}</span>
+                  </td>
+                  <td>
+                    {inDefaults && ready === revision && <p>New environments</p>}
+                    {having
+                      .filter(({ of }) => of?.revision === revision)
+                      .map(({ environment }) => (
+                        <p key={environment.id}>
+                          <Link to={`/environments/${encodeURIComponent(environment.name)}`}>{environment.name}</Link>
+                        </p>
+                      ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="small muted">An environment keeps the revision it was made with.</p>
       </section>
 
-      <div className="buttons">
-        {!removing ? (
-          <button className="danger" onClick={() => setRemoving(true)}>
-            Remove {name}…
-          </button>
-        ) : (
-          <>
-            <button
-              className="danger"
-              onClick={() =>
-                void action.run(() => api.removeProfile(name)).then((ok) => (ok ? navigate("/profiles") : setRemoving(false)))
-              }
-            >
-              Remove {name} and its revisions
-            </button>
-            <button onClick={() => setRemoving(false)}>Cancel</button>
-          </>
-        )}
-      </div>
-      {removing && <p className="hint">Environments made with it keep their tools.</p>}
       <FromTerminal commands={[`boxfacectl profile show ${name}`, `boxfacectl profile save ${name} --package NAME`]} />
+      <div className="line">
+        <p className="small muted grow">Environments made with it keep their tools once it is removed.</p>
+        <button className="danger" onClick={() => setRemoving(true)}>
+          Remove {name}…
+        </button>
+      </div>
+      {removing && (
+        <Dialog label={`Remove ${name}`} close={() => setRemoving(false)}>
+          <div className="col loose">
+            <h1>Remove {name}?</h1>
+            <p>Its revisions go with it. Environments made with it keep their tools.</p>
+            <Say said={action.said} />
+            <div className="line">
+              <button
+                className="danger"
+                disabled={action.busy}
+                onClick={() => void action.run(() => api.removeProfile(name)).then((ok) => ok && navigate("/profiles"))}
+              >
+                Remove {name}
+              </button>
+              <button onClick={() => setRemoving(false)}>Cancel</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }
 
+/** What a revision changed, opening to all it holds and its log. */
 function Revision({ revision, before }: { revision: RevisionView; before: RevisionView | undefined }) {
   const { build } = revision;
   const log = build.state === "ready" || build.state === "failed" ? build.log_tail : null;
   const commit = build.state === "ready" || build.state === "failed" ? build.dotfiles_commit : null;
-  const changed = changes(before?.spec, revision.spec);
   return (
-    <li>
-      <details>
-        <summary>
-          <strong>r{revision.number}</strong> <span className="mono small">{changed || "rebuilt"}</span>
-          <span className="spacer" />
-          <BuildState build={build} /> <span className="muted small">{day(revision.created_at)}</span>
-        </summary>
-        <div className="stack tight">
-          {build.state === "failed" && <p className="said error">{build.error}</p>}
-          {build.state === "pruned" && (
-            <p className="hint">Its drive was pruned: a newer revision replaced it, and nothing uses it.</p>
-          )}
-          {packagesOf(revision.spec) ? (
-            <p className="mono small">{packagesOf(revision.spec)?.join(" ")}</p>
-          ) : (
-            "module" in revision.spec.home && <pre className="log">{revision.spec.home.module}</pre>
-          )}
-          {revision.spec.dotfiles && (
-            <p className="small">
-              Dotfiles: <span className="mono">{revision.spec.dotfiles.repository}</span>
-              {revision.spec.dotfiles.reference && <> at {revision.spec.dotfiles.reference}</>}
-              {commit && <> ({commit.slice(0, 12)})</>}
-            </p>
-          )}
-          {log && <pre className="log">{log}</pre>}
-        </div>
-      </details>
-    </li>
+    <details>
+      <summary className="mono small">{changes(before?.spec, revision.spec) || "Rebuilt"}</summary>
+      <div className="col tight">
+        {build.state === "failed" && <p className="said error">{build.error}</p>}
+        {build.state === "pruned" && (
+          <p className="small muted">Its drive was pruned: a newer revision replaced it, and nothing uses it.</p>
+        )}
+        {packagesOf(revision.spec) ? (
+          <p className="mono small">{packagesOf(revision.spec)?.join(" ")}</p>
+        ) : (
+          "module" in revision.spec.home && <pre className="log">{revision.spec.home.module}</pre>
+        )}
+        {revision.spec.dotfiles && (
+          <p className="small">
+            Dotfiles: <span className="mono">{revision.spec.dotfiles.repository}</span>
+            {revision.spec.dotfiles.reference && <> at {revision.spec.dotfiles.reference}</>}
+            {commit && <> ({commit.slice(0, 12)})</>}
+          </p>
+        )}
+        {log && <pre className="log">{log}</pre>}
+      </div>
+    </details>
   );
 }
 
+/** The packages often added and those listed already, each in or out at a press. */
+export function PackageChips({ packages, change }: { packages: string[]; change: (packages: string[]) => void }) {
+  // Those listed at first stay shown once pressed out, so a slip is undone in place.
+  const [listed] = useState(packages);
+  const all = [...new Set([...listed, ...packages, ...SUGGESTED])];
+  return (
+    <div className="chips" role="group" aria-label="Tools">
+      {all.map((name) => {
+        const on = packages.includes(name);
+        return (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={on}
+            onClick={() => change(on ? packages.filter((p) => p !== name) : [...packages, name])}
+          >
+            {name}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const HOMES = ["Packages", "Home Manager module"] as const;
+
 /**
- * A profile's tools as chips to remove and a field to add to, or a Home Manager module; whether
- * unfree packages may build; dotfiles. Saving makes a new revision, which builds at once.
+ * A profile's tools as chips in or out, with a field for the rest of nixpkgs, or a Home Manager
+ * module; whether unfree packages may build; dotfiles. Saving makes a new revision, which builds
+ * at once.
  */
 export function Editor({
   name,
-  spec,
+  latest,
   saved,
   cancel,
 }: {
   name?: string;
-  spec?: ProfileSpec;
+  latest?: RevisionView;
   saved: (name: string) => void;
   cancel?: () => void;
 }) {
+  const spec = latest?.spec;
   const action = useAction();
-  const [mode, setMode] = useState<"packages" | "module">(spec && "module" in spec.home ? "module" : "packages");
-  const [packages, setPackages] = useState<string[]>(spec && "packages" in spec.home ? spec.home.packages : []);
-  const [adding, setAdding] = useState("");
+  const [home, setHome] = useState<(typeof HOMES)[number]>(spec && "module" in spec.home ? "Home Manager module" : "Packages");
+  const [picked, setPicked] = useState<string[]>(spec && "packages" in spec.home ? spec.home.packages : []);
+  const [more, setMore] = useState("");
+  const [module, setModule] = useState(
+    spec && "module" in spec.home ? spec.home.module : "{ pkgs, ... }: {\n  home.packages = [ pkgs.ripgrep ];\n}\n",
+  );
   const [unfree, setUnfree] = useState(spec?.unfree === "allowed");
   const [dotfiles, setDotfiles] = useState(spec?.dotfiles !== undefined);
+  const [repository, setRepository] = useState(spec?.dotfiles?.repository ?? "");
+  const [reference, setReference] = useState(spec?.dotfiles?.reference ?? "");
 
-  const add = (text: string) => {
-    const more = text.split(/\s+/).filter((p) => p !== "" && !packages.includes(p));
-    if (more.length > 0) setPackages((list) => [...list, ...more]);
-    setAdding("");
+  const packages = [...new Set([...picked, ...more.split(/\s+/).filter((p) => p !== "")])];
+  const next: ProfileSpec = {
+    home: home === "Packages" ? { packages } : { module },
+    unfree: unfree ? "allowed" : "refused",
   };
+  if (dotfiles) {
+    next.dotfiles = { repository: repository.trim() };
+    if (reference.trim() !== "") next.dotfiles.reference = reference.trim();
+  }
+  const changed = spec ? changes(spec, next) : "";
+  const same = spec !== undefined && changed === "" && JSON.stringify(spec.home) === JSON.stringify(next.home);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const profile = name ?? String(form.get("name"));
-    const listed = adding.trim() === "" ? packages : [...packages, ...adding.split(/\s+/).filter((p) => p !== "")];
-    const saving: ProfileSpec = {
-      home: mode === "packages" ? { packages: listed } : { module: String(form.get("module")) },
-      unfree: unfree ? "allowed" : "refused",
-    };
-    const repository = String(form.get("repository") ?? "").trim();
-    if (dotfiles && repository !== "") {
-      const reference = String(form.get("reference") ?? "").trim();
-      saving.dotfiles = reference === "" ? { repository } : { repository, reference };
-    }
-    if (await action.run(() => api.saveProfile(profile, saving))) {
-      setAdding("");
-      saved(profile);
-    }
+    if (home === "Packages" && packages.length === 0) return action.fail("Pick at least one package.");
+    const profile = name ?? String(new FormData(event.currentTarget).get("name"));
+    if (await action.run(() => api.saveProfile(profile, next))) saved(profile);
   };
 
-  const unfreeListed = packages.filter((p) => UNFREE.has(p));
+  const unfreeListed = home === "Packages" ? packages.filter((p) => UNFREE.has(p)) : [];
   return (
-    <form className="card stack" onSubmit={(event) => void submit(event)} autoComplete="off">
-      <div className="title-line">
-        <h2>{name ? "Tools" : "New profile"}</h2>
-        <span className="spacer" />
-        <button type="button" className="link" onClick={() => setMode(mode === "packages" ? "module" : "packages")}>
-          {mode === "packages" ? "Use a Home Manager module instead" : "Use a list of packages instead"}
-        </button>
+    <form className="col loose" onSubmit={(event) => void submit(event)} autoComplete="off">
+      <div className="line">
+        <h2 className="grow">{name ? "Tools" : "New profile"}</h2>
+        <Segments label="Made of" options={HOMES} value={home} choose={setHome} />
       </div>
       {!name && (
         <label>
           Name
-          <input name="name" required spellCheck={false} placeholder="agents" className="mono" />
+          <input name="name" required spellCheck={false} placeholder="agents" autoFocus />
         </label>
       )}
-      {mode === "packages" ? (
+      {home === "Packages" ? (
         <>
-          {packages.length > 0 && (
-            <div className="chips">
-              {packages.map((p) => (
-                <span key={p} className="chip">
-                  {p}
-                  {UNFREE.has(p) && <span className="warn small"> unfree</span>}
-                  <button type="button" aria-label={`Remove ${p}`} onClick={() => setPackages((l) => l.filter((x) => x !== p))}>
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="inline-form">
-            <input
-              value={adding}
-              onChange={(event) => setAdding(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  add(adding);
-                }
-              }}
-              placeholder="A nixpkgs attribute, such as python3 or kubectl"
-              aria-label="Add a package"
-              spellCheck={false}
-            />
-            <button type="button" onClick={() => add(adding)}>
-              Add
-            </button>
-          </div>
-          <div className="chips">
-            <span className="muted small">Often added:</span>
-            {SUGGESTED.filter((p) => !packages.includes(p))
-              .slice(0, 8)
-              .map((p) => (
-                <button key={p} type="button" className="chip" onClick={() => add(p)}>
-                  + {p}
-                </button>
-              ))}
-          </div>
+          <PackageChips packages={picked} change={setPicked} />
+          <label>
+            Anything else in nixpkgs, the one this host pins
+            <input value={more} onChange={(event) => setMore(event.target.value)} placeholder="kubectl terraform" spellCheck={false} />
+          </label>
         </>
       ) : (
         <label>
-          A Home Manager module: its packages, the files it makes, such as <code>programs.git</code>, and session
-          variables reach the environment; activation scripts don't
-          <textarea
-            name="module"
-            className="code"
-            spellCheck={false}
-            required
-            defaultValue={
-              spec && "module" in spec.home ? spec.home.module : "{ pkgs, ... }: {\n  home.packages = [ pkgs.ripgrep ];\n}\n"
-            }
-          />
+          <span>
+            Its packages, the files it makes, such as <code>programs.git</code>, and session variables reach the
+            environment; activation scripts don't
+          </span>
+          <textarea required spellCheck={false} value={module} onChange={(event) => setModule(event.target.value)} />
         </label>
       )}
-      <label className="inline">
-        <input type="checkbox" checked={unfree} onChange={(event) => setUnfree(event.target.checked)} /> Allow unfree
-        packages
-        {unfreeListed.length > 0 && <span className="muted small">, as {unfreeListed.join(" and ")} need</span>}
-      </label>
-      {!unfree && unfreeListed.length > 0 && (
-        <p className="hint warn">{unfreeListed.join(" and ")} won't build unless unfree packages are allowed.</p>
-      )}
-      <label className="inline">
-        <input type="checkbox" checked={dotfiles} onChange={(event) => setDotfiles(event.target.checked)} /> Dotfiles
-        from a public repository
-      </label>
+      <div>
+        <label className="choice">
+          <input type="checkbox" checked={unfree} onChange={(event) => setUnfree(event.target.checked)} />
+          <span>
+            Allow unfree packages
+            {unfreeListed.length > 0 && (
+              <span className={unfree ? "small" : "small warn"}>{unfreeListed.join(" and ")} won't build without this.</span>
+            )}
+          </span>
+        </label>
+        <label className="choice">
+          <input type="checkbox" checked={dotfiles} onChange={(event) => setDotfiles(event.target.checked)} />
+          <span>Dotfiles from a public repository</span>
+        </label>
+      </div>
       {dotfiles && (
-        <div className="row">
+        <div className="fields">
           <label>
             Repository
             <input
-              name="repository"
-              spellCheck={false}
               required
+              spellCheck={false}
               placeholder="https://github.com/you/dotfiles"
-              defaultValue={spec?.dotfiles?.repository ?? ""}
+              value={repository}
+              onChange={(event) => setRepository(event.target.value)}
             />
           </label>
           <label>
             Branch, tag or commit
-            <input name="reference" spellCheck={false} placeholder="its default branch" defaultValue={spec?.dotfiles?.reference ?? ""} />
+            <input spellCheck={false} placeholder="its default branch" value={reference} onChange={(event) => setReference(event.target.value)} />
           </label>
         </div>
       )}
       <Say said={action.said} />
-      <div className="buttons">
-        <button className="primary" disabled={action.busy || (mode === "packages" && packages.length === 0 && adding.trim() === "")}>
-          {name ? "Save as a new revision" : "Save and build"}
+      <div className="line">
+        <button className="primary" disabled={action.busy}>
+          {!latest ? "Save and build" : same ? "Build again" : `Save and build revision ${latest.number + 1}`}
         </button>
         {cancel && (
           <button type="button" onClick={cancel}>
             Cancel
           </button>
         )}
+        {changed && <span className="small muted">{changed}</span>}
       </div>
-      <p className="hint">nixpkgs is the one this host pins. A revision builds as soon as it is saved.</p>
     </form>
   );
 }

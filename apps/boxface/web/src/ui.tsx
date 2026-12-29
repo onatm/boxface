@@ -1,6 +1,6 @@
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, type ImageView } from "./api";
+import { ApiError, type CallerView, type ImageView, type Via } from "./api";
 import type { Loaded } from "./useLoad";
 
 /** What was last said about one thing on a page: done, or why it failed and what to do next. */
@@ -80,26 +80,68 @@ export function Pending<T>({ loaded }: { loaded: Loaded<T> }) {
 
 export type Tone = "ok" | "moving" | "idle" | "bad";
 
-/** A state's dot. */
-export function Dot({ tone }: { tone: Tone }) {
-  return <span className={`dot ${tone}`} aria-hidden="true" />;
+/** A state's box: the logo's shape, always beside the state in words. */
+export function Box({ tone, large }: { tone: Tone; large?: boolean }) {
+  return <span className={large ? `box large ${tone}` : `box ${tone}`} aria-hidden="true" />;
 }
 
-export function Badge({ kind, children }: { kind?: "ok" | "warn" | "main"; children: ReactNode }) {
-  return <span className={kind ? `badge ${kind}` : "badge"}>{children}</span>;
-}
-
-/** A command to run, with a button that copies it. */
-export function Command({ text }: { text: string }) {
+/** A dialog over the page, open while it is rendered; Escape closes it. */
+export function Dialog({ label, close, children }: { label: string; close: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
   return (
-    <div className="command">
-      <code>{text}</code>
-      <CopyCommand text={text} />
+    <dialog
+      ref={dialog}
+      className="dialog"
+      aria-label={label}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+/** One choice of a few, shown side by side. */
+export function Segments<T extends string>({
+  label,
+  options,
+  value,
+  choose,
+}: {
+  label: string;
+  options: readonly T[];
+  value: T;
+  choose: (value: T) => void;
+}) {
+  return (
+    <div className="segments" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button key={option} type="button" aria-pressed={option === value} onClick={() => choose(option)}>
+          {option}
+        </button>
+      ))}
     </div>
   );
 }
 
-export function CopyCommand({ text, label = "Copy" }: { text: string; label?: string }) {
+/** A command to run, with a button that copies it. */
+export function Command({ text, primary = false }: { text: string; primary?: boolean }) {
+  return (
+    <div className="command">
+      <code>{text}</code>
+      <CopyCommand text={text} primary={primary} />
+    </div>
+  );
+}
+
+export function CopyCommand({ text, label = "Copy", primary = false }: { text: string; label?: string; primary?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -111,7 +153,7 @@ export function CopyCommand({ text, label = "Copy" }: { text: string; label?: st
     }
   };
   return (
-    <button type="button" title={text} aria-label={`Copy ${text}`} onClick={() => void copy()}>
+    <button type="button" className={primary ? "primary" : undefined} title={text} aria-label={`Copy ${text}`} onClick={() => void copy()}>
       <span aria-live="polite">{copied ? "Copied" : label}</span>
     </button>
   );
@@ -120,7 +162,7 @@ export function CopyCommand({ text, label = "Copy" }: { text: string; label?: st
 /** The same from a terminal: a quiet line of commands under what a page does. */
 export function FromTerminal({ commands }: { commands: string[] }) {
   return (
-    <p className="terminal-twin">
+    <p className="small muted">
       From a terminal:{" "}
       {commands.map((command, i) => (
         <span key={command}>
@@ -130,6 +172,15 @@ export function FromTerminal({ commands }: { commands: string[] }) {
       ))}
     </p>
   );
+}
+
+export function isAdmin(caller: CallerView): boolean {
+  return caller.authority === "admin";
+}
+
+/** How the caller came, in a few words. */
+export function came(via: Via): string {
+  return via.kind === "host" ? "from this host" : `over ${via.network}`;
 }
 
 export function bytes(n: number): string {
@@ -143,8 +194,25 @@ export function bytes(n: number): string {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
+/** GiB, with at most two places: what sizes and limits are said in. */
+export function gib(mib: number): number {
+  return Math.round((mib / 1024) * 100) / 100;
+}
+
 export function mib(n: number): string {
   return n % 1024 === 0 ? `${n / 1024} GiB` : `${n} MiB`;
+}
+
+/** Whether there is room for the rail beside a page; without it, the rail is a screen of its own. */
+export function useWide(): boolean {
+  const [query] = useState(() => window.matchMedia("(min-width: 44.01rem)"));
+  const [wide, setWide] = useState(query.matches);
+  useEffect(() => {
+    const change = () => setWide(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, [query]);
+  return wide;
 }
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });

@@ -3,18 +3,25 @@ import { useNavigate } from "react-router";
 
 import { api, type ProfileHistory } from "../api";
 import { DEFAULT, defaults, latestReady } from "../describe";
-import { isAdmin, useCaller } from "../Layout";
+import { type Home, useHome } from "../home";
+import { useCaller } from "../Layout";
 import { useOperations } from "../operations";
-import { Command, FromTerminal, Say, bytes, imageLine, useAction } from "../ui";
+import { Box, Command, FromTerminal, Say, type Tone, bytes, gib, imageLine, isAdmin, useAction } from "../ui";
 import { useLoad } from "../useLoad";
-import type { Home } from "./Environments";
-import { SUGGESTED } from "./Profile";
+import { PackageChips, UNFREE } from "./Profile";
+
+/** Whether there is an environment to make before there is anything to show. */
+export function needsSetup(home: Home): boolean {
+  const main = home.images.some((image) => image.aliases.includes("main"));
+  return home.environments.length === 0 && (!main || defaults(home.templates) === undefined);
+}
 
 /**
  * Before the first environment: what it needs, in order, done here. Each step says what it is
  * for; a step that is the admin's says so to anyone else.
  */
-export function FirstRun({ home, reload }: { home: Home; reload: () => void }) {
+export function FirstRun() {
+  const { home, reload } = useHome();
   const admin = isAdmin(useCaller());
   const main = home.images.find((image) => image.aliases.includes("main"));
   const saved = defaults(home.templates);
@@ -31,28 +38,27 @@ export function FirstRun({ home, reload }: { home: Home; reload: () => void }) {
     return () => clearInterval(timer);
   }, [building, reload]);
 
+  const tools = chosen ? latestReady(chosen) !== null : profile === null;
   return (
     <>
-      <div>
-        <h1>Your first environment</h1>
-        <p className="lead">
-          Choose a system, tools and resources once. Next time, you only need a name.
-        </p>
+      <div className="col tight">
+        <h1>Make your first environment</h1>
+        <p className="lead">Choose this once. After that, a name is enough.</p>
       </div>
-      <ol className="setup">
-        <Step number={1} done={main !== undefined} title="A system to boot">
+      <ol className="sheet">
+        <Step tone={main ? "ok" : "moving"} title="System">
           {main ? (
-            <p className="muted">{imageLine(main.id, home.images)}.</p>
+            <p className="muted">{imageLine(main.id, home.images)}. Ready to boot.</p>
           ) : admin ? (
             <Import reload={reload} />
           ) : (
             <p className="muted">The host's admin imports one first. There is nothing to do here until then.</p>
           )}
         </Step>
-        <Step number={2} done={chosen ? latestReady(chosen) !== null : profile === null} title="The tools in it">
+        <Step tone={tools ? "ok" : main ? "moving" : "idle"} title="Tools">
           <Tools histories={home.histories} profile={profile} choose={setProfile} reload={reload} />
         </Step>
-        <Step number={3} done={saved !== undefined} title="Its size, and a name">
+        <Step tone={main && tools ? "moving" : "idle"} title="Size and name">
           {main && <Finish home={home} profile={profile} chosen={chosen} reload={reload} />}
           {!main && <p className="muted">After the system.</p>}
         </Step>
@@ -61,16 +67,15 @@ export function FirstRun({ home, reload }: { home: Home; reload: () => void }) {
   );
 }
 
-function Step({ number, done, title, children }: { number: number; done: boolean; title: string; children: ReactNode }) {
+/** A step: solid once done, half for what to do now, an outline for later. */
+function Step({ tone, title, children }: { tone: Tone; title: string; children: ReactNode }) {
   return (
-    <li className="setup-step">
-      <span className={done ? "mark done" : "mark"} aria-hidden="true">
-        {done ? "✓" : number}
-      </span>
-      <div className="stack">
+    <li className="step">
+      <Box tone={tone} large />
+      <div className="col grow">
         <h2>
           {title}
-          <span className="visually-hidden">{done ? " (done)" : " (to do)"}</span>
+          <span className="visually-hidden">{tone === "ok" ? " (done)" : " (to do)"}</span>
         </h2>
         {children}
       </div>
@@ -85,7 +90,7 @@ function Import({ reload }: { reload: () => void }) {
   if (staged.state !== "loaded") return null;
   if (staged.value.length === 0) {
     return (
-      <div className="hint">
+      <div className="small muted">
         None is staged. On the host, build one and copy it into the worker's imports directory, then come back:
         <Command text="images/profile-images.sh" />
       </div>
@@ -93,11 +98,11 @@ function Import({ reload }: { reload: () => void }) {
   }
   return (
     <>
-      <p className="muted">Images carry no tools: those come next.</p>
-      {staged.value.map((s) => (
-        <div key={s.source} className="inline-form">
-          <span className="mono">{s.source}</span>
-          <span className="muted">{bytes(s.bytes)}</span>
+            {staged.value.map((s) => (
+        <div key={s.source} className="line">
+          <span className="grow">
+            <span className="mono">{s.source}</span> <span className="muted">{bytes(s.bytes)}</span>
+          </span>
           <button
             className="primary"
             disabled={action.busy}
@@ -135,6 +140,7 @@ function Tools({
   const [unfree, setUnfree] = useState(false);
   const action = useAction();
   const chosen = histories.find((h) => h.name === profile);
+  const unfreePicked = picked.filter((p) => UNFREE.has(p));
 
   if (chosen) {
     const latest = chosen.revisions[0];
@@ -156,9 +162,11 @@ function Tools({
             ))}
           </select>
         )}
-        <button className="link" type="button" onClick={() => choose(null)}>
-          No tools for now
-        </button>
+        <div>
+          <button className="link" type="button" onClick={() => choose(null)}>
+            No tools for now
+          </button>
+        </div>
       </>
     );
   }
@@ -174,14 +182,13 @@ function Tools({
     );
   }
 
-  const toggle = (name: string) =>
-    setPicked((list) => (list.includes(name) ? list.filter((p) => p !== name) : [...list, name]));
   const build = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const extra = String(new FormData(event.currentTarget).get("more") ?? "")
       .split(/\s+/)
       .filter((p) => p !== "");
     const packages = [...new Set([...picked, ...extra])];
+    if (packages.length === 0) return action.fail("Pick at least one, or go on with no tools.");
     const ok = await action.run(() =>
       api.saveProfile("tools", { home: { packages }, unfree: unfree ? "allowed" : "refused" }),
     );
@@ -192,29 +199,24 @@ function Tools({
   };
 
   return (
-    <form className="stack" onSubmit={(event) => void build(event)}>
-      <p className="muted">The system has none. Pick some: they build into a profile, tools, which you can change later.</p>
-      <div className="chips">
-        {SUGGESTED.map((name) => (
-          <label key={name} className={picked.includes(name) ? "chip on" : "chip"}>
-            <input type="checkbox" checked={picked.includes(name)} onChange={() => toggle(name)} />
-            {name}
-          </label>
-        ))}
-      </div>
-      <div className="inline-form">
-        <input name="more" placeholder="More nixpkgs attributes, separated by spaces" spellCheck={false} aria-label="More packages" />
-        <label className="inline">
-          <input type="checkbox" checked={unfree} onChange={(event) => setUnfree(event.target.checked)} /> Allow
-          unfree packages
-        </label>
-      </div>
-      {!unfree && picked.some((p) => ["claude-code", "codex"].includes(p)) && (
-        <p className="hint warn">claude-code and codex are unfree: allow unfree packages to build them.</p>
-      )}
+    <form className="col" onSubmit={(event) => void build(event)} autoComplete="off">
+      <PackageChips packages={picked} change={setPicked} />
+      <label>
+        Anything else in nixpkgs
+        <input name="more" placeholder="kubectl terraform" spellCheck={false} />
+      </label>
+      <label className="choice">
+        <input type="checkbox" checked={unfree} onChange={(event) => setUnfree(event.target.checked)} />
+        <span>
+          Allow unfree packages
+          {unfreePicked.length > 0 && (
+            <span className={unfree ? "small" : "small warn"}>{unfreePicked.join(" and ")} won't build without this.</span>
+          )}
+        </span>
+      </label>
       <Say said={action.said} />
-      <div className="buttons">
-        <button className="primary" disabled={action.busy || picked.length === 0}>
+      <div className="line">
+        <button className="primary" disabled={action.busy}>
           Build these tools
         </button>
         <button type="button" onClick={() => choose(null)}>
@@ -267,47 +269,40 @@ function Finish({
   };
 
   return (
-    <form className="stack" onSubmit={(event) => void submit(event)} autoComplete="off">
-      <p className="muted">Saved as the defaults every new environment starts from. Boxface picks none for you.</p>
-      <div className="row">
+    <form className="col" onSubmit={(event) => void submit(event)} autoComplete="off">
+      <div className="fields">
         <label>
-          vCPUs
-          <input name="vcpus" type="number" min={1} max={limits.vcpus} required defaultValue={saved?.vcpus} placeholder={limits.vcpus ? `up to ${limits.vcpus}` : undefined} />
+          {most("vCPUs", limits.vcpus)}
+          <input name="vcpus" type="number" min={1} max={limits.vcpus} required defaultValue={saved?.vcpus} />
         </label>
         <label>
-          Memory, GiB
+          {most("Memory, GiB", limits.memory_mib && gib(limits.memory_mib))}
           <input
             name="memory"
             type="number"
             min={0.25}
             step={0.25}
-            max={limits.memory_mib && limits.memory_mib / 1024}
+            max={limits.memory_mib && gib(limits.memory_mib)}
             required
-            defaultValue={saved?.memory_mib && saved.memory_mib / 1024}
-            placeholder={limits.memory_mib ? `up to ${limits.memory_mib / 1024}` : undefined}
+            defaultValue={saved?.memory_mib && gib(saved.memory_mib)}
           />
         </label>
         <label>
-          Disk, GiB
-          <input name="disk_gib" type="number" min={1} max={limits.disk_gib} required defaultValue={saved?.disk_gib} placeholder={limits.disk_gib ? `up to ${limits.disk_gib}` : undefined} />
+          {most("Disk, GiB", limits.disk_gib)}
+          <input name="disk_gib" type="number" min={1} max={limits.disk_gib} required defaultValue={saved?.disk_gib} />
+        </label>
+        <label>
+          Name
+          <input name="name" required pattern="[a-z][a-z0-9\-]*" maxLength={63} defaultValue="dev" spellCheck={false} />
         </label>
       </div>
-      <div className="inline-form">
-        <input
-          name="name"
-          required
-          pattern="[a-z][a-z0-9\-]*"
-          maxLength={63}
-          defaultValue="dev"
-          aria-label="Name"
-          spellCheck={false}
-          className="mono"
-        />
+      <p className="small muted">This becomes your default size.</p>
+      <div>
         <button className="primary" disabled={waiting || action.busy || profile === undefined}>
           Create and start
         </button>
       </div>
-      {waiting && <p className="hint">Create opens once its tools are built.</p>}
+      {waiting && <p className="small muted">You can create it once its tools are built. Fill this in meanwhile.</p>}
       <Say said={action.said} />
       <FromTerminal
         commands={[
@@ -318,4 +313,8 @@ function Finish({
       />
     </form>
   );
+}
+
+function most(name: string, limit: number | undefined): string {
+  return limit === undefined ? name : `${name}, up to ${limit}`;
 }

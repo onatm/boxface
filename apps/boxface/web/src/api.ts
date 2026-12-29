@@ -185,10 +185,20 @@ export interface MemoryView {
   builds_promised: number;
 }
 
+export interface LimitsView {
+  environments?: number;
+  vcpus?: number;
+  memory_mib?: number;
+  disk_gib?: number;
+}
+
 export interface Capabilities {
   version: string;
-  limits: { environments?: number; vcpus?: number; memory_mib?: number; disk_gib?: number };
+  limits: LimitsView;
 }
+
+/** What is in use across every owner, counted as the limits count it. */
+export type UsageView = Required<LimitsView>;
 
 export interface TerminalView {
   name: string;
@@ -246,6 +256,7 @@ export const api = {
   caller: () => call<CallerView>("GET", "/v1/caller"),
   access: () => call<AccessView>("GET", "/v1/access"),
   capabilities: () => call<Capabilities>("GET", "/v1/capabilities"),
+  usage: () => call<UsageView>("GET", "/v1/usage"),
   storage: () => call<StorageView>("GET", "/v1/storage"),
   memory: () => call<MemoryView>("GET", "/v1/memory"),
   clearBuildCache: () => call<void>("DELETE", "/v1/storage/build-cache"),

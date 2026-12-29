@@ -1,43 +1,15 @@
 import { type FormEvent, useState } from "react";
 
-import { api, type Scope, type SecretView } from "../api";
-import { FromTerminal, Pending, Say, day, useAction } from "../ui";
+import { type Scope, type SecretView, api } from "../api";
+import { Dialog, FromTerminal, Pending, Say, day, useAction } from "../ui";
 import { useLoad } from "../useLoad";
 
-/** The scope a form chose: every program, or only the commands typed, such as `gh git`. */
-function scopeOf(form: FormData): Scope {
-  if (form.get("given") === "everywhere") return "everywhere";
-  const commands = String(form.get("commands") ?? "")
-    .split(/\s+/)
-    .filter((command) => command !== "");
-  return { only: commands };
-}
+type Given = "everywhere" | "only" | null;
 
-/** Who gets a secret, always chosen: there is no default. */
-function Given({ scope, label }: { scope?: Scope; label: string }) {
-  const [given, setGiven] = useState(scope === undefined ? "" : scope === "everywhere" ? "everywhere" : "only");
-  return (
-    <span className="given">
-      <select name="given" required value={given} onChange={(event) => setGiven(event.target.value)} aria-label={`Who gets ${label}`}>
-        <option value="" disabled>
-          Choose
-        </option>
-        <option value="everywhere">Every program</option>
-        <option value="only">Only these commands</option>
-      </select>
-      {given === "only" && (
-        <input
-          name="commands"
-          required
-          defaultValue={scope && scope !== "everywhere" ? scope.only.join(" ") : ""}
-          aria-label={`Commands given ${label}`}
-          placeholder="gh git"
-          spellCheck={false}
-          className="mono"
-        />
-      )}
-    </span>
-  );
+/** The scope chosen: every program, or only the commands typed, such as `gh git`. */
+function scopeOf(given: Given, commands: string): Scope {
+  if (given === "everywhere") return "everywhere";
+  return { only: commands.split(/[\s,]+/).filter((command) => command !== "") };
 }
 
 /**
@@ -46,199 +18,235 @@ function Given({ scope, label }: { scope?: Scope; label: string }) {
  */
 export function Secrets() {
   const [secrets, reload] = useLoad(api.secrets);
+  const [asking, setAsking] = useState<SecretView | "new" | null>(null);
+  if (secrets.state !== "loaded") return <Pending loaded={secrets} />;
+  const saved = secrets.value;
+  const done = () => {
+    setAsking(null);
+    reload();
+  };
   return (
     <>
-      <div>
-        <h1>Secrets</h1>
-        <p className="lead">
-          Environment variables your programs get in every running environment. A value is sealed when saved and
-          never shown again, here or anywhere.
-        </p>
+      <div className="line">
+        <div className="col tight grow">
+          <h1>{saved.length === 0 ? "No secrets yet" : `${saved.length} ${saved.length === 1 ? "secret" : "secrets"}, sealed`}</h1>
+          <p className="lead">
+            Your programs get them as environment variables in every running environment. A saved value is never shown
+            again.
+          </p>
+        </div>
+        <button className="primary" onClick={() => setAsking("new")}>
+          New secret
+        </button>
       </div>
-      <details className="card" open={secrets.state === "loaded" && secrets.value.length === 0}>
-        <summary>New secret</summary>
-        <Add added={reload} />
-      </details>
-      <Pending loaded={secrets} />
-      {secrets.state === "loaded" && secrets.value.length === 0 && <p className="card empty">No secrets yet.</p>}
-      {secrets.state === "loaded" && secrets.value.length > 0 && (
-        <div className="card flush table-wrap">
-          <table className="list">
-            <thead>
-              <tr>
-                <th scope="col" style={{ width: "26%" }}>
-                  Variable
-                </th>
-                <th scope="col" style={{ width: "36%" }}>
-                  Given to
-                </th>
-                <th scope="col" style={{ width: "12%" }}>
-                  Changed
-                </th>
-                <th scope="col" style={{ width: "26%" }}>
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {secrets.value.map((secret) => (
-                <Row key={secret.variable} secret={secret} changed={reload} />
-              ))}
-            </tbody>
-          </table>
+      {saved.length > 0 && (
+        <div className="sheet">
+          {saved.map((secret) => (
+            <Row key={secret.variable} secret={secret} edit={() => setAsking(secret)} />
+          ))}
         </div>
       )}
-      <p className="hint">
-        Running environments get a change within seconds; programs already running keep what they started with.
+      <p className="small muted">
+        Running environments get a change within seconds. Programs already open keep what they started with.
       </p>
       <FromTerminal commands={["boxfacectl secret list", "boxfacectl secret scope VARIABLE --only gh git"]} />
+      {asking === "new" && <New close={() => setAsking(null)} done={done} />}
+      {asking && asking !== "new" && <Edit secret={asking} close={() => setAsking(null)} done={done} changed={reload} />}
     </>
   );
 }
 
-/** A value typed in a form is cleared, whether it was taken or refused. */
-function clearValues(form: HTMLFormElement) {
-  form.querySelectorAll<HTMLInputElement>("input[type=password]").forEach((input) => {
-    input.value = "";
-  });
+function Row({ secret, edit }: { secret: SecretView; edit: () => void }) {
+  const { variable, scope } = secret;
+  return (
+    <div className="line">
+      <b className="mono key wide">{variable}</b>
+      <div className="grow">
+        {scope === "everywhere" ? (
+          <>
+            Every program
+            <p className="small warn">Your shell sees it too. Name the commands that need it to keep it from others.</p>
+          </>
+        ) : (
+          <>
+            Only <span className="mono">{scope.only.join(", ")}</span>
+            <p className="small muted">Not in your shell</p>
+          </>
+        )}
+      </div>
+      <span className="small muted">Changed {day(secret.updated_at)}</span>
+      <button aria-label={`Edit ${variable}`} onClick={edit}>
+        Edit…
+      </button>
+    </div>
+  );
 }
 
-function Add({ added }: { added: () => void }) {
+/** Who gets a secret, always chosen: a new one starts with neither. */
+function WhoGetsIt({
+  given,
+  setGiven,
+  commands,
+  setCommands,
+}: {
+  given: Given;
+  setGiven: (given: Given) => void;
+  commands: string;
+  setCommands: (commands: string) => void;
+}) {
+  return (
+    <fieldset>
+      <legend>Who gets it</legend>
+      <label className="choice">
+        <input type="radio" name="given" required checked={given === "only"} onChange={() => setGiven("only")} />
+        <span>
+          <b>Only these commands</b>
+          <span className="small">Your shell doesn't see it.</span>
+        </span>
+      </label>
+      {given === "only" && (
+        <label className="under">
+          Commands, by their programs' file names
+          <input required value={commands} onChange={(event) => setCommands(event.target.value)} placeholder="gh git" spellCheck={false} />
+        </label>
+      )}
+      <label className="choice">
+        <input type="radio" name="given" checked={given === "everywhere"} onChange={() => setGiven("everywhere")} />
+        <span>
+          <b>Every program</b>
+          <span className="small">Your shell sees it too.</span>
+        </span>
+      </label>
+    </fieldset>
+  );
+}
+
+function New({ close, done }: { close: () => void; done: () => void }) {
   const action = useAction();
-  // Remounts who-gets-it once a secret is saved, so the next starts unchosen.
-  const [round, setRound] = useState(0);
+  const [given, setGiven] = useState<Given>(null);
+  const [commands, setCommands] = useState("");
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const element = event.currentTarget;
     const form = new FormData(element);
-    const variable = String(form.get("variable"));
-    const ok = await action.run(
-      () => api.createSecret(variable, String(form.get("value")), scopeOf(form)),
-      `Saved ${variable}.`,
+    const ok = await action.run(() =>
+      api.createSecret(String(form.get("variable")), String(form.get("value")), scopeOf(given, commands)),
     );
-    clearValues(element);
-    if (ok) {
-      element.reset();
-      setRound((n) => n + 1);
-      added();
-    }
+    clearValue(element);
+    if (ok) done();
   };
   return (
-    <form className="add-secret section" onSubmit={(event) => void submit(event)} autoComplete="off">
-      <label>
-        Variable
-        <input name="variable" required maxLength={128} pattern="[A-Z_][A-Z0-9_]*" spellCheck={false} placeholder="GH_TOKEN" className="mono" />
-      </label>
-      <label className="grow">
-        Value
-        <input type="password" name="value" required maxLength={8192} placeholder="Never shown again" />
-      </label>
-      <label>
-        Given to
-        <Given key={round} label="it" />
-      </label>
-      <button className="primary">Add</button>
-      <Say said={action.said} />
-    </form>
+    <Dialog label="New secret" close={close}>
+      <form className="col loose" onSubmit={(event) => void submit(event)} autoComplete="off">
+        <h1>New secret</h1>
+        <label>
+          Variable
+          <input autoFocus name="variable" required maxLength={128} pattern="[A-Z_][A-Z0-9_]*" spellCheck={false} placeholder="GH_TOKEN" />
+        </label>
+        <label>
+          Value, never shown again
+          <input type="password" name="value" required maxLength={8192} autoComplete="new-password" />
+        </label>
+        <WhoGetsIt given={given} setGiven={setGiven} commands={commands} setCommands={setCommands} />
+        <Say said={action.said} />
+        <div className="line">
+          <button className="primary" disabled={action.busy}>
+            Save secret
+          </button>
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
-type Editing = "value" | "scope" | "remove" | null;
-
-function Row({ secret, changed }: { secret: SecretView; changed: () => void }) {
+/** Replaces a secret's value, changes who gets it, or removes it. */
+function Edit({
+  secret,
+  close,
+  done,
+  changed,
+}: {
+  secret: SecretView;
+  close: () => void;
+  done: () => void;
+  changed: () => void;
+}) {
   const { variable, scope } = secret;
   const action = useAction();
-  const [editing, setEditing] = useState<Editing>(null);
+  const [given, setGiven] = useState<Given>(scope === "everywhere" ? "everywhere" : "only");
+  const [commands, setCommands] = useState(scope === "everywhere" ? "" : scope.only.join(" "));
+  const [removing, setRemoving] = useState(false);
 
-  const save = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const element = event.currentTarget;
-    const form = new FormData(element);
-    const ok =
-      editing === "value"
-        ? await action.run(() => api.replaceValue(variable, String(form.get("value"))), `Replaced ${variable}'s value.`)
-        : await action.run(
-            () => api.scopeSecret(variable, scopeOf(form)),
-            `Changed who gets ${variable}.`,
-          );
-    clearValues(element);
-    if (ok) {
-      setEditing(null);
-      changed();
-    }
+    const value = String(new FormData(element).get("value"));
+    const next = scopeOf(given, commands);
+    // Who gets it first, so a new value never reaches a program just taken off the list.
+    const ok = await action.run(async () => {
+      if (JSON.stringify(next) !== JSON.stringify(scope)) {
+        await api.scopeSecret(variable, next);
+        changed();
+      }
+      if (value !== "") await api.replaceValue(variable, value);
+    });
+    clearValue(element);
+    if (ok) done();
   };
 
-  return (
-    <tr className={editing ? "editing" : undefined}>
-      <th scope="row" className="mono">
-        {variable}
-      </th>
-      <td>
-        {editing === "value" || editing === "scope" ? (
-          <form id={`edit-${variable}`} className="stack tight" onSubmit={(event) => void save(event)} autoComplete="off">
-            {editing === "value" ? (
-              <>
-                <input type="password" name="value" required maxLength={8192} aria-label={`New value for ${variable}`} placeholder="The new value" autoFocus />
-                <span className="hint">Programs already running keep the old value; new ones get this.</span>
-              </>
-            ) : (
-              <>
-                <Given scope={scope} label={variable} />
-                <span className="hint">Commands by their programs' file names, such as gh git.</span>
-              </>
-            )}
-          </form>
-        ) : scope === "everywhere" ? (
-          <>
-            <div>Every program</div>
-            <div className="warn small">Your shell sees it too. Name the commands that need it to keep it from others.</div>
-          </>
-        ) : (
-          <>
-            <div className="chips">
-              {scope.only.map((command) => (
-                <span key={command} className="chip">
-                  {command}
-                </span>
-              ))}
-            </div>
-            <div className="muted small">Not in your shell: only in these programs.</div>
-          </>
-        )}
-        <Say said={action.said} />
-      </td>
-      <td className="muted">{day(secret.updated_at)}</td>
-      <td className="actions">
-        {editing === null && (
-          <>
-            <button onClick={() => setEditing("value")}>Replace value</button>
-            <button onClick={() => setEditing("scope")}>Edit scope</button>
-            <button className="danger" aria-label={`Remove ${variable}`} onClick={() => setEditing("remove")}>
-              Remove
-            </button>
-          </>
-        )}
-        {(editing === "value" || editing === "scope") && (
-          <>
-            <button className="primary" form={`edit-${variable}`} disabled={action.busy}>
-              Save
-            </button>
-            <button onClick={() => setEditing(null)}>Cancel</button>
-          </>
-        )}
-        {editing === "remove" && (
-          <>
+  if (removing) {
+    return (
+      <Dialog key="remove" label={`Remove ${variable}`} close={close}>
+        <div className="col loose">
+          <h1>Remove {variable}?</h1>
+          <p>Its value goes too, and can't be read back first. Programs already open keep it until they end.</p>
+          <Say said={action.said} />
+          <div className="line">
             <button
               className="danger"
               disabled={action.busy}
-              onClick={() => void action.run(() => api.removeSecret(variable)).then((ok) => ok && changed())}
+              onClick={() => void action.run(() => api.removeSecret(variable)).then((ok) => ok && done())}
             >
               Remove it and its value
             </button>
-            <button onClick={() => setEditing(null)}>Keep it</button>
-          </>
-        )}
-      </td>
-    </tr>
+            <button onClick={() => setRemoving(false)}>Keep it</button>
+          </div>
+        </div>
+      </Dialog>
+    );
+  }
+  return (
+    <Dialog key="edit" label={`Edit ${variable}`} close={close}>
+      <form className="col loose" onSubmit={(event) => void submit(event)} autoComplete="off">
+        <h1>{variable}</h1>
+        <label>
+          New value; leave it empty to keep the one saved
+          <input type="password" name="value" maxLength={8192} autoComplete="new-password" />
+        </label>
+        <WhoGetsIt given={given} setGiven={setGiven} commands={commands} setCommands={setCommands} />
+        <Say said={action.said} />
+        <div className="line">
+          <button className="primary" disabled={action.busy}>
+            Save
+          </button>
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button type="button" className="danger last" onClick={() => setRemoving(true)}>
+            Remove…
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
+}
+
+/** A value typed in a form is cleared, whether it was taken or refused. */
+function clearValue(form: HTMLFormElement) {
+  form.querySelectorAll<HTMLInputElement>("input[type=password]").forEach((input) => {
+    input.value = "";
+  });
 }

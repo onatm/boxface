@@ -106,7 +106,7 @@ export function Progress({ followed }: { followed: Followed }) {
         ))}
       </div>
       {ended === "running" && (
-        <span className="muted">
+        <span>
           Step {Math.min(done.length + 1, planned.length)} of {planned.length}
           {now ? `: ${STEPS[now]}…` : ""}
         </span>

@@ -38,39 +38,48 @@ export function stepsOf(operation: OperationView): Step[] {
 /** States an environment passes through on its way somewhere: a page reloads while one is in them. */
 export const MOVING = new Set(["pending", "starting", "stopping", "deleting"]);
 
-/** An environment's state as a title, a line saying what it means or what to do, and a tone. */
-export function stateOf(environment: EnvironmentView): { title: string; detail: string; tone: Tone } {
+/**
+ * An environment's state: how its name's sentence ends, as in "dev is running", a word or two for
+ * a list, a line saying what it means or what to do, and a tone.
+ */
+export function stateOf(environment: EnvironmentView): { is: string; short: string; detail: string; tone: Tone } {
   const observed = environment.observed;
   switch (observed.state) {
     case "running":
-      return { title: "Running", detail: "", tone: "ok" };
+      return { is: "is running", short: "Running", detail: "", tone: "ok" };
     case "pending":
-      return { title: "Waiting to be made", detail: "", tone: "moving" };
+      return { is: "is waiting to be made", short: "Waiting", detail: "", tone: "moving" };
     case "starting":
-      return { title: "Starting…", detail: "", tone: "moving" };
+      return { is: "is starting", short: "Starting", detail: "", tone: "moving" };
     case "stopping":
-      return { title: "Stopping…", detail: "", tone: "moving" };
+      return { is: "is stopping", short: "Stopping", detail: "", tone: "moving" };
     case "deleting":
-      return { title: "Deleting…", detail: "", tone: "moving" };
+      return { is: "is being deleted", short: "Deleting", detail: "", tone: "moving" };
     case "deleted":
-      return { title: "Deleted", detail: "", tone: "idle" };
+      return { is: "is deleted", short: "Deleted", detail: "", tone: "idle" };
     case "error":
-      return { title: "Failed", detail: `${observed.message}. Start it again, or delete it.`, tone: "bad" };
+      return {
+        is: "failed",
+        short: "Failed",
+        detail: `${observed.message.replace(/\.?$/, ".")} Start it again, or delete it.`,
+        tone: "bad",
+      };
     case "stopped":
-      if (observed.cause?.cause === "vm_lost") {
-        return { title: "Stopped: its VM was lost", detail: "Its disk is safe: start it again.", tone: "bad" };
+      switch (observed.cause?.cause) {
+        case "vm_lost":
+          return { is: "lost its VM", short: "VM lost", detail: "Its disk is safe: start it again.", tone: "bad" };
+        case "out_of_memory":
+          return {
+            is: "ran out of memory",
+            short: "Out of memory",
+            detail: "The host ran short and stopped its VM. Its disk is safe: stop another environment, or start it again.",
+            tone: "bad",
+          };
+        case "start_failed":
+          return { is: "failed to start", short: "Failed to start", detail: observed.cause.message, tone: "bad" };
+        default:
+          return { is: "is stopped", short: "Stopped", detail: "", tone: "idle" };
       }
-      if (observed.cause?.cause === "out_of_memory") {
-        return {
-          title: "Stopped: out of memory",
-          detail: "The host ran short and the kernel stopped its VM. Its disk is safe: start it again.",
-          tone: "bad",
-        };
-      }
-      if (observed.cause?.cause === "start_failed") {
-        return { title: "Stopped: it failed to start", detail: observed.cause.message, tone: "bad" };
-      }
-      return { title: "Stopped", detail: "Its disk keeps everything.", tone: "idle" };
   }
 }
 

@@ -16,6 +16,7 @@ All notable changes to Boxface are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **The web app says what is left.** Your environments are in a rail beside every page, with what runs in each and "Room for 2 more" in place of the allocation meters. A new environment's size is picked within what is left, and can become the default there. Stopping says which programs end.
 - **What doesn't fit is refused at once.** A create, or a start of a stopped environment, that the host hasn't the memory for now is `409 capacity_exceeded`, and makes nothing.
 - **Sparse disks count at their full size.** A data disk is made, a build started or an image imported only if it fits once every data disk and build cache is full, so guests can't fill the host's filesystem. An owner's first build also needs room for their cache, 40 GiB as `boxface-worker init` writes it.
 - **Breaking:** `worker.toml` needs `vms.host_reserve_mib`, and the worker doesn't start without it. Add it before upgrading ([upgrading](docs/install.md#upgrading)).
