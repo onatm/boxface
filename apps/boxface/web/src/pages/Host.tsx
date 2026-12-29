@@ -46,11 +46,13 @@ function AdminHost() {
         <h1>Host</h1>
         <p className="lead">Boxface {host.capabilities.version}. Only the admin sees this page.</p>
       </div>
-      <Storage storage={host.storage} />
-      <Memory memory={host.memory} />
+      <div className="split even">
+        <Storage storage={host.storage} />
+        <Memory memory={host.memory} />
+      </div>
+      <Limits host={host} />
       <Images host={host} reload={reload} />
       <WaysIn host={host} />
-      <Limits host={host} />
     </>
   );
 }

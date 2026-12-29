@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 
 import { api, type ProfileHistory } from "../api";
 import { DEFAULT, defaults, latestReady } from "../describe";
@@ -35,8 +36,7 @@ export function FirstRun({ home, reload }: { home: Home; reload: () => void }) {
       <div>
         <h1>Your first environment</h1>
         <p className="lead">
-          An environment is a VM with its own disk, made from a system and the tools you pick. Three things, once;
-          after that, a name makes another.
+          Choose a system, tools and resources once. Next time, you only need a name.
         </p>
       </div>
       <ol className="setup">
@@ -238,6 +238,7 @@ function Finish({
   reload: () => void;
 }) {
   const operations = useOperations();
+  const navigate = useNavigate();
   const action = useAction();
   const saved = defaults(home.templates);
   const limits = home.capabilities.limits;
@@ -257,7 +258,11 @@ function Finish({
       }),
     );
     if (!(await saving)) return;
-    const result = await operations.start(() => api.create({ name }), reload);
+    const result = await operations.start(async () => {
+      const operation = await api.create({ name });
+      navigate(`/environments/${encodeURIComponent(name)}`, { state: { creating: operation.environment } });
+      return operation;
+    }, reload);
     if (!result.ok && result.error) action.fail(result.error);
   };
 
@@ -299,7 +304,7 @@ function Finish({
           className="mono"
         />
         <button className="primary" disabled={waiting || action.busy || profile === undefined}>
-          Create it
+          Create and start
         </button>
       </div>
       {waiting && <p className="hint">Create opens once its tools are built.</p>}

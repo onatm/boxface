@@ -91,22 +91,29 @@ export function Badge({ kind, children }: { kind?: "ok" | "warn" | "main"; child
 
 /** A command to run, with a button that copies it. */
 export function Command({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  };
   return (
     <div className="command">
       <code>{text}</code>
-      {navigator.clipboard && (
-        <button type="button" onClick={copy}>
-          {copied ? "Copied" : "Copy"}
-        </button>
-      )}
+      <CopyCommand text={text} />
     </div>
+  );
+}
+
+export function CopyCommand({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      window.prompt("Copy this command", text);
+    }
+  };
+  return (
+    <button type="button" title={text} aria-label={`Copy ${text}`} onClick={() => void copy()}>
+      <span aria-live="polite">{copied ? "Copied" : label}</span>
+    </button>
   );
 }
 

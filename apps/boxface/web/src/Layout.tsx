@@ -35,7 +35,7 @@ export function Layout() {
   const [caller] = useLoad(api.caller);
   return (
     <div className="shell">
-      <aside className="side">
+      <header className="top">
         <div className="brand">
           <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
             <rect x="3" y="3" width="26" height="26" rx="6" fill="currentColor" />
@@ -65,7 +65,7 @@ export function Layout() {
             </div>
           </>
         )}
-      </aside>
+      </header>
       <main>
         {caller.state === "loading" && <p className="muted">Loading…</p>}
         {caller.state === "failed" && <Refused error={caller.error} />}

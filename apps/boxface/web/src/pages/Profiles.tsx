@@ -42,8 +42,7 @@ export function Profiles() {
         <div>
           <h1>Profiles</h1>
           <p className="lead">
-            The tools and dotfiles an environment's home gets, built with Nix. Images carry none: add the ones you use
-            here, such as coding agents.
+            Build reusable sets of tools and dotfiles with Nix.
           </p>
         </div>
         {!creating && (
@@ -104,7 +103,7 @@ export function Profiles() {
                           <div className="muted small">
                             {changes(previous?.spec, latest.spec) || "rebuilt"} · {day(latest.created_at)}
                           </div>
-                          {latest.build.state === "failed" && ready && (
+                          {ready && ready.number !== latest.number && (
                             <div className="muted small">New environments still get r{ready.number}</div>
                           )}
                         </>
@@ -113,7 +112,12 @@ export function Profiles() {
                     <td>
                       {inDefaults === history.name && <div>New environments</div>}
                       <div className="muted small">
-                        {users.length === 0 ? (inDefaults === history.name ? "" : "Nobody") : users.map((e) => e.name).join(", ")}
+                        {users.length === 0 ? (inDefaults === history.name ? "" : "Nobody") : users.map((e) => (
+                          <div key={e.id}>
+                            <Link to={`/environments/${encodeURIComponent(e.name)}`}>{e.name}</Link>
+                            {" "}· r{profileOf(e.profile, [history])?.revision?.number}
+                          </div>
+                        ))}
                       </div>
                     </td>
                   </tr>
