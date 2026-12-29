@@ -138,7 +138,7 @@ It prints a `PASS` or `FAIL` line for each check, and exits 0 when every one pas
 | O2 | An environment whose VM the kernel killed for lack of memory says so, and starts again. O1 and O2 use D1's first environment |
 | S1 | A guest reaches the internet, and not the host, another guest, a LAN address or a tailnet address. These two are stand-ins the suite makes in a network namespace, `10.255.0.0/24` and `100.127.0.0/24`, so they must not be the host's |
 | S2 | The audit log has each request once |
-| G1–G5 | The guest agent through the API; a terminal, detached from and attached to again with what it wrote; a port forward; sshd through the API; a secret given to one command and one given to every program |
+| G1–G6 | The guest agent through the API; a terminal, detached from and attached to again with what it wrote; a port forward; sshd through the API; a secret given to one command and one given to every program; an nftables firewall for IPv4 and IPv6 in one table |
 | R1, R2, R4, R5 | A create outlives the server; VMs outlive the worker, and a stop waits for it; an imported image that doesn't boot is cleaned up after; a delete outlives the worker |
 | P1 | A profile with `hello` builds, and an environment with it has it. The build waits while the worker lacks the room `[builds]` asks for |
 

@@ -1,5 +1,5 @@
 //! What Rust added over Go: the guest agent through the API, terminals, port forwards, and
-//! secrets given to programs.
+//! secrets given to programs. And what the guest's kernel offers programs.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -23,8 +23,25 @@ const TERMINAL: &str = "acceptance";
 const PORT: u16 = 7000;
 /// How long a secret may take to reach programs: the server gives them out on a timer.
 const SECRET_WAIT: Duration = Duration::from_secs(120);
+/// Loads a firewall for IPv4 and IPv6 at once, in a network namespace of its own: the kinds of
+/// rule a container's egress filter uses.
+const FIREWALL: &str = "\
+unshare --user --map-root-user --net /usr/sbin/nft --file - <<'EOF'
+table inet acceptance {
+  chain nat {
+    type nat hook output priority dstnat; policy accept;
+    fib daddr type local return
+    meta l4proto tcp redirect to :1
+  }
+  chain filter {
+    type filter hook output priority filter; policy accept;
+    ct state established accept
+    meta l4proto udp reject
+  }
+}
+EOF";
 
-/// Runs G1 to G5 on the first guest.
+/// Runs G1 to G6 on the first guest.
 pub async fn run(s: &mut Suite, guests: &Guests) -> Fallible<()> {
     let id = guests.first;
     s.report.section("G1: the guest agent, through the API");
@@ -37,7 +54,8 @@ pub async fn run(s: &mut Suite, guests: &Guests) -> Fallible<()> {
     terminal(s, id).await?;
     port(s, id).await?;
     sshd(s, id).await?;
-    secrets(s, id).await
+    secrets(s, id).await?;
+    firewall(s, id).await
 }
 
 async fn terminal(s: &mut Suite, id: EnvironmentId) -> Fallible<()> {
@@ -160,6 +178,20 @@ async fn sshd(s: &mut Suite, id: EnvironmentId) -> Fallible<()> {
         "it answers with its banner",
         matches!(read, Ok(Ok(_))) && banner.starts_with("SSH-2.0-"),
     );
+    Ok(())
+}
+
+/// What a container that limits its own network needs of the guest's kernel.
+async fn firewall(s: &mut Suite, id: EnvironmentId) -> Fallible<()> {
+    s.report.section("G6: a firewall in the guest");
+    let loaded = sh(&s.guest(id).await?, FIREWALL).await?;
+    s.report.check(
+        "nftables takes one table for IPv4 and IPv6",
+        loaded.code == 0,
+    );
+    if loaded.code != 0 {
+        s.report.note(loaded.text.trim());
+    }
     Ok(())
 }
 
