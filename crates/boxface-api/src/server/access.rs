@@ -38,7 +38,7 @@ pub struct Way {
 pub struct Step {
     /// What to do.
     pub text: String,
-    /// The command to run, as it is typed.
+    /// The command to run, as it is typed, but for what only its reader knows: `<user>`.
     pub command: Option<String>,
 }
 

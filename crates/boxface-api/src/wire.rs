@@ -778,7 +778,7 @@ pub struct WayView {
 pub struct StepView {
     /// What to do.
     pub text: String,
-    /// The command to run, as it is typed.
+    /// The command to run, as it is typed, but for what only its reader knows: `<user>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
 }

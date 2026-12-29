@@ -88,8 +88,7 @@ export function Environment({ environment }: { environment: EnvironmentView }) {
           )}
         </section>
       )}
-      <Connect name={name} running={running} moving={moving} terminals={terminals} />
-      <MadeFrom environment={environment} />
+      <Details environment={environment} />
 
       <div className="line">
         <p className="small muted grow">
@@ -99,6 +98,7 @@ export function Environment({ environment }: { environment: EnvironmentView }) {
           Delete…
         </button>
       </div>
+      <Connect name={name} running={running} moving={moving} terminals={terminals} />
 
       {asking === "stop" && (
         <Stop
@@ -151,7 +151,7 @@ function Connect({
   return (
     <section className="col">
       <div className="line">
-        <h2 className="grow">{running ? "Connect" : moving ? "Connect once it runs" : "Or start it by connecting"}</h2>
+        <h2 className="grow">{running ? "Connect" : moving ? "Connect once it runs" : "Connecting starts it too"}</h2>
         <Segments label="Way in" options={WAYS} value={way} choose={setWay} />
       </div>
       {way === "Terminal" && (
@@ -310,14 +310,14 @@ function Terminal({
 }
 
 /** Its size, system and tools, and what a new environment would get instead. */
-function MadeFrom({ environment }: { environment: EnvironmentView }) {
+function Details({ environment }: { environment: EnvironmentView }) {
   const { home } = useHome();
   const profile = profileOf(environment.profile, home.histories);
   const main = home.images.find((image) => image.aliases.includes("main"));
   const packages = profile?.revision ? packagesOf(profile.revision.spec) : null;
   return (
     <section className="col">
-      <h2>Made from</h2>
+      <h2>Details</h2>
       <div className="sheet">
         <div className="line">
           <span className="muted key">Size</span>

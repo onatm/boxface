@@ -73,7 +73,7 @@ serve(app, listeners, Duration::from_secs(10), shutdown).await?;
 
 ## Access
 
-`access` serves the ways to reach the API from elsewhere, from an `Access` the app gives: its `ways(caller)` returns each `Way`, with its name, its state in a sentence, its URL once it has one, and its `Step`s, each a sentence with the command that does it, if there is one. `caller` says how the caller came: their `Caller`'s `Via`, which the identity that recognised them says: `Host`, from this host or a tunnel to it, or `Network { network, login }`, such as Tailscale and the login it vouched for. The server's [web app](web.md) shows both.
+`access` serves the ways to reach the API from elsewhere, from an `Access` the app gives: its `ways(caller)` returns each `Way`, with its name, its state in a sentence, its URL once it has one, and its `Step`s, each a sentence with the command that does it, if there is one. What only the reader knows stands in a command between angle brackets, such as `<user>`; the web app makes each a field. `caller` says how the caller came: their `Caller`'s `Via`, which the identity that recognised them says: `Host`, from this host or a tunnel to it, or `Network { network, login }`, such as Tailscale and the login it vouched for. The server's [web app](web.md) shows both.
 
 ## Terminals
 

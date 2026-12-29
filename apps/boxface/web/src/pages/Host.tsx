@@ -7,7 +7,7 @@ import { useHome } from "../home";
 import { useCaller } from "../Layout";
 import { useOperations } from "../operations";
 import { type Size, amount, defaultSize, roomFor, sizeWords } from "../room";
-import { Command, FromTerminal, Pending, Say, bytes, came, day, isAdmin, shortImage, useAction } from "../ui";
+import { Command, CommandRow, FromTerminal, Pending, Say, bytes, came, day, isAdmin, shortImage, type Part, useAction } from "../ui";
 import { useLoad } from "../useLoad";
 
 async function load() {
@@ -550,6 +550,12 @@ function Alias({ images, reload }: { images: ImageView[]; reload: () => void }) 
 }
 
 /** The ways to reach this host's API from elsewhere. It changes nothing: each is set up on the host. */
+/** A command's parts, with a field for each `<name>` in it, which only the reader knows. */
+const partsOf = (command: string): Part[] =>
+  command
+    .split(/<([^<>]+)>/)
+    .map((part, i) => (i % 2 ? { field: part, hint: part } : part));
+
 function WaysIn({ host }: { host: Loaded }) {
   const caller = useCaller();
   const { ways } = host.access;
@@ -571,9 +577,8 @@ function WaysIn({ host }: { host: Loaded }) {
               {way.steps.length > 0 && (
                 <ol className="col">
                   {way.steps.map((step, i) => (
-                    <li key={i} className="col tight">
-                      {step.text}
-                      {step.command && <Command text={step.command} />}
+                    <li key={i}>
+                      {step.command ? <CommandRow what={step.text} parts={partsOf(step.command)} /> : step.text}
                     </li>
                   ))}
                 </ol>
