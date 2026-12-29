@@ -292,6 +292,9 @@ async fn refusals_come_back_as_their_codes() {
     let capabilities = client.capabilities().await.unwrap();
     assert_eq!(capabilities.limits.environments, Some(1));
     assert_eq!(capabilities.limits.vcpus, None);
+    // The refused creates count for nothing.
+    let usage = client.usage().await.unwrap();
+    assert_eq!((usage.environments, usage.memory_mib), (1, 2048));
 }
 
 #[tokio::test]

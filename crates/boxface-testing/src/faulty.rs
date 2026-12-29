@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use boxface_core::{
     AuditEvent, Environment, EnvironmentId, Failure, LifecycleStore, Operation, OperationId,
-    OwnerId, Step, StopCause, StoreError, Submission, SubmitError, Submitted, Timestamp,
+    OwnerId, Step, StopCause, StoreError, Submission, SubmitError, Submitted, Timestamp, Usage,
     async_trait,
 };
 
@@ -112,6 +112,10 @@ impl<S: LifecycleStore> LifecycleStore for FaultyStore<S> {
 
     async fn environments(&self, owner: &OwnerId) -> Result<Vec<Environment>, StoreError> {
         self.store.environments(owner).await
+    }
+
+    async fn usage(&self) -> Result<Usage, StoreError> {
+        self.store.usage().await
     }
 
     async fn operation(

@@ -7,7 +7,7 @@ use boxface_core::{
     EnvironmentName, Failure, IdempotencyKey, LifecycleStore, Limits, MemoryMib, NoMemory,
     ObservedState, Operation, OperationError, OperationKind, OperationState, OwnerId, Refusal,
     RequestHash, Resource, Resources, Retention, Step, StopCause, StoreError, Submission,
-    SubmitError, Submitted, Timestamp, Vcpus,
+    SubmitError, Submitted, Timestamp, Usage, Vcpus,
 };
 
 /// Runs every check against a store, each on a fresh one from `fresh`.
@@ -55,6 +55,7 @@ checks!(
     a_deleted_environment_takes_nothing_but_a_purge,
     a_failed_delete_can_be_asked_again,
     limits_count_what_is_kept,
+    usage_counts_every_owner_as_limits_do,
     a_request_without_memory_is_refused_unless_its_key_was_used,
     a_lost_vm_stops_only_an_idle_running_environment,
     every_request_is_audited,
@@ -773,6 +774,50 @@ async fn limits_count_what_is_kept(store: impl LifecycleStore) -> Outcome {
     .await?;
     run(&store, &purge, Ok(())).await?;
     new(&store, within("c")).await.map(drop)
+}
+
+async fn usage_counts_every_owner_as_limits_do(store: impl LifecycleStore) -> Outcome {
+    let usage = |environments: u64, disks: u64| Usage {
+        environments,
+        vcpus: 2 * environments,
+        memory_mib: 2048 * environments,
+        disk_gib: 20 * disks,
+    };
+    let (alice, bob) = (owner("alice"), owner("bob"));
+    eq("nothing", store.usage().await.map_err(failed)?, usage(0, 0))?;
+    let first = new(&store, create(&alice, "a")).await?;
+    run(&store, &first, Ok(())).await?;
+    new(&store, create(&bob, "b")).await?;
+    eq(
+        "two owners",
+        store.usage().await.map_err(failed)?,
+        usage(2, 2),
+    )?;
+    let stop = new(
+        &store,
+        submission(&alice, first.target, OperationKind::Stop),
+    )
+    .await?;
+    run(&store, &stop, Ok(())).await?;
+    eq(
+        "one stopped",
+        store.usage().await.map_err(failed)?,
+        usage(2, 2),
+    )?;
+    for (disk, disks) in [(DiskDisposal::Retain, 2), (DiskDisposal::Purge, 1)] {
+        let delete = new(
+            &store,
+            submission(&alice, first.target, OperationKind::Delete { disk }),
+        )
+        .await?;
+        run(&store, &delete, Ok(())).await?;
+        eq(
+            "one deleted",
+            store.usage().await.map_err(failed)?,
+            usage(1, disks),
+        )?;
+    }
+    Ok(())
 }
 
 async fn a_request_without_memory_is_refused_unless_its_key_was_used(

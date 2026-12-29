@@ -13,7 +13,7 @@ use crate::{
     Access, AccessError, Cleanup, CreateParams, DiskDisposal, Environment, EnvironmentId, Failure,
     HostMemory, IdempotencyKey, LifecycleStore, Limits, MemoryMib, NoMemory, ObservedState,
     Operation, OperationError, OperationId, OperationKind, OperationWatch, Principal, Refusal,
-    RequestHash, Role, Step, StopCause, StoreError, Submission, SubmitError, VmExit, Worker,
+    RequestHash, Role, Step, StopCause, StoreError, Submission, SubmitError, Usage, VmExit, Worker,
     WorkerError,
 };
 
@@ -269,6 +269,12 @@ impl Boxface {
     /// The principal's environments that aren't deleted, oldest first.
     pub async fn environments(&self, principal: &Principal) -> Result<Vec<Environment>, Error> {
         Ok(self.inner.store.environments(&principal.owner).await?)
+    }
+
+    /// What is in use across every owner, counted as the host's [`Limits`] count it. Totals only,
+    /// so any caller may see them.
+    pub async fn usage(&self) -> Result<Usage, Error> {
+        Ok(self.inner.store.usage().await?)
     }
 
     /// One of the principal's operations.
