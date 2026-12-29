@@ -12,7 +12,7 @@ use boxface_core::{
     DataDisk, DesiredState, DiskDisposal, DiskGib, DiskId, Environment, EnvironmentId,
     EnvironmentName, HostMemory, IdempotencyKey, ImageId, Limits, MemoryMib, ObservedState,
     Operation, OperationId, OperationKind, OperationState, OwnerId, ProfileDriveId, Retention,
-    Role, Step, Timestamp, Vcpus,
+    Role, Step, Timestamp, Usage, Vcpus,
 };
 use boxface_secrets::{Scope, Secret, SecretValue, Variable};
 use std::collections::BTreeMap;
@@ -557,6 +557,30 @@ impl From<Limits> for LimitsView {
             vcpus: limits.vcpus,
             memory_mib: limits.memory_mib,
             disk_gib: limits.disk_gib,
+        }
+    }
+}
+
+/// `GET /v1/usage`: what is in use across every owner, counted as the host's limits count it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageView {
+    /// Environments that aren't deleted.
+    pub environments: u64,
+    /// Their vCPUs.
+    pub vcpus: u64,
+    /// Their memory, in MiB.
+    pub memory_mib: u64,
+    /// Data disks not purged, in GiB.
+    pub disk_gib: u64,
+}
+
+impl From<Usage> for UsageView {
+    fn from(usage: Usage) -> Self {
+        Self {
+            environments: usage.environments,
+            vcpus: usage.vcpus,
+            memory_mib: usage.memory_mib,
+            disk_gib: usage.disk_gib,
         }
     }
 }

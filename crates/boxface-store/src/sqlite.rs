@@ -139,6 +139,13 @@ impl LifecycleStore for SqliteStore {
         .collect()
     }
 
+    async fn usage(&self) -> Result<Usage, StoreError> {
+        let mut tx = self.begin_tx().await?;
+        let usage = usage(&mut tx).await?;
+        tx.commit().await.map_err(StoreError::backend)?;
+        Ok(usage)
+    }
+
     async fn operation(
         &self,
         owner: &OwnerId,

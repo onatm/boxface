@@ -56,6 +56,7 @@ Core keeps all of this through `LifecycleStore`, a trait a backend implements. E
 | --- | --- |
 | `submit` | Keeps a request as an operation, all or nothing: the idempotency key, the name and the host's `Limits` for a create, whether the host has the memory, the operation queued, the desired state, the audit event. Returns `Submitted::New` or `Existing`, or `SubmitError::Refused` with why and nothing kept |
 | `environment`, `environments`, `operation`, `audit` | Read what an owner has; nothing of another owner's |
+| `usage` | What is in use across every owner, as a `Usage`, counted as `submit` checks a create against `Limits` |
 | `unfinished` | Every queued or running operation, in the order they came: what the runner picks up, after a restart too |
 | `begin`, `complete_step`, `steps_done`, `finish` | Run an operation: running, each step recorded once, and the end, `Ok(())` or `Err(Failure)`, whose effects on the environment `Effects::of` works out in core so every backend does the same |
 | `running_idle`, `stop_lost` | Reconcile: environments seen running with nothing to run, and marking one stopped when its VM was found gone, which returns it, or `None` if it was left as it was |
